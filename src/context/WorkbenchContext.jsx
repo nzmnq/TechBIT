@@ -198,6 +198,18 @@ export function WorkbenchProvider({ children }) {
     pushLocalLog('CLI', `Надіслано "${clean}" (USB: ${sentUsb})`);
   }, [postCommand, pushLocalLog, writeSerialLine]);
 
+  const setLogMode = useCallback(async (mode) => {
+    const allowed = ['features', 'features_fft', 'raw_adc'];
+    if (!allowed.includes(mode)) return;
+    await updateConfig({ logMode: mode });
+    const espCmd = mode === 'features' ? 'log features' : mode === 'raw_adc' ? 'log raw' : 'log fft';
+    let sentUsb = 0;
+    for (const portIdx of [1, 2]) {
+      if (await writeSerialLine(portIdx, espCmd)) sentUsb += 1;
+    }
+    if (sentUsb > 0) pushLocalLog('LOGMODE', `ESP32 USB (${sentUsb}) -> ${espCmd}`);
+  }, [updateConfig, writeSerialLine, pushLocalLog]);
+
   const disconnectSerialPort = useCallback(async (portIdx) => {
     const slot = serialPortsRef.current[portIdx];
     slot.reading = false;
@@ -358,6 +370,7 @@ export function WorkbenchProvider({ children }) {
     updateConfig,
     updateModuleSensor,
     sendCliCommand,
+    setLogMode,
   }), [
     state,
     sseConnected,
@@ -376,6 +389,7 @@ export function WorkbenchProvider({ children }) {
     updateConfig,
     updateModuleSensor,
     sendCliCommand,
+    setLogMode,
   ]);
 
   return <WorkbenchContext.Provider value={value}>{children}</WorkbenchContext.Provider>;

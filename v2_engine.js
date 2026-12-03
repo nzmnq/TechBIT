@@ -37,6 +37,7 @@ const RIG_PROFILES = {
 };
 
 const VEHICLE_CLASSES = ['crossover', 'truck'];
+const LOG_MODES = ['features', 'features_fft', 'raw_adc'];
 const TEMP_SENSOR_TYPES = ['sht40', 'ntc', 'dual'];
 const VIB_SENSOR_TYPES = ['piezo_mcp6002', 'piezo_direct', 'mems_imu'];
 const S3_MODES = ['s3_can_lte_led', 's3_usb_bench', 's3_ble_bridge'];
@@ -61,6 +62,7 @@ function createDefaultModuleSensors() {
 const DEFAULT_CONFIG = {
   rigProfile: 'mvp_front',
   vehicleClass: 'crossover', // Hyundai Santa Fe MVP default; switchable to 'truck'
+  logMode: 'features_fft', // 'features' | 'features_fft' | 'raw_adc'
   tempSensorType: 'sht40',
   vibSensorType: 'piezo_mcp6002',
   moduleSensors: createDefaultModuleSensors(),
@@ -122,9 +124,27 @@ function createEmptySide(code, side) {
     shtOk: false,
     humidityWarn: false,
     spectrum: new Array(32).fill(0),
+    rawAdc: null,
+    rawSampleRateHz: 9000,
     baseline: createEmptyBaseline(),
     severity: 'OFFLINE',
   };
+}
+
+function decodeRawB64ToU16(b64) {
+  if (typeof b64 !== 'string' || b64.length < 4) return null;
+  try {
+    const buf = Buffer.from(b64, 'base64');
+    const count = Math.floor(buf.length / 2);
+    if (count === 0) return null;
+    const out = new Array(count);
+    for (let i = 0; i < count; i++) {
+      out[i] = buf.readUInt16LE(i * 2);
+    }
+    return out;
+  } catch (_) {
+    return null;
+  }
 }
 
 function createEmptyAxle(def) {
@@ -339,6 +359,11 @@ class TechBitV2Engine {
       changed = true;
     }
 
+    if (patch.logMode && LOG_MODES.includes(patch.logMode) && patch.logMode !== this.config.logMode) {
+      this.config.logMode = patch.logMode;
+      changed = true;
+    }
+
     if (patch.tempSensorType && TEMP_SENSOR_TYPES.includes(patch.tempSensorType)) {
       if (patch.tempSensorType !== this.config.tempSensorType) changed = true;
       this.config.tempSensorType = patch.tempSensorType;
@@ -498,6 +523,17 @@ class TechBitV2Engine {
       targetSide.spectrum = src.spectrum.map((v) => Number(v) || 0);
     }
 
+    if (Array.isArray(src.rawAdc) && src.rawAdc.length > 0) {
+      targetSide.rawAdc = src.rawAdc.map((v) => Math.max(0, Math.min(4095, Math.round(Number(v) || 0))));
+      targetSide.rawSampleRateHz = Number(src.sampleRateHz || 9000);
+    } else if (typeof src.rawB64 === 'string' && src.rawB64.length > 0) {
+      const decoded = decodeRawB64ToU16(src.rawB64);
+      targetSide.rawAdc = decoded;
+      targetSide.rawSampleRateHz = Number(src.sampleRateHz || 9000);
+    } else {
+      targetSide.rawAdc = null;
+    }
+
     const derived = deriveBandsFromSpectrum(targetSide.spectrum);
     targetSide.kurtosis = Number(src.kurtosis ?? 3.0);
     targetSide.hfEnergy = Number(src.hfEnergy ?? derived.hfEnergy);
@@ -527,13 +563,13 @@ class TechBitV2Engine {
 
       if (override.sideOnly === 'L') {
         const src = pkt.left || pkt.right;
-        if (src) this.applySidePayload(ax.left, src, nowMs);
+        if (src) this.applySidePayload(ax.left, { ...src, sampleRateHz: src.sampleRateHz || pkt.sampleRateHz }, nowMs);
       } else if (override.sideOnly === 'R') {
         const src = pkt.right || pkt.left;
-        if (src) this.applySidePayload(ax.right, src, nowMs);
+        if (src) this.applySidePayload(ax.right, { ...src, sampleRateHz: src.sampleRateHz || pkt.sampleRateHz }, nowMs);
       } else {
-        if (pkt.left) this.applySidePayload(ax.left, pkt.left, nowMs);
-        if (pkt.right) this.applySidePayload(ax.right, pkt.right, nowMs);
+        if (pkt.left) this.applySidePayload(ax.left, { ...pkt.left, sampleRateHz: pkt.left.sampleRateHz || pkt.sampleRateHz }, nowMs);
+        if (pkt.right) this.applySidePayload(ax.right, { ...pkt.right, sampleRateHz: pkt.right.sampleRateHz || pkt.sampleRateHz }, nowMs);
       }
 
       if (pkt.i2c) ax.i2c = { ...ax.i2c, ...pkt.i2c };
@@ -1084,7 +1120,21 @@ class TechBitV2Engine {
         ...this.s3Master,
         blackBoxRecs: Math.max(this.s3Master.blackBoxRecs, this.blackBoxRing.length),
       },
-      axles: this.axles,
+      axles: this.axles.map((ax) => ({
+        ...ax,
+        left: {
+          ...ax.left,
+          rawAdc: undefined,
+          hasRawAdc: Array.isArray(ax.left.rawAdc) && ax.left.rawAdc.length > 0,
+          rawSamplesCount: Array.isArray(ax.left.rawAdc) ? ax.left.rawAdc.length : 0,
+        },
+        right: {
+          ...ax.right,
+          rawAdc: undefined,
+          hasRawAdc: Array.isArray(ax.right.rawAdc) && ax.right.rawAdc.length > 0,
+          rawSamplesCount: Array.isArray(ax.right.rawAdc) ? ax.right.rawAdc.length : 0,
+        },
+      })),
       burstEvents: this.burstEvents.slice(0, 12),
       incidents: this.incidents.slice(0, 25),
     };
@@ -1094,6 +1144,7 @@ class TechBitV2Engine {
 module.exports = {
   RIG_PROFILES,
   VEHICLE_CLASSES,
+  LOG_MODES,
   TEMP_SENSOR_TYPES,
   VIB_SENSOR_TYPES,
   S3_MODES,

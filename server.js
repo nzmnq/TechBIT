@@ -4,7 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { RIG_PROFILES, TechBitV2Engine } = require('./v2_engine');
+const { RIG_PROFILES, LOG_MODES, TechBitV2Engine } = require('./v2_engine');
 
 const DIST_DIR = path.join(__dirname, 'dist');
 const DATASETS_DIR = path.join(__dirname, 'datasets');
@@ -73,6 +73,33 @@ function buildSimSpectrum(rmsMv, domFreqHz, isRough, phase) {
     bins[b] = Number((rmsMv * (lowFloor + peak) * ripple).toFixed(1));
   }
   return bins;
+}
+
+function buildSimRawAdc(rmsMv, domFreqHz, kurtosis, isRough, phase, sampleCount = 256, sampleRateHz = 9000) {
+  const out = new Array(sampleCount);
+  const mvPerCount = 3300 / 4095;
+  const ampCounts = (rmsMv * Math.SQRT2) / mvPerCount;
+  const freq = Math.max(40, Number(domFreqHz) || 120);
+  const hasImpulses = kurtosis > 4.8;
+
+  for (let i = 0; i < sampleCount; i++) {
+    const t = i / sampleRateHz;
+    let sig = Math.sin(2 * Math.PI * freq * t + phase) * ampCounts * 0.78;
+    sig += Math.sin(2 * Math.PI * (freq * 2.1) * t + phase * 1.7) * ampCounts * 0.22;
+    if (isRough) {
+      sig += Math.sin(2 * Math.PI * 165 * t + phase * 0.6) * ampCounts * 0.45;
+    }
+    // Bearing spall micro-impulses in raw 9 kHz frame
+    if (hasImpulses && (i === 42 || i === 138 || i === 214)) {
+      const spikeDir = i === 138 ? -1 : 1;
+      sig += spikeDir * ampCounts * Math.min(3.2, (kurtosis - 3.0) * 0.65);
+    }
+    // Mild deterministic wideband floor
+    const noise = Math.sin(i * 12.9898 + phase * 78.233) * 0.5 + Math.cos(i * 4.1414 + phase * 19.3) * 0.5;
+    sig += noise * Math.max(4, ampCounts * 0.14);
+    out[i] = Math.max(0, Math.min(4095, Math.round(2048 + sig)));
+  }
+  return out;
 }
 
 function generateV2SimPackets(rawScenario, elapsedMs, tickIdx, rigProfile = 'mvp_front', config = {}) {
@@ -257,6 +284,7 @@ function generateV2SimPackets(rawScenario, elapsedMs, tickIdx, rigProfile = 'mvp
 
     const mvL = Number((vL / 0.045).toFixed(1));
     const mvR = Number((vR / 0.045).toFixed(1));
+    const includeRaw = config.logMode === 'raw_adc';
 
     packets.push({
       type: 'techbit_c3_node',
@@ -264,6 +292,8 @@ function generateV2SimPackets(rawScenario, elapsedMs, tickIdx, rigProfile = 'mvp
       nodeId: nodeIds[slot - 1],
       slot,
       fromTrailer: slot >= 3,
+      logMode: config.logMode || 'features_fft',
+      sampleRateHz: 9000,
       tsMs: elapsedMs,
       left: {
         rmsMv: mvL,
@@ -281,6 +311,7 @@ function generateV2SimPackets(rawScenario, elapsedMs, tickIdx, rigProfile = 'mvp
         rh: leftTempType === 'ntc' ? null : Number(rhL.toFixed(1)),
         shtOk: shtOkL,
         spectrum: buildSimSpectrum(mvL, fL, rough, phase + slot),
+        ...(includeRaw ? { rawAdc: buildSimRawAdc(mvL, fL, kL, rough, phase + slot) } : {}),
       },
       right: {
         rmsMv: mvR,
@@ -298,6 +329,7 @@ function generateV2SimPackets(rawScenario, elapsedMs, tickIdx, rigProfile = 'mvp
         rh: rightTempType === 'ntc' ? null : Number(rhR.toFixed(1)),
         shtOk: shtOkR,
         spectrum: buildSimSpectrum(mvR, fR, rough, phase + slot + 2),
+        ...(includeRaw ? { rawAdc: buildSimRawAdc(mvR, fR, kR, rough, phase + slot + 2) } : {}),
       },
       i2c: {
         sda: 8,
@@ -349,11 +381,19 @@ function sendJson(res, statusCode, data) {
 }
 
 function sessionSamplesToCsv(session) {
-  const header = [
+  const samples = session.samples || [];
+  const hasFft = samples.some(
+    (s) =>
+      (Array.isArray(s.spectrum_L) && s.spectrum_L.length === 32) ||
+      (Array.isArray(s.spectrum_R) && s.spectrum_R.length === 32)
+  );
+
+  const baseCols = [
     'session_id',
     'condition',
     'fault_label',
     'vehicle_class',
+    'log_mode',
     'ts_utc',
     'speed_kmh',
     'event_tag',
@@ -376,15 +416,22 @@ function sessionSamplesToCsv(session) {
     'ratio_vib',
     'z_L',
     'z_R',
-  ].join(',');
+  ];
 
+  if (hasFft) {
+    for (let i = 0; i < 32; i++) baseCols.push(`spec_L_${i}`);
+    for (let i = 0; i < 32; i++) baseCols.push(`spec_R_${i}`);
+  }
+
+  const header = baseCols.join(',');
   const p = session.passport;
-  const rows = (session.samples || []).map((s) =>
-    [
+  const rows = samples.map((s) => {
+    const row = [
       p.session_id,
       p.condition,
       p.fault_label,
       p.vehicle_class,
+      s.log_mode || p.log_mode || 'features',
       s.ts_utc,
       s.speed_kmh,
       s.event_tag || 'NONE',
@@ -407,9 +454,68 @@ function sessionSamplesToCsv(session) {
       s.ratio_vib,
       s.z_L,
       s.z_R,
-    ].join(',')
-  );
+    ];
+    if (hasFft) {
+      const spL = Array.isArray(s.spectrum_L) && s.spectrum_L.length === 32 ? s.spectrum_L : new Array(32).fill('');
+      const spR = Array.isArray(s.spectrum_R) && s.spectrum_R.length === 32 ? s.spectrum_R : new Array(32).fill('');
+      for (let i = 0; i < 32; i++) row.push(spL[i]);
+      for (let i = 0; i < 32; i++) row.push(spR[i]);
+    }
+    return row.join(',');
+  });
   return [header, ...rows].join('\n');
+}
+
+function sessionRawWaveformToCsv(session) {
+  const header = [
+    'session_id',
+    'frame_idx',
+    'sample_idx',
+    'ts_utc',
+    'slot',
+    'event_tag',
+    'speed_kmh',
+    'sample_rate_hz',
+    'adc_L',
+    'mv_L',
+    'adc_R',
+    'mv_R',
+  ].join(',');
+  const lines = [header];
+  const mvPerCount = 3300 / 4095;
+  const sid = session.passport.session_id;
+  let frameIdx = 0;
+
+  for (const s of session.samples || []) {
+    const hasL = Array.isArray(s.raw_adc_L) && s.raw_adc_L.length > 0;
+    const hasR = Array.isArray(s.raw_adc_R) && s.raw_adc_R.length > 0;
+    if (!hasL && !hasR) continue;
+    const n = Math.max(hasL ? s.raw_adc_L.length : 0, hasR ? s.raw_adc_R.length : 0);
+    const fsHz = s.raw_sample_rate_hz || 9000;
+    for (let i = 0; i < n; i++) {
+      const aL = hasL && i < s.raw_adc_L.length ? s.raw_adc_L[i] : '';
+      const aR = hasR && i < s.raw_adc_R.length ? s.raw_adc_R[i] : '';
+      const mvL = aL === '' ? '' : ((aL - 2048) * mvPerCount).toFixed(2);
+      const mvR = aR === '' ? '' : ((aR - 2048) * mvPerCount).toFixed(2);
+      lines.push(
+        `${sid},${frameIdx},${i},${s.ts_utc},${s.slot},${s.event_tag || 'NONE'},${s.speed_kmh},${fsHz},${aL},${mvL},${aR},${mvR}`
+      );
+    }
+    frameIdx += 1;
+  }
+  return lines.join('\n');
+}
+
+function logModeToEspCommand(mode) {
+  if (mode === 'features') return 'log features';
+  if (mode === 'raw_adc') return 'log raw';
+  return 'log fft';
+}
+
+function logModeLabelUk(mode) {
+  if (mode === 'features') return 'Оброблені (Хмара)';
+  if (mode === 'raw_adc') return 'Сирі + Ознаки (RAW 9 кГц)';
+  return 'Ознаки + FFT 32 (СТО)';
 }
 
 function createServer(options = {}) {
@@ -441,8 +547,12 @@ function createServer(options = {}) {
     speedKmh: 60,
     pendingEventTag: null,
     potholeMarks: 0,
+    fftFrames: 0,
+    rawFrames: 0,
+    modesUsed: new Set(),
+    estimatedBytes: 0,
     current: null, // { passport, samples: [] }
-    savedSessions: [], // [{ passport, sampleCount, startedAtUtc, stoppedAtUtc, samples }]
+    savedSessions: [], // [{ passport, samples }]
   };
 
   function addLog(tag, text) {
@@ -477,11 +587,15 @@ function createServer(options = {}) {
     const profile = engine.getProfileMeta();
     const tag = datasetRecorder.pendingEventTag;
     datasetRecorder.pendingEventTag = null;
+    const mode = engine.config.logMode || 'features_fft';
 
     for (const ax of engine.axles) {
       if (!ax.online || !profile.slots.includes(ax.slot)) continue;
-      datasetRecorder.current.samples.push({
+      datasetRecorder.modesUsed.add(mode);
+
+      const sample = {
         ts_utc: new Date(nowMs).toISOString(),
+        log_mode: mode,
         speed_kmh: datasetRecorder.speedKmh,
         event_tag: tag || (ax.lastReason === 'POTHOLE_GUARD' ? 'AUTO_POTHOLE' : 'NONE'),
         slot: ax.key,
@@ -503,8 +617,33 @@ function createServer(options = {}) {
         ratio_vib: Number(ax.vibRatio.toFixed(2)),
         z_L: Number(ax.left.baseline.lastZScore.toFixed(2)),
         z_R: Number(ax.right.baseline.lastZScore.toFixed(2)),
-      });
-      if (datasetRecorder.current.samples.length > 6000) {
+      };
+
+      let frameBytes = 240;
+      if (mode === 'features_fft' || mode === 'raw_adc') {
+        sample.spectrum_L = (ax.left.spectrum || []).map((v) => Number((Number(v) || 0).toFixed(1)));
+        sample.spectrum_R = (ax.right.spectrum || []).map((v) => Number((Number(v) || 0).toFixed(1)));
+        datasetRecorder.fftFrames += 1;
+        frameBytes += 380;
+      }
+
+      if (mode === 'raw_adc') {
+        const hasL = Array.isArray(ax.left.rawAdc) && ax.left.rawAdc.length > 0;
+        const hasR = Array.isArray(ax.right.rawAdc) && ax.right.rawAdc.length > 0;
+        sample.raw_sample_rate_hz = ax.left.rawSampleRateHz || ax.right.rawSampleRateHz || 9000;
+        sample.raw_adc_L = hasL ? ax.left.rawAdc.slice() : null;
+        sample.raw_adc_R = hasR ? ax.right.rawAdc.slice() : null;
+        if (hasL || hasR) {
+          datasetRecorder.rawFrames += 1;
+          frameBytes += 2600;
+        }
+      }
+
+      datasetRecorder.current.samples.push(sample);
+      datasetRecorder.estimatedBytes += frameBytes;
+
+      const maxSamples = datasetRecorder.rawFrames > 0 ? 1500 : 6000;
+      if (datasetRecorder.current.samples.length > maxSamples) {
         datasetRecorder.current.samples.shift();
       }
     }
@@ -517,6 +656,13 @@ function createServer(options = {}) {
     const autoId = `STO_${day}_${String(datasetRecorder.sessionSeq).padStart(3, '0')}`;
     const cleanId = String(passportInput.session_id || autoId).replace(/[^A-Za-z0-9_-]/g, '_');
 
+    if (passportInput.log_mode && LOG_MODES.includes(passportInput.log_mode)) {
+      engine.updateConfig({ logMode: passportInput.log_mode });
+      queueEspCommand(logModeToEspCommand(passportInput.log_mode));
+    }
+
+    const activeLogMode = engine.config.logMode || 'features_fft';
+
     const passport = {
       session_id: cleanId,
       vehicle_class: passportInput.vehicle_class || engine.config.vehicleClass || 'crossover',
@@ -526,6 +672,7 @@ function createServer(options = {}) {
       fault_label: passportInput.fault_label || 'HEALTHY_BASELINE',
       fault_wheel: passportInput.fault_wheel || 'AXLE1_RIGHT',
       paired_session_id: passportInput.paired_session_id || '',
+      log_mode: activeLogMode,
       sampling_rate_hz: Number(passportInput.sampling_rate_hz || 9000),
       sensor_model: passportInput.sensor_model || 'Piezo_MCP6002_BAT54S_GY-SHT40',
       mount_type: passportInput.mount_type || 'knuckle_bracket',
@@ -540,16 +687,28 @@ function createServer(options = {}) {
     datasetRecorder.speedKmh = Number(passportInput.speed_kmh ?? 60);
     datasetRecorder.pendingEventTag = null;
     datasetRecorder.potholeMarks = 0;
+    datasetRecorder.fftFrames = 0;
+    datasetRecorder.rawFrames = 0;
+    datasetRecorder.modesUsed = new Set([activeLogMode]);
+    datasetRecorder.estimatedBytes = 0;
     datasetRecorder.current = { passport, samples: [] };
-    addLog('DATASET', `Старт запису ${cleanId} (${passport.vehicle_model} · ${passport.condition})`);
+    addLog(
+      'DATASET',
+      `Старт запису ${cleanId} (${passport.vehicle_model} · ${passport.condition} · ${logModeLabelUk(activeLogMode)})`
+    );
     return passport;
   }
 
   function stopDatasetSession() {
     if (!datasetRecorder.active || !datasetRecorder.current) return null;
+    const modesUsed = Array.from(datasetRecorder.modesUsed);
     const finished = {
       passport: {
         ...datasetRecorder.current.passport,
+        log_mode: engine.config.logMode || datasetRecorder.current.passport.log_mode,
+        log_modes_used: modesUsed,
+        fft_frames: datasetRecorder.fftFrames,
+        raw_frames: datasetRecorder.rawFrames,
         stopped_at_utc: new Date().toISOString(),
         sample_count: datasetRecorder.current.samples.length,
         pothole_marks: datasetRecorder.potholeMarks,
@@ -571,12 +730,16 @@ function createServer(options = {}) {
         const outCsv = path.join(DATASETS_DIR, `${finished.passport.session_id}.csv`);
         fs.writeFileSync(outJson, JSON.stringify(finished, null, 2), 'utf-8');
         fs.writeFileSync(outCsv, sessionSamplesToCsv(finished), 'utf-8');
+        if (finished.passport.raw_frames > 0) {
+          const outRawCsv = path.join(DATASETS_DIR, `${finished.passport.session_id}_raw.csv`);
+          fs.writeFileSync(outRawCsv, sessionRawWaveformToCsv(finished), 'utf-8');
+        }
       } catch (_) {}
     }
 
     addLog(
       'DATASET',
-      `Збережено ${finished.passport.session_id}: ${finished.samples.length} відліків (${finished.passport.condition})`
+      `Збережено ${finished.passport.session_id}: ${finished.samples.length} кадрів (FFT: ${finished.passport.fft_frames}, RAW: ${finished.passport.raw_frames})`
     );
     return finished;
   }
@@ -584,12 +747,16 @@ function createServer(options = {}) {
   function getDatasetSnapshot() {
     return {
       active: datasetRecorder.active,
+      logMode: engine.config.logMode || 'features_fft',
       sessionId: datasetRecorder.current?.passport?.session_id || null,
       startedAtUtc: datasetRecorder.current?.passport?.started_at_utc || null,
       elapsedSec: datasetRecorder.active && datasetRecorder.startedAtMs
         ? Math.floor((Date.now() - datasetRecorder.startedAtMs) / 1000)
         : 0,
       sampleCount: datasetRecorder.current?.samples?.length || 0,
+      fftFrames: datasetRecorder.fftFrames,
+      rawFrames: datasetRecorder.rawFrames,
+      estimatedKb: Math.round(datasetRecorder.estimatedBytes / 1024),
       speedKmh: datasetRecorder.speedKmh,
       potholeMarks: datasetRecorder.potholeMarks,
       passport: datasetRecorder.current?.passport || null,
@@ -601,6 +768,11 @@ function createServer(options = {}) {
         fault_label: s.passport.fault_label,
         fault_wheel: s.passport.fault_wheel,
         paired_session_id: s.passport.paired_session_id,
+        log_mode: s.passport.log_mode || 'features',
+        log_modes_used: s.passport.log_modes_used || [s.passport.log_mode || 'features'],
+        fft_frames: s.passport.fft_frames || 0,
+        raw_frames: s.passport.raw_frames || 0,
+        has_raw: (s.passport.raw_frames || 0) > 0,
         started_at_utc: s.passport.started_at_utc,
         sample_count: s.samples.length,
         pothole_marks: s.passport.pothole_marks || 0,
@@ -740,16 +912,22 @@ function createServer(options = {}) {
 
     if (req.method === 'GET' && pathname.startsWith('/api/dataset/export/')) {
       const id = decodeURIComponent(pathname.slice('/api/dataset/export/'.length));
-      const fmt = urlObj.searchParams.get('format') === 'csv' ? 'csv' : 'json';
+      const rawFmt = urlObj.searchParams.get('format') || 'json';
       const session = datasetRecorder.savedSessions.find((s) => s.passport.session_id === id);
       if (!session) return sendJson(res, 404, { ok: false, error: 'Session not found' });
 
-      if (fmt === 'csv') {
+      if (rawFmt === 'csv') {
         res.writeHead(200, {
           'Content-Type': 'text/csv; charset=utf-8',
           'Content-Disposition': `attachment; filename="${id}.csv"`,
         });
         res.end(sessionSamplesToCsv(session));
+      } else if (rawFmt === 'raw') {
+        res.writeHead(200, {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': `attachment; filename="${id}_raw_9khz.csv"`,
+        });
+        res.end(sessionRawWaveformToCsv(session));
       } else {
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
@@ -803,10 +981,14 @@ function createServer(options = {}) {
         } else if (action === 'config' && body.config) {
           const prevProfile = engine.config.rigProfile;
           const prevVeh = engine.config.vehicleClass;
+          const prevLogMode = engine.config.logMode;
           engine.updateConfig(body.config);
           if (body.config.vehicleClass && body.config.vehicleClass !== prevVeh) {
             queueEspCommand(`vehicle ${engine.config.vehicleClass}`);
             addLog('ML', `Клас авто -> ${engine.config.vehicleClass === 'crossover' ? 'Кросовер (Hyundai Santa Fe)' : 'Фура 40 т'}`);
+          } else if (body.config.logMode && body.config.logMode !== prevLogMode) {
+            queueEspCommand(logModeToEspCommand(engine.config.logMode));
+            addLog('LOGMODE', `Режим логів -> ${logModeLabelUk(engine.config.logMode)}`);
           } else if (body.config.rigProfile && body.config.rigProfile !== prevProfile) {
             engine.resetAlerts();
             addLog('PROFILE', `Профіль стенду: ${engine.getProfileMeta().shortLabel}`);

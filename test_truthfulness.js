@@ -279,6 +279,94 @@ async function runAll() {
     }
   });
 
+  await test('9. Switchable Log Modes (features, features_fft, raw_adc) + C3 rawB64 decode & RAW 9kHz export', async () => {
+    const { server } = createServer({ disableTimers: true, persistDatasets: false });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+
+    try {
+      // Build a real 12-bit 256-sample Base64 raw frame identical to ESP32-C3 `log raw`
+      const rawBuf = Buffer.alloc(256 * 2);
+      for (let i = 0; i < 256; i++) rawBuf.writeUInt16LE(2048 + Math.round(Math.sin(i * 0.4) * 320), i * 2);
+      const rawB64 = rawBuf.toString('base64');
+
+      // 1) Compact features-only session (Cloud / LTE format)
+      await fetch(`${base}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'config', config: { logMode: 'features' } }),
+      });
+      let res = await fetch(`${base}/api/dataset/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ vehicle_model: 'Skoda Octavia', condition: 'AFTER_REPAIR', log_mode: 'features' }),
+      });
+      const sCompact = (await res.json()).passport.session_id;
+      await fetch(`${base}/api/telemetry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...makeAxlePacket(1), _source: 'serial' }),
+      });
+      await fetch(`${base}/api/dataset/stop`, { method: 'POST' });
+
+      const compactCsv = await (await fetch(`${base}/api/dataset/export/${sCompact}?format=csv`)).text();
+      assert.ok(!compactCsv.includes('spec_L_0'), 'Compact features CSV should omit FFT columns');
+
+      // 2) Switch to RAW 9 kHz mode mid-workflow and verify ESP command queued + rawB64 decoded + RAW CSV exported
+      res = await fetch(`${base}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'config', config: { logMode: 'raw_adc' } }),
+      });
+      assert.strictEqual((await res.json()).state.config.logMode, 'raw_adc');
+
+      res = await fetch(`${base}/api/dataset/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vehicle_model: 'Hyundai Santa Fe',
+          condition: 'BEFORE_REPAIR',
+          fault_label: 'BEARING_WEAR_EARLY',
+          log_mode: 'raw_adc',
+        }),
+      });
+      const sRaw = (await res.json()).passport.session_id;
+
+      const pktRaw = makeAxlePacket(1, {
+        left: { rawB64, spectrum: new Array(32).fill(12.5) },
+        right: { rawB64, spectrum: new Array(32).fill(48.2), kurtosis: 6.9, hfEnergy: 0.67 },
+      });
+      pktRaw.sampleRateHz = 9000;
+      const telAck = await (await fetch(`${base}/api/telemetry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...pktRaw, _source: 'serial' }),
+      })).json();
+      assert.ok(telAck.commands.includes('log raw'), 'Expected ESP32 command `log raw` queued');
+
+      const stopRaw = await (await fetch(`${base}/api/dataset/stop`, { method: 'POST' })).json();
+      assert.strictEqual(stopRaw.ok, true);
+      assert.strictEqual(stopRaw.dataset.sessions[0].has_raw, true);
+      assert.strictEqual(stopRaw.dataset.sessions[0].raw_frames, 1);
+
+      const fftCsv = await (await fetch(`${base}/api/dataset/export/${sRaw}?format=csv`)).text();
+      assert.ok(fftCsv.includes('spec_L_0') && fftCsv.includes('spec_R_31'), 'FFT+RAW CSV must include 32-band spectra');
+
+      const rawCsv = await (await fetch(`${base}/api/dataset/export/${sRaw}?format=raw`)).text();
+      const rawLines = rawCsv.trim().split('\n');
+      assert.strictEqual(rawLines.length, 257, 'Expected 1 header + 256 raw 9 kHz ADC rows');
+      assert.ok(rawLines[0].includes('sample_rate_hz,adc_L,mv_L,adc_R,mv_R'));
+
+      // Verify SSE state does NOT bloat payload with 256-sample arrays
+      const stateJson = await (await fetch(`${base}/api/state`)).json();
+      assert.strictEqual(stateJson.axles[0].left.rawAdc, undefined);
+      assert.strictEqual(stateJson.axles[0].left.hasRawAdc, true);
+      assert.strictEqual(stateJson.axles[0].left.rawSamplesCount, 256);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
   console.log(`\nSummary: ${passed} passed, ${process.exitCode ? 'FAILURES PRESENT' : '0 failed'}\n`);
 }
 

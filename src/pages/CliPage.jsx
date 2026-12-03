@@ -8,7 +8,7 @@ import {
   useWorkbench,
 } from '../context/WorkbenchContext';
 
-const LOG_TAGS = ['ALL', 'CLI', 'USB', 'SIM', 'CFG', 'TICKET', 'SYSTEM'];
+const LOG_TAGS = ['ALL', 'LOGMODE', 'DATASET', 'CLI', 'USB', 'SIM', 'CFG', 'TICKET', 'SYSTEM'];
 
 function buildWheelPinRows(code, sensorCfg) {
   const isRight = code.endsWith('-R');
@@ -358,6 +358,10 @@ export default function CliPage() {
                 {[
                   ['ble on', 'BLE 15 хв ON'],
                   ['ble off', 'BLE OFF'],
+                  ['log features', 'Логи: Оброблені'],
+                  ['log fft', 'Логи: + FFT 32'],
+                  ['log raw', 'Логи: Сирі RAW'],
+                  ['relearn', 'Перевчити норму'],
                   ['json', 'JSON потік'],
                   ['status', 'Статус'],
                   ['sim', 'Тест-імпульс'],

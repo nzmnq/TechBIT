@@ -100,7 +100,7 @@ def load_dataset(folder: Path) -> Tuple[List[List[float]], List[int], int]:
             y.append(label)
 
     for cf in sorted(folder.glob("*.csv")):
-        if cf.stem in seen_stems:
+        if cf.stem in seen_stems or cf.stem.endswith("_raw") or cf.stem.endswith("_raw_9khz"):
             continue
         with cf.open("r", encoding="utf-8", newline="") as fh:
             reader = csv.DictReader(fh)

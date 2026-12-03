@@ -11,15 +11,54 @@ import {
 
 const SPEEDS = [0, 40, 60, 80];
 
-export default function DatasetPage() {
-  const { state, postCommand, updateConfig } = useWorkbench();
+const LOG_MODE_OPTIONS = [
+  {
+    id: 'features',
+    title: 'Оброблені (Хмара)',
+    badge: '~15 КБ/хв',
+    tone: 'cyan',
+    desc: 'Тільки легкі ML-ознаки (RMS, Kurt, HF%, Temp, Z) — формат для майбутньої 4G-хмари.',
+  },
+  {
+    id: 'features_fft',
+    title: 'Ознаки + FFT 32 (СТО)',
+    badge: '~45 КБ/хв',
+    tone: 'violet',
+    desc: 'Ознаки + 32 смуги спектра обох коліс — найкраще для бази багатьох авто.',
+  },
+  {
+    id: 'raw_adc',
+    title: 'Сирі RAW 9 кГц',
+    badge: '~320 КБ/хв',
+    tone: 'amber',
+    desc: 'Повна 12-бітна хвиля АЦП (256 відл.) + FFT + ознаки — для глибоких моделей.',
+  },
+];
 
-  const cfg = state?.config || { vehicleClass: 'crossover', baselineMinSamples: 25 };
+function formatLogModeTag(mode) {
+  if (mode === 'raw_adc') return 'RAW 9 кГц';
+  if (mode === 'features_fft') return '+ FFT 32';
+  return 'Оброблені';
+}
+
+export default function DatasetPage() {
+  const { state, postCommand, updateConfig, setLogMode } = useWorkbench();
+
+  const cfg = state?.config || {
+    vehicleClass: 'crossover',
+    baselineMinSamples: 25,
+    logMode: 'features_fft',
+  };
+  const activeLogMode = cfg.logMode || 'features_fft';
   const ds = state?.dataset || {
     active: false,
+    logMode: activeLogMode,
     sessionId: null,
     elapsedSec: 0,
     sampleCount: 0,
+    fftFrames: 0,
+    rawFrames: 0,
+    estimatedKb: 0,
     speedKmh: 60,
     potholeMarks: 0,
     sessions: [],
@@ -56,6 +95,7 @@ export default function DatasetPage() {
       body: JSON.stringify({
         ...passport,
         vehicle_class: cfg.vehicleClass || passport.vehicle_class,
+        log_mode: activeLogMode,
         speed_kmh: ds.speedKmh,
       }),
     });
@@ -185,12 +225,47 @@ export default function DatasetPage() {
             <div>
               <h2>Рекордер датасету СТО &amp; Santa Fe (ДО / ПІСЛЯ ремонту)</h2>
               <p className="panel-sub">
-                Пише всі domain-invariant фічі на кожному кроці разом із JSON-паспортом поїздки.
+                Перемикай формат логів по кнопці в будь-який момент — під 4G-хмару, базу багатьох авто або сирий RAW.
               </p>
             </div>
             <span className="pill tabular" data-state={ds.active ? 'RED' : 'offline'}>
-              {ds.active ? `REC · ${ds.sampleCount} ряд. · ${ds.elapsedSec} с` : 'ГОТОВИЙ ДО ЗАПИСУ'}
+              {ds.active
+                ? `REC · ${ds.sampleCount} кадр. · ~${ds.estimatedKb} КБ · ${ds.elapsedSec} с`
+                : `РЕЖИМ: ${formatLogModeTag(activeLogMode)}`}
             </span>
+          </div>
+
+          {/* 3-Button Log Mode Switcher (Processed / FFT32 / Raw 9 kHz) */}
+          <div className="log-mode-strip">
+            <div className="log-mode-head">
+              <span className="meta-label">Режим запису логів (перемикається на льоту + команда на ESP32-C3)</span>
+              {ds.active && (
+                <span className="mono tabular log-mode-live-meta">
+                  FFT: {ds.fftFrames} · RAW: {ds.rawFrames}
+                </span>
+              )}
+            </div>
+            <div className="log-mode-grid" role="group" aria-label="Режим запису логів">
+              {LOG_MODE_OPTIONS.map((opt) => {
+                const selected = activeLogMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className="log-mode-card"
+                    data-tone={opt.tone}
+                    aria-pressed={selected}
+                    onClick={() => setLogMode(opt.id)}
+                  >
+                    <div className="log-mode-card-top">
+                      <strong>{opt.title}</strong>
+                      <span className="log-mode-size mono tabular">{opt.badge}</span>
+                    </div>
+                    <span className="log-mode-desc">{opt.desc}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Live Drive Controls (Speed 0/40/60/80 + Pothole Mark + Rec Toggle) */}
@@ -375,11 +450,19 @@ export default function DatasetPage() {
                         {s.condition}
                       </span>
                       <span className="pill">{s.fault_label}</span>
+                      <span
+                        className="pill"
+                        data-state={s.has_raw ? 'RED' : s.fft_frames > 0 ? 'SHADOW' : 'offline'}
+                      >
+                        {formatLogModeTag(s.has_raw ? 'raw_adc' : s.log_mode)}
+                      </span>
                     </div>
                     <span className="incident-meta tabular">{fmtUtcTime(s.started_at_utc)} UTC</span>
                   </div>
                   <div className="incident-meta tabular">
-                    {s.vehicle_model} ({s.vehicle_class}) · {s.sample_count} відліків · ям: {s.pothole_marks}
+                    {s.vehicle_model} ({s.vehicle_class}) · {s.sample_count} кадр.
+                    {s.fft_frames > 0 ? ` · FFT: ${s.fft_frames}` : ''}
+                    {s.raw_frames > 0 ? ` · RAW: ${s.raw_frames}` : ''} · ям: {s.pothole_marks}
                   </div>
                   <div className="incident-actions">
                     <a
@@ -398,6 +481,16 @@ export default function DatasetPage() {
                       <DownloadIcon />
                       <span>JSON Паспорт</span>
                     </a>
+                    {s.has_raw && (
+                      <a
+                        className="btn btn-sm btn-secondary btn-icon-start"
+                        href={`/api/dataset/export/${encodeURIComponent(s.session_id)}?format=raw`}
+                        download={`${s.session_id}_raw_9khz.csv`}
+                      >
+                        <DownloadIcon />
+                        <span>RAW CSV (9 кГц)</span>
+                      </a>
+                    )}
                   </div>
                 </article>
               ))
