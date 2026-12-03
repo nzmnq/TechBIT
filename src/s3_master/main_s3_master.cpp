@@ -347,6 +347,9 @@ void handleSerialCmd(const char* line) {
         g_rules.resetBaselines();
         saveConfigToNvs();
         Serial.println("[S3 Master] Vehicle class -> TRUCK (40t)");
+    } else if (std::strcmp(line, "log features") == 0 || std::strcmp(line, "log fft") == 0 ||
+               std::strcmp(line, "log raw") == 0) {
+        Serial.printf("[S3 Master] Log mode acknowledged: %s\n", line + 4);
     } else if (std::strncmp(line, "cfg ", 4) == 0) {
         if (rules::applyJsonConfigUpdate(line + 4, g_rules.config())) {
             saveConfigToNvs();
