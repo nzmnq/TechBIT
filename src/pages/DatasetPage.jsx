@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { fmtNum, fmtUtcTime, useWorkbench } from '../context/WorkbenchContext';
 import {
+  ActivityIcon,
   DownloadIcon,
   FlagIcon,
   IconSwap,
@@ -61,6 +62,8 @@ export default function DatasetPage() {
     estimatedKb: 0,
     speedKmh: 60,
     potholeMarks: 0,
+    roughRoadMode: false,
+    roughRoadFrames: 0,
     sessions: [],
   };
 
@@ -118,6 +121,14 @@ export default function DatasetPage() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ eventTag }),
+    });
+  };
+
+  const toggleRoughRoadMode = async () => {
+    await fetch('/api/dataset/mark', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roughRoadMode: !ds.roughRoadMode }),
     });
   };
 
@@ -288,6 +299,21 @@ export default function DatasetPage() {
             </div>
 
             <div className="rec-action-group">
+              <button
+                type="button"
+                className="btn btn-secondary btn-icon-start btn-rough-road"
+                aria-pressed={Boolean(ds.roughRoadMode)}
+                title="Режим дуже поганої дороги: безперервно позначає кадри як ROUGH_ROAD, поки ви їдете по ямах"
+                onClick={toggleRoughRoadMode}
+              >
+                <ActivityIcon />
+                <span>
+                  {ds.roughRoadMode
+                    ? `Яма на ямі · ВКЛ${ds.roughRoadFrames > 0 ? ` (${ds.roughRoadFrames})` : ''}`
+                    : 'Яма на ямі'}
+                </span>
+              </button>
+
               <button
                 type="button"
                 className="btn btn-secondary btn-icon-start"
@@ -463,6 +489,7 @@ export default function DatasetPage() {
                     {s.vehicle_model} ({s.vehicle_class}) · {s.sample_count} кадр.
                     {s.fft_frames > 0 ? ` · FFT: ${s.fft_frames}` : ''}
                     {s.raw_frames > 0 ? ` · RAW: ${s.raw_frames}` : ''} · ям: {s.pothole_marks}
+                    {s.rough_road_frames > 0 ? ` · погана дорога: ${s.rough_road_frames}` : ''}
                   </div>
                   <div className="incident-actions">
                     <a

@@ -92,8 +92,8 @@ def load_dataset(folder: Path) -> Tuple[List[List[float]], List[int], int]:
         seen_stems.add(jf.stem)
         for row in samples:
             tag = str(row.get("event_tag", "NONE")).upper()
-            if "POTHOLE" in tag:
-                continue  # Exclude labeled road potholes from bearing/brake classifier training
+            if "POTHOLE" in tag or "ROUGH_ROAD" in tag:
+                continue  # Exclude labeled road potholes & destroyed roads from bearing/brake classifier training
             if float(row.get("speed_kmh", 60) or 0) <= 0:
                 continue  # Exclude stationary frames
             X.append(extract_row_features(row))
@@ -107,7 +107,7 @@ def load_dataset(folder: Path) -> Tuple[List[List[float]], List[int], int]:
             rows_in_file = 0
             for row in reader:
                 tag = str(row.get("event_tag", "NONE")).upper()
-                if "POTHOLE" in tag:
+                if "POTHOLE" in tag or "ROUGH_ROAD" in tag:
                     continue
                 if float(row.get("speed_kmh", 60) or 0) <= 0:
                     continue

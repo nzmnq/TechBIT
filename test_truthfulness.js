@@ -260,20 +260,37 @@ async function runAll() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...makeAxlePacket(1), _source: 'serial' }),
       });
+      await fetch(`${base}/api/dataset/mark`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roughRoadMode: true }),
+      });
+      await fetch(`${base}/api/telemetry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...makeAxlePacket(1), _source: 'serial' }),
+      });
+      await fetch(`${base}/api/dataset/mark`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roughRoadMode: false }),
+      });
 
       res = await fetch(`${base}/api/dataset/stop`, { method: 'POST' });
       const stopped = await res.json();
       assert.strictEqual(stopped.ok, true);
-      assert.strictEqual(stopped.sampleCount, 2);
+      assert.strictEqual(stopped.sampleCount, 3);
+      assert.strictEqual(stopped.dataset.sessions[0].rough_road_frames, 1);
 
       const csv = await (await fetch(`${base}/api/dataset/export/${sessionId}?format=csv`)).text();
       assert.ok(csv.includes('kurtosis_L,kurtosis_R,hf_energy_L,hf_energy_R'));
       assert.ok(csv.includes('BEARING_WEAR_EARLY'));
       assert.ok(csv.includes('POTHOLE'));
+      assert.ok(csv.includes('ROUGH_ROAD'));
 
       const jsonObj = await (await fetch(`${base}/api/dataset/export/${sessionId}?format=json`)).json();
       assert.strictEqual(jsonObj.passport.vehicle_model, 'Hyundai Santa Fe');
-      assert.strictEqual(jsonObj.samples.length, 2);
+      assert.strictEqual(jsonObj.samples.length, 3);
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

@@ -547,6 +547,8 @@ function createServer(options = {}) {
     speedKmh: 60,
     pendingEventTag: null,
     potholeMarks: 0,
+    roughRoadMode: false,
+    roughRoadFrames: 0,
     fftFrames: 0,
     rawFrames: 0,
     modesUsed: new Set(),
@@ -593,11 +595,22 @@ function createServer(options = {}) {
       if (!ax.online || !profile.slots.includes(ax.slot)) continue;
       datasetRecorder.modesUsed.add(mode);
 
+      const autoTag =
+        ax.lastReason === 'POTHOLE_GUARD'
+          ? 'AUTO_POTHOLE'
+          : datasetRecorder.roughRoadMode
+            ? 'ROUGH_ROAD'
+            : ax.lastReason === 'COBBLESTONE_FILTERED'
+              ? 'AUTO_ROUGH_ROAD'
+              : 'NONE';
+      const eventTag = tag || autoTag;
+      if (eventTag === 'ROUGH_ROAD') datasetRecorder.roughRoadFrames += 1;
+
       const sample = {
         ts_utc: new Date(nowMs).toISOString(),
         log_mode: mode,
         speed_kmh: datasetRecorder.speedKmh,
-        event_tag: tag || (ax.lastReason === 'POTHOLE_GUARD' ? 'AUTO_POTHOLE' : 'NONE'),
+        event_tag: eventTag,
         slot: ax.key,
         rms_L: Number(ax.left.rmsMmS.toFixed(3)),
         rms_R: Number(ax.right.rmsMmS.toFixed(3)),
@@ -687,6 +700,7 @@ function createServer(options = {}) {
     datasetRecorder.speedKmh = Number(passportInput.speed_kmh ?? 60);
     datasetRecorder.pendingEventTag = null;
     datasetRecorder.potholeMarks = 0;
+    datasetRecorder.roughRoadFrames = 0;
     datasetRecorder.fftFrames = 0;
     datasetRecorder.rawFrames = 0;
     datasetRecorder.modesUsed = new Set([activeLogMode]);
@@ -712,6 +726,7 @@ function createServer(options = {}) {
         stopped_at_utc: new Date().toISOString(),
         sample_count: datasetRecorder.current.samples.length,
         pothole_marks: datasetRecorder.potholeMarks,
+        rough_road_frames: datasetRecorder.roughRoadFrames,
       },
       samples: datasetRecorder.current.samples,
     };
@@ -759,6 +774,8 @@ function createServer(options = {}) {
       estimatedKb: Math.round(datasetRecorder.estimatedBytes / 1024),
       speedKmh: datasetRecorder.speedKmh,
       potholeMarks: datasetRecorder.potholeMarks,
+      roughRoadMode: datasetRecorder.roughRoadMode,
+      roughRoadFrames: datasetRecorder.roughRoadFrames,
       passport: datasetRecorder.current?.passport || null,
       sessions: datasetRecorder.savedSessions.map((s) => ({
         session_id: s.passport.session_id,
@@ -776,6 +793,7 @@ function createServer(options = {}) {
         started_at_utc: s.passport.started_at_utc,
         sample_count: s.samples.length,
         pothole_marks: s.passport.pothole_marks || 0,
+        rough_road_frames: s.passport.rough_road_frames || 0,
       })),
     };
   }
@@ -886,6 +904,13 @@ function createServer(options = {}) {
         if (body.speedKmh !== undefined && Number.isFinite(Number(body.speedKmh))) {
           datasetRecorder.speedKmh = Number(body.speedKmh);
           addLog('DATASET', `Швидкість поїздки -> ${datasetRecorder.speedKmh} км/год`);
+        }
+        if (typeof body.roughRoadMode === 'boolean') {
+          datasetRecorder.roughRoadMode = body.roughRoadMode;
+          addLog(
+            'DATASET',
+            `Режим «Яма на ямі» (дуже погана дорога) -> ${datasetRecorder.roughRoadMode ? 'УВІМКНЕНО' : 'ВИМКНЕНО'}`
+          );
         }
         if (body.eventTag) {
           datasetRecorder.pendingEventTag = String(body.eventTag).toUpperCase().slice(0, 24);

@@ -2154,6 +2154,13 @@ canvas {
   flex-wrap: wrap;
 }
 
+.btn-rough-road[aria-pressed='true'] {
+  background: oklch(0.84 0.17 85 / 0.18);
+  border-color: var(--yellow);
+  color: var(--yellow);
+  box-shadow: 0 0 0 1px oklch(0.84 0.17 85 / 0.3);
+}
+
 .ml-cmd-callout {
   background: #09071a;
   border: 1px solid var(--border-structural);
