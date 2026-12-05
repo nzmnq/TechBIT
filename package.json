@@ -1,12 +1,31 @@
 {
-  "name": "techbit-project",
-  "version": "1.0.0",
+  "name": "techbit-website",
+  "version": "2.0.0",
   "private": true,
-  "description": "Веб-сайт та каталог курсового проекту команди TechBit (React + Node.js API)",
+  "description": "Статичний багатомовний сайт системи контролю гальм і коліс від TechBIT (Next.js App Router, SEO, MDX)",
   "scripts": {
-    "install:all": "npm --prefix server install && npm --prefix client install",
-    "server": "npm --prefix server start",
-    "client": "npm --prefix client run dev",
-    "build": "npm --prefix client run build"
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "preview": "node scripts/preview-server.mjs",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "verify": "node scripts/verify-site.mjs"
+  },
+  "dependencies": {
+    "@mdx-js/mdx": "^3.1.0",
+    "gray-matter": "^4.0.3",
+    "next": "^15.5.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "remark-gfm": "^4.0.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.0",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.8.0"
   }
 }

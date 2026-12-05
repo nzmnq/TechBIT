@@ -1,0 +1,41 @@
+# Осьовик — система контролю гальм і коліс від TechBIT
+
+> Осьовик — система контролю гальм і коліс від TechBIT, яка безперервно вимірює температуру й вібрацію на кожній осі тягача та причепа й попереджає водія про перегрів у кабіні.
+
+Osovyk is a wheel and brake monitoring system by TechBIT that continuously measures temperature and vibration on every tractor and trailer axle and alerts the driver inside the cab.
+
+## Коротко про продукт
+
+- Призначення: контроль стану коліс і гальм на п'ятиосьовій зчіпці (двовісний тягач і тривісний напівпричіп).
+- Принцип роботи: датчик на кожній осі вимірює температуру й вібрацію обох коліс. Система порівнює ліве колесо з правим, щоб відрізнити локальний перегрів від затяжного гальмування на спуску.
+- Зв'язок із причепом: бездротовий, без додаткових дротів між тягачем і напівпричепом під час перечіплювання.
+- Сповіщення: водій бачить попередження на екрані в кабіні із зазначенням конкретної осі та сторони.
+- Ціна: ціна за запитом (залежить від кількості осей).
+- Команда: TechBIT, Львів, Україна (Назарій Доскочинський, Тарас Недовіз, Матвій Івков).
+
+## Основні сторінки українською
+
+- Головна: /
+- Як працює система: /yak-pratsiuie/
+- Порівняння способів контролю перегріву коліс: /porivniannia/
+- Питання й відповіді: /pytannia/
+- Команда TechBIT: /pro-nas/
+- Контакти: /kontakty/
+- Статті: /statti/
+- Політика конфіденційності: /polityka-konfidentsiinosti/
+
+## Статті (українською)
+
+- Чому гріється ступиця на причепі й чим це закінчується: /statti/chomu-hriietsia-stupytsia-na-prychepi/
+- Скільки коштує одне заклинене колесо: /statti/skilky-koshtuie-odne-zaklynene-koleso/
+- Як перевіряють перегрів коліс: чотири способи: /statti/iak-pereviriaiut-perehriv-kolis-chotyry-sposoby/
+- Чому різниця між лівим і правим колесом важить більше, ніж сама температура: /statti/chomu-riznytsia-mizh-livym-i-pravym-kolesom-vazhyt-bilshe/
+- Пожежі фур і причепів: звідки вони починаються: /statti/pozhezhi-fur-i-prychepiv-zvidky-vony-pochynaiutsia/
+
+## English pages
+
+- Home: /en/
+- How it works: /en/how-it-works/
+- Problem and market: /en/market/
+- Team: /en/team/
+- Contact: /en/contact/

@@ -1,33 +1,58 @@
-# TechBIT — B2B IoT + SaaS платформа та каталог (MVP)
+# Осьовик — сайт системи контролю гальм і коліс від TechBIT
 
-Веб-додаток і хмарний бекенд **TechBIT** (Frontend: React + Vite + i18n `uk.json`/`en.json`, Backend: Node.js + Express) для B2B-продажів комплектів моніторингу фур/причепів та консолі інцидентів (Software Spec v2.0).
+Статичний двомовний сайт продукту на **Next.js (App Router)** із повною генерацією HTML під час збірки (`output: 'export'`), без серверних функцій, без бази даних, без форм і без cookie.
 
-## Основний функціонал
+## Стек та ключові характеристики
 
-- **Головна (`HomePage`)**: B2B цінність (запобігання поломкам ступиць, гальм і пожежам коліс), модель доступу (міні LED водію без BLE / сервісний BLE інсталятору / Cloud SaaS), інтерактивний **калькулятор вартості заліза, підписки SaaS та економії (Стандарт vs Design Partners)**, багаторівнева таблиця реакції (`GREEN`, `SHADOW`, `YELLOW`, `RED`).
-- **Каталог (`CatalogPage`)**: готові комплекти (`TB-FULL-10`, `TB-TRACTOR-4`, `TB-TRAILER-6`, `TB-PARTNER-PILOT`) та змінні модулі (`C3 Node`, `C3 Trailer Bridge`, `S3 Master LTE`, монтаж `Deutsch DT`), ціни в грн і `$` + щомісячна SaaS-підписка, робочий кошик із вибором плану (`Стандарт B2B` / `Design Partner 0 грн за 6 міс.`).
-- **Web-адмінка моніторингу (`AdminPage`)**:
-  - Роздільна модель парку (`Tractor` / `Trailer` / `SensorNode`, Drop & Hook);
-  - Конвертація часу з `UTC` у локальний час, одиниці СІ (`°C`, `mm/s`);
-  - Симулятор `S3 -> Cloud ANOMALY_BURST` (`POST /api/ingest`) із прев’ю Telegram-алерта;
-  - Закриття інцидентів механіком у 2 кліки (Ground Truth) та експорт ML-датасету (`CSV` / `JSON`);
-  - Віддалений конфігуратор JSON-порогів для `ESP32-S3` (з перемикачем `Shadow Mode`).
+- **Фреймворк:** Next.js 15 (App Router), TypeScript, Tailwind CSS v4.
+- **Статті:** MDX-файли у `src/content/articles/` із метаданими у frontmatter (5 стартових матеріалів).
+- **Мови:** українська в корені (`/` — `<html lang="uk">`) та англійська у `/en/` (`<html lang="en">`) із взаємними `hreflang` лише для двомовних пар.
+- **SEO та ШІ-пошук:** унікальні `title`, `description`, `canonical`, Open Graph (`public/og/`), серверний JSON-LD (`Organization`, `WebSite`, `Product`, `BreadcrumbList`, `FAQPage`, `Article`, `Person`), `sitemap.xml`, `robots.txt` (дозволено пошукові та ШІ-пошукові боти, заборонено навчальні) та `llms.txt`.
+- **Візуал:** семантична схема п’ятиосьової фури у форматі inline SVG із текстовими підписами (`src/components/TruckSchematicSvg.tsx`), без стоків і рендерів.
+- **Аналітика:** без cookie (опціональний Cloudflare Web Analytics через `NEXT_PUBLIC_CF_BEACON_TOKEN` + події кліків по `tel:`, Viber і Telegram).
 
-## API Ендпоїнти (`server/index.js`)
+## Структура сторінок
 
-- `GET /api/categories`, `GET /api/products`, `GET /api/about`
-- `POST /api/orders`, `POST /api/consultations`
-- `GET /api/fleet`, `POST /api/ingest`
-- `GET /api/incidents`, `PATCH /api/incidents/:ticketId`
-- `GET /api/dataset/export?format=csv`
-- `PUT /api/devices/:deviceId/config`
+| Українська версія | Англійська версія | Призначення |
+|---|---|---|
+| `/` | `/en/` | Головна (`Product` JSON-LD) |
+| `/yak-pratsiuie/` | `/en/how-it-works/` | Принцип роботи + SVG-схема фури (`Product` JSON-LD) |
+| `/porivniannia/` | — | Таблиця порівняння чотирьох способів контролю |
+| `/pytannia/` | — | 8 питань і відповідей, включно з обмеженнями (`FAQPage` JSON-LD) |
+| `/pro-nas/` | `/en/team/` | Команда TechBIT зі Львова (`Person` JSON-LD) |
+| `/kontakty/` | `/en/contact/` | Прямі контакти (`tel:`, Viber, Telegram, email) |
+| `/statti/` та `/statti/<slug>/` | — | База статей у MDX (`Article` JSON-LD) |
+| `/polityka-konfidentsiinosti/` | — | Політика конфіденційності (без cookie і без форм) |
+| — | `/en/market/` | Проблема, статистика та ринок для менторів, грантів, інвесторів |
 
-## Локальний запуск
+## Команди запуску та перевірки
 
 ```bash
-npm run install:all   # 1 раз (якщо ще не встановлено)
-npm run build         # збірка клієнта в client/dist
-npm run server        # Node.js API + роздача клієнта на http://localhost:5000
+npm install         # встановлення залежностей
+npm run dev         # локальна розробка на http://localhost:3000
+npm run typecheck   # перевірка типів TypeScript
+npm run build       # повна статична збірка у папку out/
+npm run verify      # автоперевірка всіх 18 сторінок, HTML, JSON-LD, hreflang, robots.txt, sitemap.xml
 ```
 
-*(Попередня версія v1 збережена локально в гілці `legacy-v1-archive` → папка `legacy_v1_code/`.)*
+Для локальної перевірки готової статики (`out/`):
+
+```bash
+npm run preview     # локальний статичний сервер на http://127.0.0.1:4173/
+```
+
+## Налаштування перед бойовим запуском
+
+Усі змінні бренду, домену та контактів зібрано в одному файлі — [`src/lib/site-config.ts`](src/lib/site-config.ts) (підтримується перевизначення через змінні середовища):
+
+- `NEXT_PUBLIC_SITE_URL` — бойовий домен у зоні `.com.ua` (за замовчуванням `https://osovyk.com.ua`)
+- `NEXT_PUBLIC_CONTACT_PHONE_DISPLAY` та `NEXT_PUBLIC_CONTACT_PHONE_HREF` — окремий номер телефону для сайту
+- `NEXT_PUBLIC_CONTACT_VIBER`, `NEXT_PUBLIC_CONTACT_TELEGRAM`, `NEXT_PUBLIC_CONTACT_EMAIL`
+- `NEXT_PUBLIC_YOUTUBE_URL`, `NEXT_PUBLIC_LINKEDIN_URL`, `NEXT_PUBLIC_LINKEDIN_NAZARII`, `NEXT_PUBLIC_LINKEDIN_TARAS`, `NEXT_PUBLIC_LINKEDIN_MATVII` — автоматично потрапляють у JSON-LD `sameAs`
+- `NEXT_PUBLIC_CF_BEACON_TOKEN` — токен Cloudflare Web Analytics (без cookie)
+- Фото команди: додайте WebP/AVIF у `public/images/team/` і вкажіть `photoSrc` у `TEAM_MEMBERS` (`src/lib/site-config.ts`)
+
+## Деплой
+
+- **Cloudflare Pages (безкоштовно для комерційного сайту):** команда збірки `npm run build`, директорія виводу `out`.
+- **Vercel:** вкажіть кореневу папку проєкту (`website` у монорепозиторії `main` або корінь гілки `web-development`), команда збірки `npm run build`, директорія виводу `out`.
