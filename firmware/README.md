@@ -33,11 +33,16 @@
 | **1.28" GC9A01 TFT (SPI2 / FSPI)** | CS / RES / DC(A0) / MOSI(SDA) / SCK / LED | `GPIO6` / `GPIO7` / `GPIO15` / `GPIO16` / `GPIO17` / `GPIO18` | Роз'єми `J2A` (3V3, GND, CS, RES) + `J2B` (DC, MOSI, SCK, LED), 40 MHz |
 | **microSD на дисплеї (SPI3 / HSPI)** | CS / MOSI / MISO / SCK | `GPIO9` / `GPIO10` / `GPIO11` / `GPIO12` | Роз'єм `J3` (JST-XH 4P поруч із `J2A/J2B`), окрема шина SPI3 |
 
-## Логування microSD та Serial CLI (`s3_master`, 115200 baud)
+## Логування microSD, ML-ознаки та Serial CLI (`s3_master` & `c3_node`, 115200 baud)
+- **Панель порогів і множників для тестування:** усі константи спрацювання гальм (`ΔT`, `°C`), множники перекосу вібрації (`1.45x / 1.50x / 1.55x / 1.65x / 2.20x`), пороги `Kurtosis / HF% / Z-score`, фільтри ям і таймери винесені з українськими коментарями на самий верх файлу [`include/techbit_config.h`](include/techbit_config.h).
+- **Доменно-інваріантний ML та Auto-Baseline:** `c3_node` передає 3-й CAN-кадр `MSG_AXLE_ML_FEATURES (0x05)` (`kurtosis`, `hfEnergy`, `bandLow`, `tonality`), а `s3_master` автоматично вивчає норму авто (**Hyundai Santa Fe / Кросовер** або **Фура 40 т**) і заморожує її при аномалії.
 - **Шляхи на microSD:**
-  - `/techbit/telemetry.csv` — щосекундні знімки активних вузлів (`utc_iso, uptime_ms, severity, wheel_code, node_id, slot, from_trailer, temp_l_c, temp_r_c, vib_l_mms, vib_r_mms, freq_l_hz, freq_r_hz, flags`).
+  - `/techbit/telemetry.csv` — щосекундні знімки активних вузлів (температура, вібрація, частоти + `kurt_l/r`, `hf_l/r`, `z_l/r`).
   - `/techbit/events/evt_<seq>_<wheel>.json` — миттєве збереження `ANOMALY_BURST` JSON-пакетів при переході в `SHADOW` / `YELLOW` / `RED`.
 - **Команди CLI:**
+  - `relearn` — скинути вивчену норму (Auto-Baseline) після ремонту або перестановки на інше авто.
+  - `vehicle crossover` / `vehicle truck` — перемкнути клас авто (`Hyundai Santa Fe` / `Фура 40 т`, зберігається в NVS).
+  - `log features` / `log fft` / `log raw` (`c3_node`) — перемикання USB-логів між легкими ознаками, 32-смуговим FFT та сирими 12-бітними кадрами АЦП (`rawB64`, 9 кГц).
   - `status` / `dump` — загальний стан вузлів, LTE, BLE, TFT (PSRAM/Band) та SD-карти.
   - `sd` — показати статистику microSD або повторно змонтувати (`remount()`) карту.
   - `disp` — запустити 3-секундний RGB-тест дисплея та світлодіодів.

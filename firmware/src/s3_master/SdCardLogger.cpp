@@ -155,14 +155,15 @@ void SdCardLogger::logTelemetrySnapshot(const char* utcIso,
 
     if (needHeader || f.size() == 0U) {
         f.println("utc_iso,uptime_ms,severity,wheel_code,node_id,slot,from_trailer,"
-                  "temp_l_c,temp_r_c,vib_l_mms,vib_r_mms,freq_l_hz,freq_r_hz,flags");
+                  "temp_l_c,temp_r_c,vib_l_mms,vib_r_mms,freq_l_hz,freq_r_hz,"
+                  "kurt_l,kurt_r,hf_l,hf_r,z_l,z_r,flags");
     }
 
     const char* tsStr  = (utcIso && utcIso[0] != '\0') ? utcIso : "1970-01-01T00:00:00Z";
     const char* sevStr = severityLabel(ind.driverSeverity);
     const char* wcStr  = (ind.wheelCode[0] != '\0') ? ind.wheelCode : "OK";
 
-    char row[192];
+    char row[256];
     for (uint8_t i = 0; i < maxNodes; ++i) {
         if (!nodes[i].used || !nodes[i].online) continue;
 
@@ -171,7 +172,7 @@ void SdCardLogger::logTelemetrySnapshot(const char* utcIso,
 
         const int len = std::snprintf(
             row, sizeof(row),
-            "%s,%lu,%s,%s,%s,%u,%u,%.1f,%.1f,%.2f,%.2f,%u,%u,0x%02X",
+            "%s,%lu,%s,%s,%s,%u,%u,%.1f,%.1f,%.2f,%.2f,%u,%u,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,0x%02X",
             tsStr,
             static_cast<unsigned long>(uptimeMs),
             sevStr,
@@ -185,6 +186,12 @@ void SdCardLogger::logTelemetrySnapshot(const char* utcIso,
             nodes[i].telemetry.vibRmsRight,
             static_cast<unsigned>(nodes[i].telemetry.domFreqLeftHz),
             static_cast<unsigned>(nodes[i].telemetry.domFreqRightHz),
+            nodes[i].telemetry.kurtosisLeft,
+            nodes[i].telemetry.kurtosisRight,
+            nodes[i].telemetry.hfEnergyLeft,
+            nodes[i].telemetry.hfEnergyRight,
+            nodes[i].baseLeft.lastZScore,
+            nodes[i].baseRight.lastZScore,
             static_cast<unsigned>(nodes[i].telemetry.statusFlags));
 
         if (len > 0) {

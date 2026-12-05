@@ -8,19 +8,40 @@
 namespace techbit {
 namespace rules {
 
-// Cloud-configurable threshold set (loaded from NVS or updated via JSON over LTE).
+// ============================================================================
+// Усі стартові пороги й множники для тестування винесені на самий верх файлу:
+//   firmware/include/techbit_config.h
+// Також їх можна змінювати на льоту без перепрошивки через CLI: `cfg {...}`
+// ============================================================================
+
+// Клас авто адаптує шумову «підлогу» підвіски (тихий кросовер vs шумна фура),
+// але доменно-інваріантні ознаки (kurtosis, HF energy, Z-score, L/R ratio, ΔT) універсальні.
+enum VehicleClass : uint8_t {
+    VEHICLE_CROSSOVER = 0, // Hyundai Santa Fe / легковий кросовер MVP
+    VEHICLE_TRUCK     = 1  // 40-тонний тягач + причеп
+};
+
+// Динамічний набір порогів (ініціалізується константами з techbit_config.h,
+// може оновлюватись з NVS або по JSON через LTE/USB).
 struct RuleConfig {
-    float    tempWarnC           = kDefaultTempWarnC;
-    float    tempCritC           = kDefaultTempCritC;
-    float    axleTempDeltaWarnC  = kDefaultAxleTempDeltaWarnC;  // 15..20°C L vs R
-    float    axleTempDeltaCritC  = kDefaultAxleTempDeltaCritC;
-    float    vibWarnRmsMmS       = kDefaultVibWarnRmsMmS;
-    float    vibCritRmsMmS       = kDefaultVibCritRmsMmS;
-    float    vibDeltaRatioWarn   = kDefaultVibDeltaRatioWarn;
-    float    shadowVibRatio      = kDefaultShadowVibRatio;
-    uint32_t yellowConfirmMs     = kDefaultYellowConfirmMs;     // > 60 s ignores potholes
-    uint32_t redConfirmMs        = kDefaultRedConfirmMs;
-    bool     shadowModeEnabled   = true;
+    VehicleClass vehicleClass    = kDefaultVehicleIsCrossover ? VEHICLE_CROSSOVER : VEHICLE_TRUCK;
+    float    tempWarnC           = kDefaultTempWarnC;           // ЖОВТИЙ по температурі колеса (°C)
+    float    tempCritC           = kDefaultTempCritC;           // ЧЕРВОНИЙ по температурі колеса (°C)
+    float    axleTempDeltaWarnC  = kDefaultAxleTempDeltaWarnC;  // ЖОВТИЙ по ΔT ліве vs праве (°C)
+    float    axleTempDeltaCritC  = kDefaultAxleTempDeltaCritC;  // ЧЕРВОНИЙ по ΔT ліве vs праве (°C)
+    float    vibWarnRmsMmS       = kDefaultVibWarnRmsMmS;       // ЖОВТИЙ по абсолютній вібрації (мм/с)
+    float    vibCritRmsMmS       = kDefaultVibCritRmsMmS;       // ЧЕРВОНИЙ по абсолютній вібрації (мм/с)
+    float    vibDeltaRatioWarn   = kDefaultVibDeltaRatioWarn;   // Перекіс вібрації у разах (L vs R / інші осі)
+    float    shadowVibRatio      = kDefaultShadowVibRatio;      // Чутливість тихого Shadow Mode (у разах)
+    float    kurtosisWarn        = kDefaultKurtosisWarn;        // Поріг різкості ударів підшипника (~3.0 норма)
+    float    hfEnergyWarn        = kDefaultHfEnergyWarn;        // Поріг високого писку 600..4500 Гц (частка)
+    float    zScoreWarn          = kDefaultZScoreWarn;          // ЖОВТИЙ по відхиленню від норми (σ)
+    float    zScoreCrit          = kDefaultZScoreCrit;          // ЧЕРВОНИЙ по відхиленню від норми (σ)
+    uint32_t baselineMinSamples  = kDefaultBaselineMinSamples;  // Мін. спокійних кадрів для вивчення норми
+    bool     autoBaselineEnabled = kDefaultAutoBaselineEnabled; // Самонавчання нормі конкретного авто
+    uint32_t yellowConfirmMs     = kDefaultYellowConfirmMs;     // Таймер підтвердження ЖОВТОГО (мс)
+    uint32_t redConfirmMs        = kDefaultRedConfirmMs;        // Таймер підтвердження ЧЕРВОНОГО (мс)
+    bool     shadowModeEnabled   = kDefaultShadowModeEnabled;   // Тихий режим Shadow Mode
     uint32_t configVersion       = 1;
 };
 
@@ -67,9 +88,20 @@ inline bool extractBoolField(const char* json, const char* key, bool& outVal) {
     return false;
 }
 
+inline bool extractStringMatch(const char* json, const char* key, const char* expected) {
+    if (!json || !key || !expected) return false;
+    const char* p = std::strstr(json, key);
+    if (!p) return false;
+    p = std::strchr(p + std::strlen(key), ':');
+    if (!p) return false;
+    ++p;
+    while (*p == ' ' || *p == '\t' || *p == '"') ++p;
+    return std::strncmp(p, expected, std::strlen(expected)) == 0;
+}
+
 } // namespace detail
 
-// Updates only present fields from a compact cloud JSON config payload (zero heap allocation).
+// Updates only present fields from a compact cloud/USB JSON config payload (zero heap allocation).
 inline bool applyJsonConfigUpdate(const char* json, RuleConfig& cfg) {
     if (!json) return false;
     bool changed = false;
@@ -78,6 +110,13 @@ inline bool applyJsonConfigUpdate(const char* json, RuleConfig& cfg) {
     uint32_t uVal = 0;
     bool bVal = false;
 
+    if (detail::extractStringMatch(json, "\"vehicle_class\"", "crossover")) {
+        cfg.vehicleClass = VEHICLE_CROSSOVER;
+        changed = true;
+    } else if (detail::extractStringMatch(json, "\"vehicle_class\"", "truck")) {
+        cfg.vehicleClass = VEHICLE_TRUCK;
+        changed = true;
+    }
     if (detail::extractFloatField(json, "\"temp_warn_c\"", fVal) && fVal >= 40.0f && fVal <= 140.0f) {
         cfg.tempWarnC = fVal;
         changed = true;
@@ -94,7 +133,7 @@ inline bool applyJsonConfigUpdate(const char* json, RuleConfig& cfg) {
         cfg.axleTempDeltaCritC = fVal;
         changed = true;
     }
-    if (detail::extractFloatField(json, "\"vib_warn_rms\"", fVal) && fVal >= 1.0f && fVal <= 20.0f) {
+    if (detail::extractFloatField(json, "\"vib_warn_rms\"", fVal) && fVal >= 0.5f && fVal <= 20.0f) {
         cfg.vibWarnRmsMmS = fVal;
         changed = true;
     }
@@ -102,11 +141,28 @@ inline bool applyJsonConfigUpdate(const char* json, RuleConfig& cfg) {
         cfg.vibDeltaRatioWarn = fVal;
         changed = true;
     }
+    if (detail::extractFloatField(json, "\"kurtosis_warn\"", fVal) && fVal >= 3.5f && fVal <= 15.0f) {
+        cfg.kurtosisWarn = fVal;
+        changed = true;
+    }
+    if (detail::extractFloatField(json, "\"hf_energy_warn\"", fVal) && fVal >= 0.3f && fVal <= 0.95f) {
+        cfg.hfEnergyWarn = fVal;
+        changed = true;
+    }
+    if (detail::extractFloatField(json, "\"z_score_warn\"", fVal) && fVal >= 2.0f && fVal <= 10.0f) {
+        cfg.zScoreWarn = fVal;
+        changed = true;
+    }
+    if (detail::extractBoolField(json, "\"auto_baseline_enabled\"", bVal)) {
+        cfg.autoBaselineEnabled = bVal;
+        changed = true;
+    }
     if (detail::extractU32Field(json, "\"yellow_confirm_sec\"", uVal) && uVal >= 5U && uVal <= 300U) {
         cfg.yellowConfirmMs = uVal * 1000U;
         changed = true;
     }
-    if (detail::extractBoolField(json, "\"shadow_mode_enabled\"", bVal)) {
+    if (detail::extractBoolField(json, "\"shadow_mode_enabled\"", bVal) ||
+        detail::extractBoolField(json, "\"shadow_mode\"", bVal)) {
         cfg.shadowModeEnabled = bVal;
         changed = true;
     }

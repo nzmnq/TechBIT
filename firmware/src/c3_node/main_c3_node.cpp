@@ -27,11 +27,59 @@ CanBusManager       g_can;
 Sht40Sensor         g_sht40;
 Preferences         g_prefs;
 
-uint32_t g_nodeId24     = 0;
-char     g_nodeName[12] = "C3_000000";
-uint8_t  g_savedSlot    = 0; // 0 = unassigned, 1..5 = T1/T2/P1..P3
-bool     g_serialJson   = true;
-uint32_t g_serialPeriodMs = 200;
+enum C3LogMode : uint8_t {
+    LOG_FEATURES = 0, // Compact processed ML features only (cloud / minimal)
+    LOG_FFT      = 1, // Processed ML features + 32-band FFT spectrum (default STO)
+    LOG_RAW      = 2, // Processed ML features + FFT32 + raw 12-bit 9 kHz ADC frame (base64)
+};
+
+uint32_t  g_nodeId24     = 0;
+char      g_nodeName[12] = "C3_000000";
+uint8_t   g_savedSlot    = 0; // 0 = unassigned, 1..5 = T1/T2/P1..P3
+bool      g_serialJson   = true;
+C3LogMode g_logMode      = LOG_FFT;
+uint32_t  g_serialPeriodMs = 200;
+
+const char* logModeName(C3LogMode mode) {
+    switch (mode) {
+        case LOG_FEATURES: return "features";
+        case LOG_RAW:      return "raw";
+        case LOG_FFT:
+        default:           return "fft";
+    }
+}
+
+size_t encodeBase64U16(const uint16_t* samples, size_t sampleCount, char* out, size_t outCap) {
+    static constexpr char kB64[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const size_t byteLen = sampleCount * 2U;
+    const size_t needed  = ((byteLen + 2U) / 3U) * 4U;
+    if (outCap <= needed) return 0;
+
+    size_t outPos = 0;
+    size_t i = 0;
+    auto byteAt = [samples](size_t idx) -> uint8_t {
+        const uint16_t v = samples[idx >> 1U];
+        return (idx & 1U) ? static_cast<uint8_t>((v >> 8U) & 0xFFU)
+                          : static_cast<uint8_t>(v & 0xFFU);
+    };
+
+    while (i < byteLen) {
+        const uint32_t b0 = byteAt(i++);
+        const bool hasB1  = (i < byteLen);
+        const uint32_t b1 = hasB1 ? byteAt(i++) : 0U;
+        const bool hasB2  = (i < byteLen);
+        const uint32_t b2 = hasB2 ? byteAt(i++) : 0U;
+        const uint32_t triple = (b0 << 16U) | (b1 << 8U) | b2;
+
+        out[outPos++] = kB64[(triple >> 18U) & 0x3FU];
+        out[outPos++] = kB64[(triple >> 12U) & 0x3FU];
+        out[outPos++] = hasB1 ? kB64[(triple >> 6U) & 0x3FU] : '=';
+        out[outPos++] = hasB2 ? kB64[triple & 0x3FU] : '=';
+    }
+    out[outPos] = '\0';
+    return outPos;
+}
 
 uint16_t g_rawLeft[kDspFftSize];
 uint16_t g_rawRight[kDspFftSize];
@@ -63,6 +111,14 @@ float    g_peakL     = 0.0f;
 float    g_peakR     = 0.0f;
 float    g_crestL    = 1.0f;
 float    g_crestR    = 1.0f;
+float    g_kurtSumL  = 0.0f;
+float    g_kurtSumR  = 0.0f;
+float    g_hfSumL    = 0.0f;
+float    g_hfSumR    = 0.0f;
+float    g_lowSumL   = 0.0f;
+float    g_lowSumR   = 0.0f;
+float    g_tonalSumL = 0.0f;
+float    g_tonalSumR = 0.0f;
 float    g_dcOffsetL = 1650.0f;
 float    g_dcOffsetR = 1650.0f;
 uint16_t g_domHzL    = 0;
@@ -180,10 +236,22 @@ void handleSerialCmd(const char* line) {
     } else if (std::strncmp(line, "rate ", 5) == 0) {
         uint32_t r = static_cast<uint32_t>(std::strtoul(line + 5, nullptr, 10));
         if (r >= 60U && r <= 2000U) g_serialPeriodMs = r;
+    } else if (std::strcmp(line, "log features") == 0 || std::strcmp(line, "log fft") == 0 ||
+               std::strcmp(line, "log raw") == 0) {
+        if (std::strcmp(line, "log features") == 0) g_logMode = LOG_FEATURES;
+        else if (std::strcmp(line, "log raw") == 0) g_logMode = LOG_RAW;
+        else                                        g_logMode = LOG_FFT;
+        g_prefs.begin("tb_node", false);
+        g_prefs.putUChar("log_mode", static_cast<uint8_t>(g_logMode));
+        g_prefs.end();
+        Serial.printf("{\"type\":\"techbit_log_mode\",\"nodeId\":\"%s\",\"logMode\":\"%s\"}\n",
+                      g_nodeName, logModeName(g_logMode));
     } else if (std::strcmp(line, "status") == 0) {
-        Serial.printf("{\"type\":\"techbit_status\",\"nodeId\":\"%s\",\"slot\":%u,\"sht40Ok\":%s,\"sda\":%d,\"scl\":%d,\"addr\":\"0x%02X\",\"err\":%u}\n",
+        Serial.printf("{\"type\":\"techbit_status\",\"nodeId\":\"%s\",\"slot\":%u,\"logMode\":\"%s\",\"sampleRateHz\":%lu,\"sht40Ok\":%s,\"sda\":%d,\"scl\":%d,\"addr\":\"0x%02X\",\"err\":%u}\n",
                       g_nodeName,
                       static_cast<unsigned>(g_savedSlot),
+                      logModeName(g_logMode),
+                      static_cast<unsigned long>(kAdcPerChannelVibHz),
                       g_sht40.isValid() ? "true" : "false",
                       g_sht40.activeSdaPin(),
                       g_sht40.activeSclPin(),
@@ -207,45 +275,93 @@ void pollSerialCli() {
     }
 }
 
+void appendSpectrum32Json(char* buf, size_t cap, size_t& pos, const float bins[32]) {
+    if (pos + 16 >= cap) return;
+    pos += static_cast<size_t>(std::snprintf(buf + pos, cap - pos, ",\"spectrum\":["));
+    for (uint8_t b = 0; b < 32 && pos + 16 < cap; ++b) {
+        pos += static_cast<size_t>(std::snprintf(buf + pos, cap - pos,
+                                                 "%s%.1f", (b > 0 ? "," : ""), bins[b]));
+    }
+    if (pos + 2 < cap) {
+        buf[pos++] = ']';
+        buf[pos] = '\0';
+    }
+}
+
+void appendRawAdcB64Json(char* buf, size_t cap, size_t& pos, const uint16_t* rawAdc, size_t count) {
+    if (pos + 20 >= cap) return;
+    pos += static_cast<size_t>(std::snprintf(buf + pos, cap - pos, ",\"rawB64\":\""));
+    const size_t encoded = encodeBase64U16(rawAdc, count, buf + pos, cap - pos - 4U);
+    pos += encoded;
+    if (pos + 2 < cap) {
+        buf[pos++] = '"';
+        buf[pos] = '\0';
+    }
+}
+
 void publishWebSerialJson(const can2::AxleTelemetry& pkt,
                           float rmsMvL, float rmsMvR,
                           float rhPct, bool shtOk,
                           uint32_t nowMs) {
-    static char jsonBuf[1400];
+    static char jsonBuf[3800];
+    const size_t cap = sizeof(jsonBuf);
     size_t pos = static_cast<size_t>(std::snprintf(
-        jsonBuf, sizeof(jsonBuf),
-        "{\"type\":\"techbit_c3_node\",\"mcu\":\"ESP32-C3\",\"nodeId\":\"%s\",\"slot\":%u,\"tsMs\":%lu,"
-        "\"left\":{\"rmsMv\":%.2f,\"rmsMmS\":%.2f,\"peakMmS\":%.2f,\"crest\":%.2f,\"dcOffsetMv\":%.1f,"
-        "\"fDomHz\":%u,\"clip\":%s,\"tempC\":%.2f,\"rh\":%.1f,\"shtOk\":%s,\"spectrum\":[",
+        jsonBuf, cap,
+        "{\"type\":\"techbit_c3_node\",\"mcu\":\"ESP32-C3\",\"nodeId\":\"%s\",\"slot\":%u,"
+        "\"logMode\":\"%s\",\"sampleRateHz\":%lu,\"tsMs\":%lu,"
+        "\"left\":{\"rmsMv\":%.2f,\"rmsMmS\":%.2f,\"peakMmS\":%.2f,\"crest\":%.2f,"
+        "\"kurtosis\":%.2f,\"hfEnergy\":%.3f,\"bandLow\":%.3f,\"tonality\":%.2f,\"dcOffsetMv\":%.1f,"
+        "\"fDomHz\":%u,\"clip\":%s,\"tempC\":%.2f,\"rh\":%.1f,\"shtOk\":%s",
         g_nodeName,
         static_cast<unsigned>(g_savedSlot),
+        logModeName(g_logMode),
+        static_cast<unsigned long>(kAdcPerChannelVibHz),
         static_cast<unsigned long>(nowMs),
-        rmsMvL, pkt.vibRmsLeft, pkt.vibPeakLeft, pkt.crestLeft, g_dcOffsetL,
+        rmsMvL, pkt.vibRmsLeft, pkt.vibPeakLeft, pkt.crestLeft,
+        pkt.kurtosisLeft, pkt.hfEnergyLeft, pkt.bandLowLeft, pkt.tonalityLeft, g_dcOffsetL,
         static_cast<unsigned>(pkt.domFreqLeftHz),
         (pkt.statusFlags & can2::FLAG_LEFT_CLIP) ? "true" : "false",
         pkt.tempLeftC, rhPct, shtOk ? "true" : "false"));
 
-    for (uint8_t b = 0; b < 32 && pos + 16 < sizeof(jsonBuf); ++b) {
-        pos += static_cast<size_t>(std::snprintf(jsonBuf + pos, sizeof(jsonBuf) - pos,
-                                                 "%s%.1f", (b > 0 ? "," : ""), g_spec32L[b]));
+    if (g_logMode >= LOG_FFT) {
+        appendSpectrum32Json(jsonBuf, cap, pos, g_spec32L);
+    }
+    if (g_logMode == LOG_RAW) {
+        appendRawAdcB64Json(jsonBuf, cap, pos, g_rawLeft, kDspFftSize);
     }
 
-    pos += static_cast<size_t>(std::snprintf(
-        jsonBuf + pos, (pos < sizeof(jsonBuf) ? sizeof(jsonBuf) - pos : 0),
-        "]},\"right\":{\"rmsMv\":%.2f,\"rmsMmS\":%.2f,\"peakMmS\":%.2f,\"crest\":%.2f,\"dcOffsetMv\":%.1f,"
-        "\"fDomHz\":%u,\"clip\":%s,\"tempC\":%.2f,\"rh\":%.1f,\"shtOk\":%s},"
-        "\"i2c\":{\"sda\":%d,\"scl\":%d,\"addr\":\"0x%02X\",\"err\":%u},"
-        "\"can\":{\"ready\":%s,\"tx\":%lu,\"err\":%lu}}",
-        rmsMvR, pkt.vibRmsRight, pkt.vibPeakRight, pkt.crestRight, g_dcOffsetR,
-        static_cast<unsigned>(pkt.domFreqRightHz),
-        (pkt.statusFlags & can2::FLAG_RIGHT_CLIP) ? "true" : "false",
-        pkt.tempRightC, rhPct, shtOk ? "true" : "false",
-        g_sht40.activeSdaPin(), g_sht40.activeSclPin(),
-        static_cast<unsigned>(g_sht40.activeAddress()),
-        static_cast<unsigned>(g_sht40.lastError()),
-        g_can.isReady() ? "true" : "false",
-        static_cast<unsigned long>(g_can.txCount()),
-        static_cast<unsigned long>(g_can.txErrors())));
+    if (pos < cap) {
+        pos += static_cast<size_t>(std::snprintf(
+            jsonBuf + pos, cap - pos,
+            "},\"right\":{\"rmsMv\":%.2f,\"rmsMmS\":%.2f,\"peakMmS\":%.2f,\"crest\":%.2f,"
+            "\"kurtosis\":%.2f,\"hfEnergy\":%.3f,\"bandLow\":%.3f,\"tonality\":%.2f,\"dcOffsetMv\":%.1f,"
+            "\"fDomHz\":%u,\"clip\":%s,\"tempC\":%.2f,\"rh\":%.1f,\"shtOk\":%s",
+            rmsMvR, pkt.vibRmsRight, pkt.vibPeakRight, pkt.crestRight,
+            pkt.kurtosisRight, pkt.hfEnergyRight, pkt.bandLowRight, pkt.tonalityRight, g_dcOffsetR,
+            static_cast<unsigned>(pkt.domFreqRightHz),
+            (pkt.statusFlags & can2::FLAG_RIGHT_CLIP) ? "true" : "false",
+            pkt.tempRightC, rhPct, shtOk ? "true" : "false"));
+    }
+
+    if (g_logMode >= LOG_FFT) {
+        appendSpectrum32Json(jsonBuf, cap, pos, g_spec32R);
+    }
+    if (g_logMode == LOG_RAW) {
+        appendRawAdcB64Json(jsonBuf, cap, pos, g_rawRight, kDspFftSize);
+    }
+
+    if (pos < cap) {
+        pos += static_cast<size_t>(std::snprintf(
+            jsonBuf + pos, cap - pos,
+            "},\"i2c\":{\"sda\":%d,\"scl\":%d,\"addr\":\"0x%02X\",\"err\":%u},"
+            "\"can\":{\"ready\":%s,\"tx\":%lu,\"err\":%lu}}",
+            g_sht40.activeSdaPin(), g_sht40.activeSclPin(),
+            static_cast<unsigned>(g_sht40.activeAddress()),
+            static_cast<unsigned>(g_sht40.lastError()),
+            g_can.isReady() ? "true" : "false",
+            static_cast<unsigned long>(g_can.txCount()),
+            static_cast<unsigned long>(g_can.txErrors())));
+    }
 
     Serial.println(jsonBuf);
 }
@@ -263,6 +379,8 @@ void setup() {
 
     g_prefs.begin("tb_node", false);
     g_savedSlot = g_prefs.getUChar("slot", 0);
+    const uint8_t savedLog = g_prefs.getUChar("log_mode", static_cast<uint8_t>(LOG_FFT));
+    g_logMode = (savedLog <= static_cast<uint8_t>(LOG_RAW)) ? static_cast<C3LogMode>(savedLog) : LOG_FFT;
     g_prefs.end();
 
     g_nodeId24 = deriveMacNodeId24();
@@ -320,6 +438,14 @@ void loop() {
         if (pR > g_peakR) g_peakR = pR;
         if (featL.crestFactor > g_crestL) g_crestL = featL.crestFactor;
         if (featR.crestFactor > g_crestR) g_crestR = featR.crestFactor;
+        g_kurtSumL  += featL.kurtosis;
+        g_kurtSumR  += featR.kurtosis;
+        g_hfSumL    += (featL.bandMidRatio + featL.bandHighRatio);
+        g_hfSumR    += (featR.bandMidRatio + featR.bandHighRatio);
+        g_lowSumL   += featL.bandLowRatio;
+        g_lowSumR   += featR.bandLowRatio;
+        g_tonalSumL += featL.tonalityRatio;
+        g_tonalSumR += featR.tonalityRatio;
         g_domHzL = static_cast<uint16_t>(featL.dominantFreqHz + 0.5f);
         g_domHzR = static_cast<uint16_t>(featR.dominantFreqHz + 0.5f);
         g_clipL  = g_clipL || featL.surgeClipping;
@@ -327,8 +453,10 @@ void loop() {
         ++g_winCount;
     }
 
-    const bool canDue  = (nowMs - g_lastReportMs >= kNodeTelemetryPeriodMs);
-    const bool jsonDue = (g_serialJson && (nowMs - g_lastJsonMs >= g_serialPeriodMs));
+    const bool canDue = (nowMs - g_lastReportMs >= kNodeTelemetryPeriodMs);
+    const uint32_t effectiveSerialMs =
+        (g_logMode == LOG_RAW && g_serialPeriodMs < 350U) ? 350U : g_serialPeriodMs;
+    const bool jsonDue = (g_serialJson && (nowMs - g_lastJsonMs >= effectiveSerialMs));
 
     if ((canDue || jsonDue) && g_winCount > 0) {
         const float invN   = 1.0f / static_cast<float>(g_winCount);
@@ -368,6 +496,14 @@ void loop() {
         pkt.crestRight     = g_crestR;
         pkt.domFreqLeftHz  = g_domHzL;
         pkt.domFreqRightHz = g_domHzR;
+        pkt.kurtosisLeft   = g_kurtSumL * invN;
+        pkt.kurtosisRight  = g_kurtSumR * invN;
+        pkt.hfEnergyLeft   = g_hfSumL * invN;
+        pkt.hfEnergyRight  = g_hfSumR * invN;
+        pkt.bandLowLeft    = g_lowSumL * invN;
+        pkt.bandLowRight   = g_lowSumR * invN;
+        pkt.tonalityLeft   = g_tonalSumL * invN;
+        pkt.tonalityRight  = g_tonalSumR * invN;
         pkt.seq            = g_txSeq;
 
         uint8_t flags = 0;
@@ -391,15 +527,21 @@ void loop() {
             g_burstHead = static_cast<uint8_t>((g_burstHead + 1U) % kC3BurstRingFrames);
             if (g_burstCount < kC3BurstRingFrames) ++g_burstCount;
 
-            uint8_t fVib[8], fTemp[8];
+            uint8_t fVib[8], fTemp[8], fMl[8];
             can2::packAxleVibFrame(pkt, fVib);
             can2::packAxleTempFrame(pkt, fTemp);
+            can2::packAxleMlFeaturesFrame(pkt, fMl);
             g_can.sendExtendedFrame(can2::makeExtId(can2::MSG_AXLE_VIB, g_nodeId24), fVib, 8);
+            g_can.sendExtendedFrame(can2::makeExtId(can2::MSG_AXLE_ML_FEATURES, g_nodeId24), fMl, 8);
             g_can.sendExtendedFrame(can2::makeExtId(can2::MSG_AXLE_TEMP_META, g_nodeId24), fTemp, 8);
 
             g_rmsSqL = g_rmsSqR = g_rmsMvSqL = g_rmsMvSqR = 0.0f;
             g_peakL  = g_peakR  = 0.0f;
             g_crestL = g_crestR = 1.0f;
+            g_kurtSumL = g_kurtSumR = 0.0f;
+            g_hfSumL   = g_hfSumR   = 0.0f;
+            g_lowSumL  = g_lowSumR  = 0.0f;
+            g_tonalSumL = g_tonalSumR = 0.0f;
             g_clipL  = g_clipR  = false;
             g_winCount = 0;
         }

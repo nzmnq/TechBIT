@@ -96,21 +96,34 @@ void loadStateFromNvs() {
     g_rules.setAssetIds(trId.c_str(), tlId.c_str());
 
     rules::RuleConfig& cfg = g_rules.config();
-    cfg.tempWarnC          = g_prefs.getFloat("t_warn", cfg.tempWarnC);
-    cfg.tempCritC          = g_prefs.getFloat("t_crit", cfg.tempCritC);
-    cfg.axleTempDeltaWarnC = g_prefs.getFloat("dt_warn", cfg.axleTempDeltaWarnC);
-    cfg.yellowConfirmMs    = g_prefs.getUInt("y_ms", cfg.yellowConfirmMs);
-    cfg.shadowModeEnabled  = g_prefs.getBool("shadow", cfg.shadowModeEnabled);
-    cfg.configVersion      = g_prefs.getUInt("cfg_ver", 1);
+    const uint8_t defaultVeh = static_cast<uint8_t>(cfg.vehicleClass);
+    cfg.vehicleClass        = (g_prefs.getUChar("veh_cls", defaultVeh) == 1U)
+                                  ? rules::VEHICLE_TRUCK
+                                  : rules::VEHICLE_CROSSOVER;
+    cfg.tempWarnC           = g_prefs.getFloat("t_warn", cfg.tempWarnC);
+    cfg.tempCritC           = g_prefs.getFloat("t_crit", cfg.tempCritC);
+    cfg.axleTempDeltaWarnC  = g_prefs.getFloat("dt_warn", cfg.axleTempDeltaWarnC);
+    cfg.kurtosisWarn        = g_prefs.getFloat("kurt", cfg.kurtosisWarn);
+    cfg.hfEnergyWarn        = g_prefs.getFloat("hf_en", cfg.hfEnergyWarn);
+    cfg.zScoreWarn          = g_prefs.getFloat("z_warn", cfg.zScoreWarn);
+    cfg.autoBaselineEnabled = g_prefs.getBool("auto_bl", cfg.autoBaselineEnabled);
+    cfg.yellowConfirmMs     = g_prefs.getUInt("y_ms", cfg.yellowConfirmMs);
+    cfg.shadowModeEnabled   = g_prefs.getBool("shadow", cfg.shadowModeEnabled);
+    cfg.configVersion       = g_prefs.getUInt("cfg_ver", 1);
     g_prefs.end();
 }
 
 void saveConfigToNvs() {
     const rules::RuleConfig& cfg = g_rules.config();
     g_prefs.begin("tb_s3", false);
+    g_prefs.putUChar("veh_cls", static_cast<uint8_t>(cfg.vehicleClass));
     g_prefs.putFloat("t_warn", cfg.tempWarnC);
     g_prefs.putFloat("t_crit", cfg.tempCritC);
     g_prefs.putFloat("dt_warn", cfg.axleTempDeltaWarnC);
+    g_prefs.putFloat("kurt", cfg.kurtosisWarn);
+    g_prefs.putFloat("hf_en", cfg.hfEnergyWarn);
+    g_prefs.putFloat("z_warn", cfg.zScoreWarn);
+    g_prefs.putBool("auto_bl", cfg.autoBaselineEnabled);
     g_prefs.putUInt("y_ms", cfg.yellowConfirmMs);
     g_prefs.putBool("shadow", cfg.shadowModeEnabled);
     g_prefs.putUInt("cfg_ver", cfg.configVersion);
@@ -242,15 +255,18 @@ void publishS3WorkbenchJson() {
     const char* sev = (ind.driverSeverity == rules::SEV_RED)
                           ? "RED"
                           : (ind.driverSeverity == rules::SEV_YELLOW ? "YELLOW" : "GREEN");
-    static char buf[1360];
+    const char* veh = (g_rules.config().vehicleClass == rules::VEHICLE_CROSSOVER) ? "crossover" : "truck";
+    static char buf[1850];
     size_t pos = static_cast<size_t>(std::snprintf(
         buf, sizeof(buf),
         "{\"type\":\"techbit_s3_master\",\"mcu\":\"ESP32-S3\",\"deviceId\":\"%s\","
-        "\"tractorId\":\"%s\",\"trailerId\":\"%s\",\"severity\":\"%s\",\"wheelCode\":\"%s\","
+        "\"vehicleClass\":\"%s\",\"tractorId\":\"%s\",\"trailerId\":\"%s\","
+        "\"severity\":\"%s\",\"wheelCode\":\"%s\","
         "\"buzzerOn\":%s,\"activeNodes\":%u,\"offlineNodes\":%u,\"blackBoxRecs\":%u,"
         "\"bleActive\":%s,\"lteOnline\":%s,\"pendingQueue\":%u,\"shadow\":%s,"
         "\"sdMounted\":%s,\"sdEvents\":%lu,\"canRx\":%lu,\"nodes\":[",
         g_deviceId,
+        veh,
         g_rules.tractorId(),
         g_rules.trailerId()[0] ? g_rules.trailerId() : "",
         sev,
@@ -269,14 +285,15 @@ void publishS3WorkbenchJson() {
 
     bool first = true;
     const auto* nodes = g_rules.nodes();
-    for (uint8_t i = 0; i < kMaxTrackedNodes && pos + 110 < sizeof(buf); ++i) {
+    for (uint8_t i = 0; i < kMaxTrackedNodes && pos + 185 < sizeof(buf); ++i) {
         if (!nodes[i].used) continue;
         char nid[12];
         can2::formatNodeIdString(nodes[i].telemetry.nodeId, nid);
         pos += static_cast<size_t>(std::snprintf(
             buf + pos, sizeof(buf) - pos,
             "%s{\"id\":\"%s\",\"slot\":%u,\"online\":%s,\"trailer\":%s,"
-            "\"tL\":%.1f,\"tR\":%.1f,\"vL\":%.2f,\"vR\":%.2f,\"fL\":%u,\"fR\":%u}",
+            "\"tL\":%.1f,\"tR\":%.1f,\"vL\":%.2f,\"vR\":%.2f,\"fL\":%u,\"fR\":%u,"
+            "\"kL\":%.2f,\"kR\":%.2f,\"hfL\":%.2f,\"hfR\":%.2f,\"zL\":%.2f,\"zR\":%.2f,\"bReady\":%s}",
             first ? "" : ",",
             nid,
             static_cast<unsigned>(nodes[i].slot),
@@ -287,7 +304,14 @@ void publishS3WorkbenchJson() {
             nodes[i].telemetry.vibRmsLeft,
             nodes[i].telemetry.vibRmsRight,
             static_cast<unsigned>(nodes[i].telemetry.domFreqLeftHz),
-            static_cast<unsigned>(nodes[i].telemetry.domFreqRightHz)));
+            static_cast<unsigned>(nodes[i].telemetry.domFreqRightHz),
+            nodes[i].telemetry.kurtosisLeft,
+            nodes[i].telemetry.kurtosisRight,
+            nodes[i].telemetry.hfEnergyLeft,
+            nodes[i].telemetry.hfEnergyRight,
+            nodes[i].baseLeft.lastZScore,
+            nodes[i].baseRight.lastZScore,
+            (nodes[i].baseLeft.ready || nodes[i].baseRight.ready) ? "true" : "false"));
         first = false;
     }
     std::snprintf(buf + pos, sizeof(buf) - pos, "]}");
@@ -297,8 +321,10 @@ void publishS3WorkbenchJson() {
 void printStatus() {
     const auto& ind = g_rules.indicator();
     const auto& cfg = g_rules.config();
-    Serial.printf("\n=== TechBIT S3 Master (%s) Tractor=%s Trailer=%s ===\n",
-                  g_deviceId, g_rules.tractorId(),
+    Serial.printf("\n=== TechBIT S3 Master (%s) Veh=%s Tractor=%s Trailer=%s ===\n",
+                  g_deviceId,
+                  cfg.vehicleClass == rules::VEHICLE_CROSSOVER ? "CROSSOVER" : "TRUCK",
+                  g_rules.tractorId(),
                   g_rules.trailerId()[0] ? g_rules.trailerId() : "NONE");
     Serial.printf("LED=%u Code=%s ActiveNodes=%u Offline=%u BlackBoxRecs=%u BLE=%s LTE=%s PendingQ=%u CfgV=%lu\n",
                   static_cast<unsigned>(ind.driverSeverity),
@@ -319,7 +345,7 @@ void printStatus() {
                   static_cast<unsigned long>(g_sd.loggedRows()),
                   static_cast<unsigned long>(g_sd.savedEvents()),
                   static_cast<unsigned long>(g_can.rxCount()));
-    Serial.println("CLI: status | ble on | ble off | cfg <json> | sd | disp | sim | dump\n");
+    Serial.println("CLI: status | relearn | vehicle crossover|truck | log features|fft|raw | ble on|off | cfg <json> | sd | disp | sim | dump\n");
 }
 
 void handleSerialCmd(const char* line) {
@@ -339,6 +365,22 @@ void handleSerialCmd(const char* line) {
     } else if (std::strncmp(line, "trailer ", 8) == 0) {
         g_rules.setAssetIds(g_rules.tractorId(), line + 8);
         saveMappingAndIdsToNvs();
+    } else if (std::strcmp(line, "relearn") == 0) {
+        g_rules.resetBaselines();
+        Serial.println("[S3 Master] Auto-Baseline reset — learning new vehicle norm.");
+    } else if (std::strcmp(line, "vehicle crossover") == 0) {
+        g_rules.config().vehicleClass = rules::VEHICLE_CROSSOVER;
+        g_rules.resetBaselines();
+        saveConfigToNvs();
+        Serial.println("[S3 Master] Vehicle class -> CROSSOVER (Hyundai Santa Fe MVP)");
+    } else if (std::strcmp(line, "vehicle truck") == 0) {
+        g_rules.config().vehicleClass = rules::VEHICLE_TRUCK;
+        g_rules.resetBaselines();
+        saveConfigToNvs();
+        Serial.println("[S3 Master] Vehicle class -> TRUCK (40t)");
+    } else if (std::strcmp(line, "log features") == 0 || std::strcmp(line, "log fft") == 0 ||
+               std::strcmp(line, "log raw") == 0) {
+        Serial.printf("[S3 Master] Log mode acknowledged: %s\n", line + 4);
     } else if (std::strncmp(line, "cfg ", 4) == 0) {
         if (rules::applyJsonConfigUpdate(line + 4, g_rules.config())) {
             saveConfigToNvs();
@@ -454,11 +496,15 @@ void loop() {
             hb.nodeId = nodeId;
             can2::unpackHeartbeatFrame(canRx.data, hb);
             g_rules.onNodeHeartbeat(hb, false, nowMs);
-        } else if (type == can2::MSG_AXLE_VIB || type == can2::MSG_AXLE_TEMP_META) {
+        } else if (type == can2::MSG_AXLE_VIB ||
+                   type == can2::MSG_AXLE_ML_FEATURES ||
+                   type == can2::MSG_AXLE_TEMP_META) {
             can2::AxleTelemetry* t = getOrCreateCanNode(nodeId);
             if (t) {
                 if (type == can2::MSG_AXLE_VIB) {
                     can2::unpackAxleVibFrame(canRx.data, *t);
+                } else if (type == can2::MSG_AXLE_ML_FEATURES) {
+                    can2::unpackAxleMlFeaturesFrame(canRx.data, *t);
                 } else {
                     can2::unpackAxleTempFrame(canRx.data, *t);
                     g_rules.onAxleTelemetry(*t, false, nowMs);
