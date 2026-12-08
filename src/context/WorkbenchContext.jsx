@@ -41,39 +41,60 @@ export const S3_LINK_OPTIONS = [
 export const REASON_LABELS = {
   NORMAL: 'Норма',
   TEMP_CRITICAL_BRAKE: 'Критичний перегрів гальма',
-  TEMP_DELTA_HIGH: 'Перевищення ΔT на осі',
-  ML_BEARING_IMPULSE: 'ML: Імпульси підшипника (Kurt+HF)',
-  BASELINE_ZSCORE_DRIFT: 'Відхилення від норми авто (Z-score)',
-  VIB_ANOMALY_LOCAL: 'Локальна вібрація вузла',
-  COBBLESTONE_FILTERED: 'Фільтр бруківки',
-  POTHOLE_GUARD: 'Фільтр удару в яму',
-  SHADOW_EARLY_DRIFT: 'Shadow Mode (дрейф)',
+  TEMP_DELTA_HIGH: 'Різниця Л/П понад поріг',
+  ML_BEARING_IMPULSE: 'Ознаки зносу підшипника',
+  BASELINE_ZSCORE_DRIFT: 'Відхилення від норми колеса',
+  VIB_ANOMALY_LOCAL: 'Вібрація одного колеса',
+  COBBLESTONE_FILTERED: 'Бруківка (подавлено)',
+  POTHOLE_GUARD: 'Удар у яму (подавлено)',
+  SHADOW_EARLY_DRIFT: 'Ранній дрейф (тіньовий)',
 };
 
 export const SEVERITY_LABELS = {
-  STANDBY: 'ОЧІКУВАННЯ',
-  GREEN: 'НОРМА (GREEN)',
-  YELLOW: 'УВАГА · ПЕРЕВІРИТИ',
-  RED: 'СТОП · КРИТИЧНО',
-  SHADOW: 'SHADOW',
-  OFFLINE: 'OFFLINE',
+  STANDBY: 'Очікування',
+  GREEN: 'Зелений',
+  YELLOW: 'Жовтий',
+  RED: 'Червоний',
+  SHADOW: 'Тіньовий',
+  OFFLINE: 'Немає зв’язку',
 };
 
 export const SOURCE_LABELS = {
-  waiting: 'ОЧІКУВАННЯ',
-  serial: 'USB SERIAL',
-  wifi: 'WI-FI PUSH',
-  ip_poll: 'ESP IP POLL',
-  simulator: 'СИМУЛЯТОР',
+  waiting: 'Порт не підключено',
+  serial: 'USB · 115200',
+  wifi: 'Wi-Fi Push',
+  ip_poll: 'IP Опитування',
+  simulator: 'Симулятор',
 };
 
 export const RESOLUTION_OPTIONS = [
-  { code: 'BEARING_FAULT', label: 'Підшипник' },
   { code: 'BRAKE_STUCK', label: 'Гальмо' },
+  { code: 'BEARING_FAULT', label: 'Підшипник' },
   { code: 'TIRE_ISSUE', label: 'Шина' },
   { code: 'SENSOR_FAULT', label: 'Датчик' },
-  { code: 'FALSE_POSITIVE', label: 'Хибний' },
+  { code: 'FALSE_POSITIVE', label: 'Хибна тривога' },
 ];
+
+export const RESOLUTION_LABELS = {
+  BRAKE_STUCK: 'Гальмо',
+  BEARING_FAULT: 'Підшипник',
+  TIRE_ISSUE: 'Шина',
+  SENSOR_FAULT: 'Датчик',
+  FALSE_POSITIVE: 'Хибна тривога',
+  SHADOW_OBSERVATION: 'Тіньовий запис',
+};
+
+export const FAULT_OPTIONS = [
+  { value: 'HEALTHY_BASELINE', label: 'Здорове авто (норма)' },
+  { value: 'BEARING_WEAR_EARLY', label: 'Ранній знос підшипника' },
+  { value: 'BEARING_WEAR_SEVERE', label: 'Сильний гул підшипника' },
+  { value: 'BRAKE_CALIPER_STUCK', label: 'Підклинює супорт / гальмо' },
+  { value: 'TIRE_UNBALANCE', label: 'Биття диска / шини' },
+];
+
+export function getFaultLabel(code) {
+  return FAULT_OPTIONS.find((x) => x.value === code)?.label || code;
+}
 
 export function getVibShort(val) {
   return VIB_OPTIONS.find((x) => x.value === val)?.short || val;
@@ -93,7 +114,21 @@ export function getS3LinkShort(val) {
 
 export function fmtNum(val, digits = 1, fallback = '—') {
   if (val === null || val === undefined || !Number.isFinite(Number(val))) return fallback;
-  return Number(val).toFixed(digits);
+  const num = Number(val);
+  const rounded = Math.abs(num) < Math.pow(10, -digits) * 0.5 ? 0 : num;
+  return rounded.toFixed(digits);
+}
+
+export function fmtUaNum(val, digits = 1, fallback = '—') {
+  if (val === null || val === undefined || !Number.isFinite(Number(val))) return fallback;
+  const num = Number(val);
+  const rounded = Math.abs(num) < Math.pow(10, -digits) * 0.5 ? 0 : num;
+  return rounded.toFixed(digits).replace('.', ',');
+}
+
+export function fmtInt(val, fallback = '0') {
+  if (val === null || val === undefined || !Number.isFinite(Number(val))) return fallback;
+  return Math.round(Number(val)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 }
 
 export function fmtUtcTime(iso) {
@@ -103,20 +138,57 @@ export function fmtUtcTime(iso) {
   return d.toISOString().slice(11, 19);
 }
 
+export function fmtUtcDateTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  return `${dd}.${mm} ${d.toISOString().slice(11, 19)}`;
+}
+
+export function severityToTagSev(sev) {
+  if (sev === 'RED') return 'crit';
+  if (sev === 'YELLOW') return 'warn';
+  if (sev === 'GREEN') return 'ok';
+  if (sev === 'SHADOW') return 'info';
+  return 'off';
+}
+
+function getUsbPortLabel(port) {
+  try {
+    const info = port?.getInfo?.() || {};
+    if (info.usbVendorId === 0x303a) return 'ESP32 USB';
+    if (info.usbVendorId === 0x10c4) return 'CP210x';
+    if (info.usbVendorId === 0x1a86) return 'CH340';
+    if (info.usbVendorId === 0x0403) return 'FTDI';
+  } catch (_) {}
+  return 'USB';
+}
+
 const WorkbenchContext = createContext(null);
 
 export function WorkbenchProvider({ children }) {
+  const [theme, setTheme] = useState(() => {
+    try {
+      const saved = localStorage.getItem('tb-theme');
+      if (saved === 'dark' || saved === 'light') return saved;
+    } catch (_) {}
+    return 'light';
+  });
   const [state, setState] = useState(null);
   const [sseConnected, setSseConnected] = useState(false);
   const [selectedWheel, setSelectedWheel] = useState('T1-L');
   const [chartsFrozen, setChartsFrozen] = useState(false);
   const [localLogs, setLocalLogs] = useState([]);
   const [simScenario, setSimScenario] = useState('smooth');
-  const [serialSlots, setSerialSlots] = useState({ 1: 'T1-L', 2: 'T1-R' });
+  const [serialSlots, setSerialSlots] = useState({ 1: 'auto', 2: 'T1-R' });
   const [serialMeta, setSerialMeta] = useState({
-    1: { connected: false, rxCount: 0 },
-    2: { connected: false, rxCount: 0 },
+    1: { connected: false, rxCount: 0, label: 'USB' },
+    2: { connected: false, rxCount: 0, label: 'USB' },
   });
+
+  const userDisconnectedRef = useRef(false);
 
   const historyRef = useRef(Object.fromEntries(WHEEL_CODES.map((c) => [c, []])));
   const [historyTick, setHistoryTick] = useState(0);
@@ -131,10 +203,29 @@ export function WorkbenchProvider({ children }) {
     2: { port: null, reader: null, writer: null, reading: false },
   });
 
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      localStorage.setItem('tb-theme', theme);
+    } catch (_) {}
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    const root = document.documentElement;
+    root.classList.add('theme-switching');
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+    void root.offsetHeight;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        root.classList.remove('theme-switching');
+      });
+    });
+  }, []);
+
   const pushLocalLog = useCallback((tag, text) => {
     setLocalLogs((prev) => {
       const next = [...prev, { ts: new Date().toISOString(), tag, text: String(text).slice(0, 260) }];
-      return next.slice(-40);
+      return next.slice(-60);
     });
   }, []);
 
@@ -195,7 +286,7 @@ export function WorkbenchProvider({ children }) {
     if (target === 'all' || sentUsb === 0) {
       await postCommand({ action: 'raw', cmd: clean });
     }
-    pushLocalLog('CLI', `Надіслано "${clean}" (USB: ${sentUsb})`);
+    pushLocalLog('CLI', `> ${clean}`);
   }, [postCommand, pushLocalLog, writeSerialLine]);
 
   const setLogMode = useCallback(async (mode) => {
@@ -228,29 +319,35 @@ export function WorkbenchProvider({ children }) {
     slot.reader = null;
     slot.writer = null;
     slot.port = null;
-    setSerialMeta((prev) => ({ ...prev, [portIdx]: { connected: false, rxCount: 0 } }));
+    setSerialMeta((prev) => ({ ...prev, [portIdx]: { connected: false, rxCount: 0, label: 'USB' } }));
     pushLocalLog(`USB${portIdx}`, 'Порт відключено.');
   }, [pushLocalLog]);
 
-  const toggleSerialPort = useCallback(async (portIdx) => {
-    if (typeof navigator === 'undefined' || !('serial' in navigator)) {
-      pushLocalLog('USB', 'Web Serial працює у Chrome / Edge. Використовуйте Wi-Fi Push або IP Poll.');
-      return;
-    }
-    const slot = serialPortsRef.current[portIdx];
-    if (slot.port && slot.reading) {
-      await disconnectSerialPort(portIdx);
-      return;
-    }
+  const disconnectAllSerial = useCallback(async () => {
+    userDisconnectedRef.current = true;
+    if (serialPortsRef.current[1].port) await disconnectSerialPort(1);
+    if (serialPortsRef.current[2].port) await disconnectSerialPort(2);
+  }, [disconnectSerialPort]);
 
+  const openAndReadSerialPort = useCallback(async (portIdx, port, isAuto = false) => {
+    const slot = serialPortsRef.current[portIdx];
+    if (!port || (slot.port && slot.reading)) return;
+    const otherIdx = portIdx === 1 ? 2 : 1;
+    if (serialPortsRef.current[otherIdx].port === port) return;
+
+    const label = getUsbPortLabel(port);
     try {
-      const port = await navigator.serial.requestPort();
-      await port.open({ baudRate: 115200 });
+      if (!port.readable) {
+        await port.open({ baudRate: 115200 });
+      }
       slot.port = port;
       slot.reading = true;
       if (port.writable) slot.writer = port.writable.getWriter();
-      setSerialMeta((prev) => ({ ...prev, [portIdx]: { connected: true, rxCount: 0 } }));
-      pushLocalLog(`USB${portIdx}`, 'Порт відкрито (115200 baud). Читання телеметрії...');
+      setSerialMeta((prev) => ({ ...prev, [portIdx]: { connected: true, rxCount: 0, label } }));
+      pushLocalLog(
+        `USB${portIdx}`,
+        `${isAuto ? 'Автопідключення' : 'Порт відкрито'}: ${label} (115200 baud).`
+      );
 
       const decoder = new TextDecoder();
       const reader = port.readable.getReader();
@@ -275,7 +372,7 @@ export function WorkbenchProvider({ children }) {
             const json = JSON.parse(line);
             setSerialMeta((prev) => ({
               ...prev,
-              [portIdx]: { connected: true, rxCount: prev[portIdx].rxCount + 1 },
+              [portIdx]: { connected: true, rxCount: prev[portIdx].rxCount + 1, label },
             }));
             const slotOverride = serialSlotsRef.current[portIdx];
             json._source = 'serial';
@@ -298,19 +395,96 @@ export function WorkbenchProvider({ children }) {
       }
     } catch (err) {
       if (err && err.name !== 'NotFoundError') {
-        pushLocalLog(`USB${portIdx}`, `Помилка Serial: ${err.message}`);
+        const msg =
+          err.name === 'NetworkError' || /Failed to open/i.test(err.message || '')
+            ? 'Порт зайнятий іншою програмою (закрийте Serial Monitor).'
+            : `Помилка Serial: ${err.message}`;
+        pushLocalLog(`USB${portIdx}`, msg);
       }
     } finally {
       if (slot.port) await disconnectSerialPort(portIdx);
     }
   }, [disconnectSerialPort, pushLocalLog, writeSerialLine]);
 
+  const toggleSerialPort = useCallback(async (portIdx) => {
+    if (typeof navigator === 'undefined' || !('serial' in navigator)) {
+      pushLocalLog('USB', 'Web Serial працює у Chrome / Edge.');
+      return;
+    }
+    const slot = serialPortsRef.current[portIdx];
+    if (slot.port && slot.reading) {
+      userDisconnectedRef.current = true;
+      await disconnectSerialPort(portIdx);
+      return;
+    }
+
+    try {
+      userDisconnectedRef.current = false;
+      const port = await navigator.serial.requestPort();
+      await openAndReadSerialPort(portIdx, port, false);
+    } catch (err) {
+      if (err && err.name !== 'NotFoundError') {
+        pushLocalLog(`USB${portIdx}`, `Помилка Serial: ${err.message}`);
+      }
+    }
+  }, [disconnectSerialPort, openAndReadSerialPort, pushLocalLog]);
+
+  // Auto-connect to previously authorized ESP32 COM ports on page load & USB hot-plug
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serial' in navigator)) return undefined;
+    let cancelled = false;
+
+    const tryAutoConnectExisting = async () => {
+      try {
+        const ports = await navigator.serial.getPorts();
+        if (cancelled || userDisconnectedRef.current || ports.length === 0) return;
+        for (const port of ports) {
+          if (cancelled) break;
+          if (!serialPortsRef.current[1].port) {
+            openAndReadSerialPort(1, port, true);
+          } else if (!serialPortsRef.current[2].port) {
+            openAndReadSerialPort(2, port, true);
+          }
+        }
+      } catch (_) {}
+    };
+
+    const handleConnect = (evt) => {
+      const port = evt.target;
+      if (!port) return;
+      userDisconnectedRef.current = false;
+      if (!serialPortsRef.current[1].port) {
+        openAndReadSerialPort(1, port, true);
+      } else if (!serialPortsRef.current[2].port) {
+        openAndReadSerialPort(2, port, true);
+      }
+    };
+
+    const handleDisconnect = (evt) => {
+      const port = evt.target;
+      if (!port) return;
+      for (const idx of [1, 2]) {
+        if (serialPortsRef.current[idx].port === port) {
+          disconnectSerialPort(idx);
+        }
+      }
+    };
+
+    tryAutoConnectExisting();
+    navigator.serial.addEventListener('connect', handleConnect);
+    navigator.serial.addEventListener('disconnect', handleDisconnect);
+    return () => {
+      cancelled = true;
+      navigator.serial.removeEventListener('connect', handleConnect);
+      navigator.serial.removeEventListener('disconnect', handleDisconnect);
+    };
+  }, [openAndReadSerialPort, disconnectSerialPort]);
+
   const clearCharts = useCallback(() => {
     for (const code of WHEEL_CODES) historyRef.current[code] = [];
     setHistoryTick((t) => t + 1);
   }, []);
 
-  // Single persistent SSE subscription across all React Router pages
   useEffect(() => {
     const es = new EventSource('/api/events');
     es.onopen = () => setSseConnected(true);
@@ -336,7 +510,6 @@ export function WorkbenchProvider({ children }) {
     return () => es.close();
   }, []);
 
-  // Keep selectedWheel inside active rig profile
   useEffect(() => {
     const profileId = state?.config?.rigProfile || 'mvp_front';
     const allowed = PROFILE_WHEEL_MAP[profileId] || WHEEL_CODES;
@@ -346,10 +519,21 @@ export function WorkbenchProvider({ children }) {
   }, [state?.config?.rigProfile, selectedWheel]);
 
   const serialSupported = typeof navigator !== 'undefined' && 'serial' in navigator;
+  const anySerialConnected = Boolean(serialMeta[1].connected || serialMeta[2].connected);
+  const hasLiveConnection = Boolean(
+    anySerialConnected ||
+    (state?.source?.mode && state.source.mode !== 'waiting') ||
+    (state?.indicator?.activeAxles || 0) > 0 ||
+    state?.s3Master?.online
+  );
 
   const value = useMemo(() => ({
+    theme,
+    toggleTheme,
     state,
     sseConnected,
+    hasLiveConnection,
+    anySerialConnected,
     selectedWheel,
     setSelectedWheel,
     chartsFrozen,
@@ -366,14 +550,20 @@ export function WorkbenchProvider({ children }) {
     setSerialSlots,
     serialMeta,
     toggleSerialPort,
+    disconnectSerialPort,
+    disconnectAllSerial,
     postCommand,
     updateConfig,
     updateModuleSensor,
     sendCliCommand,
     setLogMode,
   }), [
+    theme,
+    toggleTheme,
     state,
     sseConnected,
+    hasLiveConnection,
+    anySerialConnected,
     selectedWheel,
     chartsFrozen,
     historyTick,
@@ -385,6 +575,8 @@ export function WorkbenchProvider({ children }) {
     serialSlots,
     serialMeta,
     toggleSerialPort,
+    disconnectSerialPort,
+    disconnectAllSerial,
     postCommand,
     updateConfig,
     updateModuleSensor,

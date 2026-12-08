@@ -14,8 +14,11 @@ export default function App() {
         <Routes>
           <Route element={<AppLayout />}>
             <Route path="/" element={<SensorsPage />} />
+            <Route path="/incidents" element={<BlackBoxPage />} />
             <Route path="/blackbox" element={<BlackBoxPage />} />
+            <Route path="/test" element={<DatasetPage />} />
             <Route path="/dataset" element={<DatasetPage />} />
+            <Route path="/settings" element={<CliPage />} />
             <Route path="/cli" element={<CliPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

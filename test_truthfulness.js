@@ -384,6 +384,149 @@ async function runAll() {
     }
   });
 
+  await test('10. Admin SPA routes (/incidents, /test, /settings), live passport edit, undo-mark, session PATCH/DELETE & techbit_axle', async () => {
+    const { server } = createServer({ disableTimers: true, persistDatasets: false });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+
+    try {
+      for (const route of ['/incidents', '/test', '/settings']) {
+        const res = await fetch(`${base}${route}`);
+        assert.strictEqual(res.status, 200, `Expected 200 for route ${route}`);
+      }
+
+      // Start recording, update passport live, mark & undo pothole, ingest techbit_axle
+      let res = await fetch(`${base}/api/dataset/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ vehicle_model: 'Hyundai Santa Fe', condition: 'BEFORE_REPAIR' }),
+      });
+      const started = await res.json();
+      const sid = started.passport.session_id;
+
+      await fetch(`${base}/api/dataset/passport`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fault_label: 'BRAKE_CALIPER_STUCK', mechanic_notes: 'Live edit test' }),
+      });
+
+      await fetch(`${base}/api/dataset/mark`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ eventTag: 'POTHOLE' }),
+      });
+      await fetch(`${base}/api/telemetry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'techbit_axle',
+          nodeId: 'C3_4A1F2C',
+          slot: 1,
+          tL: 38.4,
+          tR: 39.1,
+          vL: 0.84,
+          vR: 0.91,
+          fL: 142,
+          fR: 138,
+          kL: 3.1,
+          kR: 3.0,
+          rx: 50,
+          lost: 2,
+          _source: 'serial',
+        }),
+      });
+      await fetch(`${base}/api/dataset/undo-mark`, { method: 'POST' });
+
+      const stopped = await (await fetch(`${base}/api/dataset/stop`, { method: 'POST' })).json();
+      assert.strictEqual(stopped.ok, true);
+      assert.strictEqual(stopped.dataset.sessions[0].fault_label, 'BRAKE_CALIPER_STUCK');
+      assert.strictEqual(stopped.dataset.sessions[0].pothole_marks, 0);
+
+      // Edit saved session metadata via PATCH
+      const patched = await (await fetch(`${base}/api/dataset/session/${sid}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ condition: 'AFTER_REPAIR', fault_label: 'HEALTHY_BASELINE' }),
+      })).json();
+      assert.strictEqual(patched.ok, true);
+      assert.strictEqual(patched.dataset.sessions[0].condition, 'AFTER_REPAIR');
+
+      // Delete saved session
+      const deleted = await (await fetch(`${base}/api/dataset/session/${sid}`, {
+        method: 'DELETE',
+      })).json();
+      assert.strictEqual(deleted.ok, true);
+      assert.strictEqual(deleted.dataset.sessions.length, 0);
+
+      // Verify techbit_axle lostCount landed in state
+      const st = await (await fetch(`${base}/api/state`)).json();
+      assert.strictEqual(st.axles[0].lostCount, 2);
+      assert.strictEqual(st.axles[0].rxCount, 50);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  await test('11. COM-port auto-detection of vehicleClass & axle topology from techbit_s3_master', () => {
+    const eng = new TechBitV2Engine();
+    // 1) Truck with 5 nodes including trailer -> auto switches to truck + full_10
+    eng.ingestPacket(
+      {
+        type: 'techbit_s3_master',
+        deviceId: 'S3_TRUCK',
+        vehicleClass: 'truck',
+        tractorId: 'TR_777',
+        trailerId: 'TL_014',
+        sdMounted: true,
+        sdEvents: 42,
+        canRx: 900,
+        nodes: [
+          { id: 'C3_1', slot: 1, online: true, trailer: false, tL: 38, tR: 39, vL: 1.0, vR: 1.1 },
+          { id: 'C3_4', slot: 4, online: true, trailer: true, tL: 43, tR: 44, vL: 1.1, vR: 1.2 },
+        ],
+      },
+      1000
+    );
+    eng.update(1100);
+    assert.strictEqual(eng.config.vehicleClass, 'truck');
+    assert.strictEqual(eng.config.rigProfile, 'full_10');
+    assert.strictEqual(eng.s3Master.sdMounted, true);
+    assert.strictEqual(eng.s3Master.sdEvents, 42);
+
+    // 2) Manual user override to tractor_4 is NOT overwritten while S3 topology stays unchanged
+    eng.updateConfig({ rigProfile: 'tractor_4' });
+    eng.ingestPacket(
+      {
+        type: 'techbit_s3_master',
+        deviceId: 'S3_TRUCK',
+        vehicleClass: 'truck',
+        tractorId: 'TR_777',
+        trailerId: 'TL_014',
+        nodes: [
+          { id: 'C3_1', slot: 1, online: true, trailer: false, tL: 38, tR: 39, vL: 1.0, vR: 1.1 },
+          { id: 'C3_4', slot: 4, online: true, trailer: true, tL: 43, tR: 44, vL: 1.1, vR: 1.2 },
+        ],
+      },
+      1500
+    );
+    assert.strictEqual(eng.config.rigProfile, 'tractor_4');
+
+    // 3) Switching to an MVP crossover S3 -> auto switches to crossover + mvp_front
+    eng.ingestPacket(
+      {
+        type: 'techbit_s3_master',
+        deviceId: 'S3_MVP',
+        vehicleClass: 'crossover',
+        tractorId: 'SANTA_FE_MVP',
+        trailerId: '',
+        nodes: [{ id: 'C3_1', slot: 1, online: true, trailer: false, tL: 32, tR: 32, vL: 0.45, vR: 0.46 }],
+      },
+      2000
+    );
+    assert.strictEqual(eng.config.vehicleClass, 'crossover');
+    assert.strictEqual(eng.config.rigProfile, 'mvp_front');
+  });
+
   console.log(`\nSummary: ${passed} passed, ${process.exitCode ? 'FAILURES PRESENT' : '0 failed'}\n`);
 }
 

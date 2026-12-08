@@ -1,826 +1,617 @@
-import React, { useState } from 'react';
+import React from 'react';
+import { Link } from 'react-router-dom';
 import {
   REASON_LABELS,
-  S3_LINK_OPTIONS,
-  S3_MODE_OPTIONS,
-  TEMP_OPTIONS,
-  VIB_OPTIONS,
-  fmtNum,
-  getS3LinkShort,
-  getS3ModeShort,
-  getTempShort,
-  getVibShort,
+  SEVERITY_LABELS,
+  fmtInt,
+  fmtUaNum,
+  fmtUtcTime,
+  severityToTagSev,
   useWorkbench,
 } from '../context/WorkbenchContext';
 import {
-  CheckIcon,
-  CopyIcon,
-  CpuIcon,
-  GlobeIcon,
-  IconSwap,
+  AlertIcon,
+  BleIcon,
+  CanIcon,
+  CheckCircleIcon,
+  DownloadIcon,
+  LteIcon,
   PlayIcon,
   PlugIcon,
-  RadioIcon,
-  SlidersIcon,
-  StopIcon,
-  UsbIcon,
-  WifiIcon,
+  RotateCcwIcon,
+  SdIcon,
+  VolumeOffIcon,
+  VolumeOnIcon,
 } from '../components/Icons';
 import LiveCharts from '../components/LiveCharts';
 
-const WHEEL_CAPTIONS = {
-  'T1-L': 'Ліве переднє',
-  'T1-R': 'Праве переднє',
-  'T2-L': 'Ліве заднє (тягач)',
-  'T2-R': 'Праве заднє (тягач)',
-  'P1-L': 'Причеп вісь 1 · L',
-  'P1-R': 'Причеп вісь 1 · R',
-  'P2-L': 'Причеп вісь 2 · L',
-  'P2-R': 'Причеп вісь 2 · R',
-  'P3-L': 'Причеп вісь 3 · L',
-  'P3-R': 'Причеп вісь 3 · R',
-};
+function wheelSev(side) {
+  if (!side || !side.online) return 'off';
+  if (side.severity === 'RED') return 'crit';
+  if (side.severity === 'YELLOW') return 'warn';
+  return 'ok';
+}
 
-function WheelCard({ side, sensorCfg, selected, onSelect }) {
-  const online = Boolean(side.online);
-  const sev = online ? side.severity : 'OFFLINE';
+function axleSev(axle, cfg) {
+  if (!axle?.online) return 'off';
+  if (axle.redLatched || axle.tempDeltaC >= (cfg.axleTempDeltaCritC ?? 35)) return 'crit';
+  if (axle.yellowLatched || axle.tempDeltaC >= (cfg.axleTempDeltaWarnC ?? 18)) return 'warn';
+  return 'ok';
+}
+
+function WheelTile({ side, selected, onSelect }) {
+  const sev = wheelSev(side);
+  const online = Boolean(side?.online);
+  const stateTitle =
+    sev === 'crit' ? 'Критично' : sev === 'warn' ? 'Увага' : sev === 'ok' ? 'Норма' : 'Немає зв’язку';
 
   return (
     <button
       type="button"
-      className="wheel-tile"
-      data-side={side.side}
-      data-severity={sev}
+      className="wheel"
+      data-sev={sev}
       aria-pressed={selected}
       onClick={() => onSelect(side.code)}
     >
       <div className="wheel-top">
-        <div className="wheel-title-side">
-          <div className="wheel-code-line">
-            <span className="side-accent-bar" data-side={side.side} aria-hidden="true" />
-            <span className="wheel-code-tag">{side.code}</span>
-          </div>
-          <span className="wheel-side-caption">
-            {WHEEL_CAPTIONS[side.code] || side.code} · {getVibShort(sensorCfg.vib)} / {getTempShort(sensorCfg.temp)}
-          </span>
-        </div>
-        <span className="pill" data-state={sev}>
-          {sev}
-        </span>
+        <span className="wheel-code">{side.code}</span>
+        <span className="wheel-state" title={stateTitle} />
       </div>
-
-      <div className="wheel-primary-grid">
-        <div className="wheel-kpi">
-          <span className="wheel-kpi-label">Вібрація RMS</span>
-          <span className="wheel-kpi-val tabular">
-            {online ? `${fmtNum(side.rmsMmS, 2)} мм/с` : '—'}
-          </span>
-          <span className="wheel-kpi-sub tabular">
-            {online ? `${fmtNum(side.rmsMv, 1)} мВ · ${Math.round(side.fDomHz || 0)} Гц` : '— мВ · fDom —'}
-          </span>
-        </div>
-
-        <div className="wheel-kpi">
-          <span className="wheel-kpi-label">Температура</span>
-          <span className="wheel-kpi-val tabular">
-            {online && side.tempC !== null ? `${fmtNum(side.tempC, 1)} °C` : '—'}
-          </span>
-          <span className="wheel-kpi-sub tabular">
-            {!online
-              ? sensorCfg.temp === 'ntc'
-                ? 'NTC ADC —'
-                : 'SHT40 —'
-              : sensorCfg.temp === 'ntc'
-                ? 'NTC 10k ADC OK'
-                : !side.shtOk
-                  ? 'SHT40 ПОМИЛКА I2C'
-                  : side.rh !== null
-                    ? side.humidityWarn
-                      ? `RH ${fmtNum(side.rh, 0)}% · КОНДЕНСАТ`
-                      : `SHT40 · RH ${fmtNum(side.rh, 0)}%`
-                    : 'SHT40 OK'}
-          </span>
-        </div>
-      </div>
-
-      <div className="wheel-hw-row">
-        <span
-          className="hw-tag tabular"
-          data-warn={online && sensorCfg.vib === 'piezo_mcp6002' && side.vrefStatus === 'FAULT' ? 'true' : 'false'}
-        >
-          {sensorCfg.vib !== 'piezo_mcp6002'
-            ? getVibShort(sensorCfg.vib)
-            : online && side.dcOffsetMv !== null
-              ? `Vref ${Math.round(side.dcOffsetMv)} мВ${side.vrefStatus === 'FAULT' ? ' !' : ''}`
-              : 'Vref —'}
-        </span>
-        <span className="hw-tag tabular" data-warn={online && (side.kurtosis ?? 3) >= 5.5 ? 'true' : 'false'}>
-          {online ? `Kurt ${fmtNum(side.kurtosis, 1)}` : 'Kurt —'}
-        </span>
-        <span className="hw-tag tabular" data-info={online && (side.hfEnergy ?? 0) >= 0.56 ? 'true' : 'false'}>
-          {online ? `HF ${Math.round((side.hfEnergy ?? 0) * 100)}%` : 'HF —'}
-        </span>
-        <span
-          className="hw-tag tabular"
-          data-warn={online && side.baseline?.ready && side.baseline.lastZScore >= 3.5 ? 'true' : 'false'}
-        >
-          {!online
-            ? 'Z —'
-            : side.baseline?.ready
-              ? `Z ${fmtNum(side.baseline.lastZScore, 1)}σ`
-              : `База ${side.baseline?.samples ?? 0}`}
-        </span>
-        {online && side.clip && (
-          <span className="hw-tag" data-info="true">
-            BAT54S CLIP
-          </span>
+      <span className="wheel-temp">
+        {online && side.tempC !== null ? (
+          <>
+            {fmtUaNum(side.tempC, 1)}
+            <small>°C</small>
+          </>
+        ) : (
+          '—'
         )}
-      </div>
+      </span>
+      <span className="wheel-vib">
+        {online ? `${fmtUaNum(side.rmsMmS, 2)} мм/с` : 'немає зв’язку'}
+      </span>
     </button>
-  );
-}
-
-function AxleBlock({ axle, config, selectedWheel, onSelectWheel }) {
-  const bothOnline = axle.left.online && axle.right.online;
-  const dtState = !bothOnline
-    ? 'OFFLINE'
-    : axle.tempDeltaC >= config.axleTempDeltaCritC
-      ? 'RED'
-      : axle.tempDeltaC >= config.axleTempDeltaWarnC
-        ? 'YELLOW'
-        : 'GREEN';
-
-  const reasonState = !axle.online
-    ? 'OFFLINE'
-    : axle.redLatched
-      ? 'RED'
-      : axle.yellowLatched
-        ? 'YELLOW'
-        : axle.shadowTriggered
-          ? 'SHADOW'
-          : 'GREEN';
-
-  const leftCfg =
-    axle.slot === 1
-      ? config.moduleSensors.frontLeft
-      : { vib: config.vibSensorType, temp: config.tempSensorType };
-  const rightCfg =
-    axle.slot === 1
-      ? config.moduleSensors.frontRight
-      : { vib: config.vibSensorType, temp: config.tempSensorType };
-
-  const bothNtc = leftCfg.temp === 'ntc' && rightCfg.temp === 'ntc';
-
-  return (
-    <article className="axle-card" data-online={axle.online ? 'true' : 'false'}>
-      <div className="axle-head">
-        <div className="axle-head-left">
-          <span className="axle-slot-badge">{axle.key}</span>
-          <span className="axle-name">{axle.slot === 1 ? 'Передня вісь (Ліве + Праве)' : axle.label}</span>
-          <span className="axle-node-id">
-            {axle.nodeId ? `${axle.nodeId} · ${axle.rxCount} pkt` : 'Не підключено'}
-          </span>
-        </div>
-        <div className="axle-head-right">
-          <span className="pill tabular" data-state={dtState}>
-            {bothOnline ? `ΔT ${fmtNum(axle.tempDeltaC, 1)} °C` : 'ΔT —'}
-          </span>
-          <span className="pill" data-state={reasonState}>
-            {axle.online ? REASON_LABELS[axle.lastReason] || axle.lastReason : 'OFFLINE'}
-          </span>
-          <span
-            className="pill"
-            data-state={axle.online && (bothNtc || axle.i2c?.err === 0) ? 'online' : 'offline'}
-          >
-            {axle.online ? `${bothNtc ? 'NTC' : `I2C ${axle.i2c?.addr || '—'}`} · CAN ${axle.can?.ready ? 'OK' : '—'}` : 'I2C — · CAN —'}
-          </span>
-        </div>
-      </div>
-
-      <div className="wheels-pair">
-        <WheelCard
-          side={axle.left}
-          sensorCfg={leftCfg}
-          selected={selectedWheel === axle.left.code}
-          onSelect={onSelectWheel}
-        />
-        <WheelCard
-          side={axle.right}
-          sensorCfg={rightCfg}
-          selected={selectedWheel === axle.right.code}
-          onSelect={onSelectWheel}
-        />
-      </div>
-    </article>
   );
 }
 
 export default function SensorsPage() {
   const {
     state,
+    hasLiveConnection,
     selectedWheel,
     setSelectedWheel,
-    simScenario,
-    setSimScenario,
     serialSupported,
-    serialSlots,
-    setSerialSlots,
-    serialMeta,
     toggleSerialPort,
     postCommand,
-    updateConfig,
-    updateModuleSensor,
-    sendCliCommand,
   } = useWorkbench();
-
-  const [ipInput, setIpInput] = useState('');
-  const [copiedWifi, setCopiedWifi] = useState(false);
 
   const cfg = state?.config || {
     rigProfile: 'mvp_front',
-    vibSensorType: 'piezo_mcp6002',
-    tempSensorType: 'sht40',
+    vehicleClass: 'crossover',
+    tempWarnC: 70,
+    tempCritC: 95,
     axleTempDeltaWarnC: 18,
     axleTempDeltaCritC: 35,
-    moduleSensors: {
-      frontLeft: { vib: 'piezo_mcp6002', temp: 'sht40' },
-      frontRight: { vib: 'piezo_mcp6002', temp: 'sht40' },
-      s3Master: { mode: 's3_can_lte_led', link: 'can_500k' },
-    },
+    yellowConfirmSec: 60,
+    configVersion: 1,
   };
   const profile = state?.profile || { id: 'mvp_front', slots: [1], hasBridge: false, expectedWheels: 2 };
-  const source = state?.source || { mode: 'waiting', packetCount: 0, wifiUrls: [] };
-  const s3 = state?.s3Master || { online: false, deviceId: 'S3_MASTER_MVP', lteOnline: false, bleActive: false, blackBoxRecs: 0, pendingQueue: 0 };
-  const bridge = state?.bridge || { online: false, trailerId: 'TL_042', paired: false, rssi: null, nodeCount: 0, seq: 0 };
+  const ind = state?.indicator || {
+    driverSeverity: 'STANDBY',
+    wheelCode: '—',
+    buzzerOn: false,
+    roughRoadActive: false,
+    activeAxles: 0,
+    activeWheels: 0,
+    expectedWheels: 2,
+  };
+  const s3 = state?.s3Master || {
+    online: false,
+    deviceId: 'S3_MASTER_MVP',
+    fw: '2.3.0-mvp',
+    bleActive: false,
+    lteOnline: false,
+    sdMounted: false,
+    sdEvents: 0,
+    canRx: 0,
+    timeSet: false,
+    pendingQueue: 0,
+    blackBoxRecs: 0,
+    buzzerMuted: false,
+  };
+  const source = state?.source || { mode: 'waiting', packetCount: 0, packetsPerSec: 0, wifiUrls: [] };
   const axles = state?.axles || [];
 
-  const tractorAxles = axles.filter((a) => a.asset === 'tractor' && profile.slots.includes(a.slot));
-  const trailerAxles = axles.filter((a) => a.asset === 'trailer' && profile.slots.includes(a.slot));
+  const visibleAxles = axles.filter((a) => profile.slots.includes(a.slot));
+  const tractorAxles = visibleAxles.filter((a) => a.asset === 'tractor');
+  const trailerAxles = visibleAxles.filter((a) => a.asset === 'trailer');
+  const showTrailer = Boolean(profile.hasBridge || trailerAxles.some((a) => a.online));
+  const isTruck = cfg.vehicleClass === 'truck';
 
-  const wifiUrl = source.wifiUrls?.[0] || 'http://localhost:5050/api/telemetry';
-  const simActive = source.mode === 'simulator';
-  const pollActive = source.mode === 'ip_poll';
+  const totalCanRx =
+    s3.canRx > 0
+      ? s3.canRx
+      : visibleAxles.reduce((sum, ax) => sum + (ax.can?.tx || ax.rxCount || 0), 0);
 
-  const handleCopyWifi = async () => {
-    try {
-      await navigator.clipboard.writeText(wifiUrl);
-      setCopiedWifi(true);
-      setTimeout(() => setCopiedWifi(false), 1600);
-    } catch (_) {}
-  };
-
-  const handleIpPoll = (e) => {
-    e.preventDefault();
-    if (pollActive) {
-      postCommand({ action: 'ip_poll', url: null });
-    } else if (ipInput.trim()) {
-      postCommand({ action: 'ip_poll', url: ipInput.trim() });
+  const alertData = (() => {
+    if (ind.driverSeverity === 'RED') {
+      return {
+        sev: 'crit',
+        tag: 'Червоний',
+        title: `Критично: колесо ${ind.wheelCode}`,
+        desc: ind.buzzerOn
+          ? 'Зумер увімкнено. Перевірте вузол негайно.'
+          : 'Критичне відхилення підтверджено (зумер приглушено).',
+      };
     }
-  };
-
-  const handleSimToggle = () => {
-    postCommand({ action: 'simulator', enabled: !simActive, scenario: simScenario });
-  };
-
-  const handleScenarioChange = (nextScenario) => {
-    setSimScenario(nextScenario);
-    if (simActive) {
-      postCommand({ action: 'simulator', enabled: true, scenario: nextScenario });
+    if (ind.driverSeverity === 'YELLOW') {
+      const flaggedAxle = visibleAxles.find(
+        (a) => a.left.code === ind.wheelCode || a.right.code === ind.wheelCode
+      );
+      const reasonText = flaggedAxle ? REASON_LABELS[flaggedAxle.lastReason] || flaggedAxle.lastReason : '';
+      return {
+        sev: 'warn',
+        tag: 'Жовтий',
+        title: `Увага: відхилення на колесі ${ind.wheelCode}`,
+        desc: `${reasonText ? `${reasonText}. ` : ''}Тримається понад ${cfg.yellowConfirmSec ?? 60} с. Водій бачить жовтий сигнал.`,
+      };
     }
-  };
+    if (ind.driverSeverity === 'GREEN') {
+      return {
+        sev: 'ok',
+        tag: 'Зелений',
+        title: 'Усі колеса в нормі',
+        desc: ind.roughRoadActive
+          ? 'Розпізнано нерівну дорогу — хибні вібраційні тривоги подавлено.'
+          : 'Датчики на зв’язку, температура й вібрація в межах порогів.',
+      };
+    }
+    return {
+      sev: 'off',
+      tag: 'Очікування',
+      title: 'Очікування телеметрії від датчиків',
+      desc: 'Підключіть датчики коліс або запустіть симулятор на сторінці «Тест».',
+    };
+  })();
 
-  const syncRightFromLeft = () => {
-    updateConfig({
-      moduleSensors: {
-        frontRight: {
-          vib: cfg.moduleSensors.frontLeft.vib,
-          temp: cfg.moduleSensors.frontLeft.temp,
-        },
-      },
-    });
-  };
+  const expectedAxles = visibleAxles.length;
+  const activeAxlesCount = visibleAxles.filter((a) => a.online).length;
 
   return (
-    <div className="page-stack">
-      {/* SECTION 1: RIG PROFILE + PER-MODULE SENSOR PICKER (T1-L, T1-R, S3 MASTER) */}
-      <section className="surface module-config-panel" aria-label="Конфігурація датчиків по модулях">
-        <div className="module-config-top">
-          <div className="panel-title-inline">
-            <SlidersIcon />
-            <div>
-              <h2>Конфігурація стенду та типів датчиків</h2>
-              <p className="panel-sub">
-                Оберіть тип датчиків незалежно для лівого переднього, правого переднього та головного модуля S3.
+    <>
+      <div className="page-head">
+        <div>
+          <h1>Датчики</h1>
+          <p>
+            {hasLiveConnection
+              ? 'Стан головного блоку й кожного колеса. Оновлюється в реальному часі.'
+              : 'Підключіть головний блок, і панель сама визначить машину й доступні модулі.'}
+          </p>
+        </div>
+        {hasLiveConnection && (
+          <p className="small muted num">
+            Останній пакет <time dateTime={state?.tsUtc || ''}>{fmtUtcTime(state?.tsUtc)} UTC</time> · №
+            {fmtInt(source.packetCount)}
+          </p>
+        )}
+      </div>
+
+      {!hasLiveConnection ? (
+        <section className="panel connect" aria-labelledby="connect-title">
+          <div>
+            <h2 id="connect-title">Підключіть головний блок</h2>
+            <p>
+              Після підключення панель прочитає з блоку тип машини, кількість осей і модулі, а потім покаже лише те, що є на цій машині.
+            </p>
+            <ol className="steps">
+              <li>
+                <div>
+                  <b>З&apos;єднайте блок із комп&apos;ютером кабелем USB-C</b>
+                  <span>Порт на платі головного блоку, поруч із роз&apos;ємом CAN.</span>
+                </div>
+              </li>
+              <li>
+                <div>
+                  <b>Натисніть «Підключити порт» і виберіть пристрій</b>
+                  <span>У списку він називається USB JTAG/serial або CP210x. Швидкість 115200.</span>
+                </div>
+              </li>
+              <li>
+                <div>
+                  <b>Зачекайте кілька секунд</b>
+                  <span>Блок надсилає стан раз на секунду. Перший пакет приходить одразу.</span>
+                </div>
+              </li>
+            </ol>
+          </div>
+
+          <div className="connect-side">
+            {serialSupported ? (
+              <button
+                className="btn btn-primary"
+                type="button"
+                onClick={() => toggleSerialPort(1)}
+              >
+                <PlugIcon />
+                <span>Підключити порт</span>
+              </button>
+            ) : (
+              <p className="notice" role="note">
+                <AlertIcon />
+                <span>Цей браузер не працює з COM-портом. Відкрийте панель у Chrome або Edge на комп&apos;ютері.</span>
               </p>
-            </div>
-          </div>
-
-          <div className="profile-switcher-row">
-            <div className="seg-control" role="group" aria-label="Клас авто для Auto-Baseline">
-              <button
-                type="button"
-                className="seg-btn"
-                aria-pressed={(cfg.vehicleClass || 'crossover') === 'crossover'}
-                onClick={() => updateConfig({ vehicleClass: 'crossover' })}
-              >
-                Hyundai Santa Fe
-              </button>
-              <button
-                type="button"
-                className="seg-btn"
-                aria-pressed={cfg.vehicleClass === 'truck'}
-                onClick={() => updateConfig({ vehicleClass: 'truck' })}
-              >
-                Фура 40 т
-              </button>
-            </div>
-
-            <div className="seg-control" role="group" aria-label="Профіль кількості коліс">
-              <button
-                type="button"
-                className="seg-btn"
-                aria-pressed={cfg.rigProfile === 'mvp_front'}
-                onClick={() => updateConfig({ rigProfile: 'mvp_front' })}
-              >
-                MVP: Перед L/R + S3
-              </button>
-              <button
-                type="button"
-                className="seg-btn"
-                aria-pressed={cfg.rigProfile === 'tractor_4'}
-                onClick={() => updateConfig({ rigProfile: 'tractor_4' })}
-              >
-                Тягач: 4 колеса
-              </button>
-              <button
-                type="button"
-                className="seg-btn"
-                aria-pressed={cfg.rigProfile === 'full_10'}
-                onClick={() => updateConfig({ rigProfile: 'full_10' })}
-              >
-                Зчіпка: 10 коліс
-              </button>
-            </div>
+            )}
 
             <button
+              className="btn"
               type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={() => postCommand({ action: 'relearn' })}
-              title="Скинути Auto-Baseline, щоб система наново вивчила норму авто"
+              onClick={() => postCommand({ action: 'simulator', enabled: true, scenario: 'smooth' })}
             >
-              Перевчити норму
+              <PlayIcon />
+              <span>Запустити симулятор</span>
             </button>
 
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={syncRightFromLeft}
-              title="Скопіювати налаштування датчиків з Лівого на Праве"
-            >
-              L → R
-            </button>
-          </div>
-        </div>
+            <Link className="btn btn-quiet btn-sm" to="/test">
+              Відкрити сторінку «Тест» →
+            </Link>
 
-        <div className="modules-picker-grid">
-          {/* Module 1: Front Left (T1-L) */}
-          <div className="module-picker-card" data-tone="cyan">
-            <div className="module-picker-head">
-              <span className="module-tag" data-tone="cyan">T1-L</span>
-              <strong>Ліве переднє колесо</strong>
-            </div>
-            <div className="module-picker-fields">
-              <label className="field">
-                <span>Датчик вібрації</span>
-                <select
-                  className="select"
-                  value={cfg.moduleSensors.frontLeft.vib}
-                  onChange={(e) => updateModuleSensor('frontLeft', 'vib', e.target.value)}
-                >
-                  {VIB_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>Датчик температури</span>
-                <select
-                  className="select"
-                  value={cfg.moduleSensors.frontLeft.temp}
-                  onChange={(e) => updateModuleSensor('frontLeft', 'temp', e.target.value)}
-                >
-                  {TEMP_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
-              </label>
-            </div>
+            <dl>
+              <dt>Швидкість</dt>
+              <dd className="num">115200</dd>
+              <dt>Формат</dt>
+              <dd>JSON, рядок на пакет</dd>
+              <dt>Браузер</dt>
+              <dd>Chrome, Edge</dd>
+            </dl>
           </div>
-
-          {/* Module 2: Front Right (T1-R) */}
-          <div className="module-picker-card" data-tone="rose">
-            <div className="module-picker-head">
-              <span className="module-tag" data-tone="rose">T1-R</span>
-              <strong>Праве переднє колесо</strong>
-            </div>
-            <div className="module-picker-fields">
-              <label className="field">
-                <span>Датчик вібрації</span>
-                <select
-                  className="select"
-                  value={cfg.moduleSensors.frontRight.vib}
-                  onChange={(e) => updateModuleSensor('frontRight', 'vib', e.target.value)}
-                >
-                  {VIB_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>Датчик температури</span>
-                <select
-                  className="select"
-                  value={cfg.moduleSensors.frontRight.temp}
-                  onChange={(e) => updateModuleSensor('frontRight', 'temp', e.target.value)}
-                >
-                  {TEMP_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
-              </label>
-            </div>
-          </div>
-
-          {/* Module 3: Main S3 Master Module */}
-          <div className="module-picker-card" data-tone="indigo">
-            <div className="module-picker-head">
-              <span className="module-tag" data-tone="indigo">S3</span>
-              <strong>Головний модуль (Кабіна)</strong>
-            </div>
-            <div className="module-picker-fields">
-              <label className="field">
-                <span>Конфігурація модуля S3</span>
-                <select
-                  className="select"
-                  value={cfg.moduleSensors.s3Master.mode}
-                  onChange={(e) => updateModuleSensor('s3Master', 'mode', e.target.value)}
-                >
-                  {S3_MODE_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>Шина прийому телеметрії</span>
-                <select
-                  className="select"
-                  value={cfg.moduleSensors.s3Master.link}
-                  onChange={(e) => updateModuleSensor('s3Master', 'link', e.target.value)}
-                >
-                  {S3_LINK_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
-              </label>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION 2: 4 SYMMETRIC CONNECTION & SIMULATOR CARDS */}
-      <section className="controls-grid" aria-label="Підключення плат та симулятор">
-        {/* USB Serial 2 Ports */}
-        <article className="control-card surface">
-          <div className="control-head">
-            <div className="control-title">
-              <UsbIcon />
-              <h2>USB-C Web Serial</h2>
-            </div>
-            <span className="control-badge">
-              {serialSupported ? '115200 baud' : 'Chrome / Edge'}
+        </section>
+      ) : (
+        <div className="stack">
+          <section className="alert" data-sev={alertData.sev} role="status">
+            <span className="alert-icon">
+              {alertData.sev === 'ok' ? <CheckCircleIcon /> : <AlertIcon />}
             </span>
-          </div>
-
-          <div className="port-stack">
-            {[1, 2].map((portIdx) => (
-              <div
-                key={portIdx}
-                className="port-row"
-                data-connected={serialMeta[portIdx].connected ? 'true' : 'false'}
-              >
+            <div className="alert-text">
+              <strong>{alertData.title}</strong>
+              <span>{alertData.desc}</span>
+            </div>
+            <div className="alert-actions">
+              {(ind.driverSeverity === 'RED' || s3.buzzerMuted) && (
                 <button
                   type="button"
-                  className="btn btn-sm btn-primary btn-icon-start"
-                  disabled={!serialSupported}
-                  onClick={() => toggleSerialPort(portIdx)}
+                  className="btn btn-sm"
+                  aria-pressed={s3.buzzerMuted}
+                  onClick={() => postCommand({ action: 'mute' })}
                 >
-                  <PlugIcon />
-                  <span>{serialMeta[portIdx].connected ? `Відкл. ${portIdx}` : `USB ${portIdx}`}</span>
+                  {s3.buzzerMuted ? <VolumeOffIcon /> : <VolumeOnIcon />}
+                  <span>{s3.buzzerMuted ? 'Зумер вимкнено' : 'Приглушити'}</span>
                 </button>
-                <select
-                  className="select select-sm"
-                  aria-label={`Призначення USB порту ${portIdx}`}
-                  value={serialSlots[portIdx]}
-                  onChange={(e) =>
-                    setSerialSlots((prev) => ({ ...prev, [portIdx]: e.target.value }))
-                  }
+              )}
+              {(ind.driverSeverity === 'RED' || ind.driverSeverity === 'YELLOW') && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => postCommand({ action: 'reset' })}
                 >
-                  <option value="auto">Авто (JSON)</option>
-                  <option value="T1-L">T1-L · Ліве пер.</option>
-                  <option value="T1-R">T1-R · Праве пер.</option>
-                  <option value="1">T1 · Вся вісь</option>
-                  <option value="s3">S3 · Головний</option>
-                  <option value="2">T2 · Тягач зад.</option>
-                  <option value="3">P1 · Причеп 1</option>
-                  <option value="4">P2 · Причеп 2</option>
-                  <option value="5">P3 · Причеп 3</option>
-                </select>
-                <span className="port-status tabular">
-                  {serialMeta[portIdx].connected ? `${serialMeta[portIdx].rxCount} pkt` : 'Вільний'}
+                  <RotateCcwIcon />
+                  <span>Скинути</span>
+                </button>
+              )}
+              <span className="tag" data-sev={alertData.sev}>
+                {alertData.tag}
+              </span>
+            </div>
+          </section>
+
+          <div className="overview">
+            {/* Схема осей і коліс */}
+            <section className="panel" aria-labelledby="rig-title">
+              <div className="panel-head">
+                <h2 id="rig-title">Осі й колеса</h2>
+                <span className="small muted num">
+                  {expectedAxles} {expectedAxles === 1 ? 'вісь' : expectedAxles < 5 ? 'осі' : 'осей'} ·{' '}
+                  {profile.expectedWheels} {profile.expectedWheels < 5 ? 'колеса' : 'коліс'}
                 </span>
               </div>
-            ))}
-          </div>
-        </article>
-
-        {/* Wi-Fi HTTP Push */}
-        <article className="control-card surface">
-          <div className="control-head">
-            <div className="control-title">
-              <WifiIcon />
-              <h2>Wi-Fi HTTP Push</h2>
-            </div>
-            <span className="control-badge">POST JSON</span>
-          </div>
-          <p className="control-desc">
-            Приймає <code>techbit_c3_node</code>, <code>techbit_s3_master</code>,{' '}
-            <code>techbit_trailer_bridge</code> та legacy <code>techbit_node</code>.
-          </p>
-          <div className="copy-row">
-            <code className="endpoint-box" title={wifiUrl}>{wifiUrl}</code>
-            <button
-              type="button"
-              className="btn btn-sm btn-secondary btn-icon-start"
-              onClick={handleCopyWifi}
-            >
-              <IconSwap
-                active={copiedWifi}
-                inactiveIcon={<CopyIcon />}
-                activeIcon={<CheckIcon />}
-              />
-              <span>{copiedWifi ? 'Є' : 'Копія'}</span>
-            </button>
-          </div>
-        </article>
-
-        {/* ESP32 IP Polling */}
-        <article className="control-card surface">
-          <div className="control-head">
-            <div className="control-title">
-              <GlobeIcon />
-              <h2>Опитування по IP</h2>
-            </div>
-            <span className="control-badge" data-active={pollActive ? 'true' : 'false'}>
-              {pollActive ? 'Активний' : 'Вимкнено'}
-            </span>
-          </div>
-          <p className="control-desc">
-            Опитує HTTP-ендпоінт плати кожні 200 мс. Всього пакетів:{' '}
-            <strong className="tabular">{source.packetCount}</strong>.
-          </p>
-          <form className="inline-form" onSubmit={handleIpPoll}>
-            <input
-              type="text"
-              className="input"
-              placeholder="192.168.1.50"
-              value={ipInput}
-              onChange={(e) => setIpInput(e.target.value)}
-              aria-label="IP-адреса ESP32"
-            />
-            <button type="submit" className="btn btn-sm btn-secondary">
-              {pollActive ? 'Стоп' : 'Старт'}
-            </button>
-          </form>
-        </article>
-
-        {/* Adaptive Simulator */}
-        <article className="control-card surface">
-          <div className="control-head">
-            <div className="control-title">
-              <CpuIcon />
-              <h2>Симулятор стенду</h2>
-            </div>
-            <span className="control-badge" data-active={simActive ? 'true' : 'false'}>
-              {simActive ? 'Працює' : 'Вимкнено'}
-            </span>
-          </div>
-          <p className="control-desc">
-            Генерує живий потік під обраний профіль ({profile.shortLabel}) та типи датчиків.
-          </p>
-          <div className="inline-form">
-            <select
-              className="select"
-              aria-label="Сценарій симулятора"
-              value={simScenario}
-              onChange={(e) => handleScenarioChange(e.target.value)}
-            >
-              <option value="smooth">1. Рівна траса (норма)</option>
-              <option value="cobblestone">2. Бруківка (фільтр)</option>
-              <option value="pothole_clip">3. Яма (BAT54S clip)</option>
-              <option value="brake_drag">4. Перегрів гальма (RED)</option>
-              <option value="bearing_wear">5. Знос підшипника (1480 Гц)</option>
-              <option value="shadow_early">6. Shadow Mode (тихий)</option>
-              <option value="link_loss">7. Обрив зв&apos;язку</option>
-              <option value="sensor_fault">8. Збій Vref / SHT40 RH</option>
-            </select>
-            <button
-              type="button"
-              className="btn btn-sm btn-accent btn-icon-start"
-              aria-pressed={simActive}
-              onClick={handleSimToggle}
-            >
-              <IconSwap
-                active={simActive}
-                inactiveIcon={<PlayIcon />}
-                activeIcon={<StopIcon />}
-              />
-              <span>{simActive ? 'Стоп' : 'Старт'}</span>
-            </button>
-          </div>
-        </article>
-      </section>
-
-      {/* SECTION 3: LIVE SENSORS (LEFT) + LIVE OSCILLOSCOPE & FFT (RIGHT) */}
-      <section className="live-workspace" aria-label="Живі модулі та графіки">
-        <div className="rig-column">
-          {/* Main S3 Master Card */}
-          <article className="s3-module-card surface" data-online={s3.online ? 'true' : 'false'}>
-            <div className="s3-head">
-              <div className="s3-title-block">
-                <div className="s3-icon-box">
-                  <CpuIcon />
-                </div>
-                <div>
-                  <div className="s3-title-row">
-                    <h2>Головний модуль · ESP32-S3 Master</h2>
-                    <span className="pill" data-state={s3.online ? 'online' : 'offline'}>
-                      {s3.online ? 'ONLINE' : 'OFFLINE'}
-                    </span>
+              <div className="panel-body rig">
+                <div className="rig-unit">
+                  <h3>
+                    <span>{isTruck ? 'Тягач' : 'Автомобіль'}</span>
+                    <span className="mono">{state?.tractorId || 'SANTA_FE_MVP'}</span>
+                  </h3>
+                  <div className="rig-body">
+                    {tractorAxles.map((ax) => {
+                      const bothOnline = ax.left.online && ax.right.online;
+                      return (
+                        <div className="axle" key={ax.slot} data-sev={axleSev(ax, cfg)}>
+                          <WheelTile
+                            side={ax.left}
+                            selected={selectedWheel === ax.left.code}
+                            onSelect={setSelectedWheel}
+                          />
+                          <div className="axle-link">
+                            <span className="axle-name">вісь {ax.slot}</span>
+                            <span className="axle-delta">
+                              {bothOnline ? `Δ ${fmtUaNum(ax.tempDeltaC, 1)}°` : 'Δ —'}
+                            </span>
+                          </div>
+                          <WheelTile
+                            side={ax.right}
+                            selected={selectedWheel === ax.right.code}
+                            onSelect={setSelectedWheel}
+                          />
+                        </div>
+                      );
+                    })}
                   </div>
-                  <p className="s3-sub">
-                    {getS3ModeShort(cfg.moduleSensors.s3Master.mode)} ·{' '}
-                    {getS3LinkShort(cfg.moduleSensors.s3Master.link)} · Чорна скринька + Mini-LED
-                  </p>
                 </div>
-              </div>
 
-              <div className="s3-quick-btns">
-                <button type="button" className="btn btn-sm btn-secondary" onClick={() => sendCliCommand('ble on')}>
-                  BLE ON
-                </button>
-                <button type="button" className="btn btn-sm btn-secondary" onClick={() => sendCliCommand('ble off')}>
-                  BLE OFF
-                </button>
-                <button type="button" className="btn btn-sm btn-secondary" onClick={() => sendCliCommand('status')}>
-                  Статус
-                </button>
-                <button type="button" className="btn btn-sm btn-secondary" onClick={() => sendCliCommand('sim')}>
-                  Імпульс
-                </button>
+                {showTrailer && trailerAxles.length > 0 && (
+                  <div className="rig-unit">
+                    <h3>
+                      <span>Причіп</span>
+                      <span className="mono">{state?.trailerId || 'TL_042'}</span>
+                    </h3>
+                    <div className="rig-body">
+                      {trailerAxles.map((ax) => {
+                        const bothOnline = ax.left.online && ax.right.online;
+                        return (
+                          <div className="axle" key={ax.slot} data-sev={axleSev(ax, cfg)}>
+                            <WheelTile
+                              side={ax.left}
+                              selected={selectedWheel === ax.left.code}
+                              onSelect={setSelectedWheel}
+                            />
+                            <div className="axle-link">
+                              <span className="axle-name">вісь {ax.slot}</span>
+                              <span className="axle-delta">
+                                {bothOnline ? `Δ ${fmtUaNum(ax.tempDeltaC, 1)}°` : 'Δ —'}
+                              </span>
+                            </div>
+                            <WheelTile
+                              side={ax.right}
+                              selected={selectedWheel === ax.right.code}
+                              onSelect={setSelectedWheel}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
-            </div>
+            </section>
 
-            <div className="s3-metrics-row">
-              <div className="s3-stat">
-                <span className="meta-label">Device ID</span>
-                <strong className="mono">{s3.deviceId || state?.deviceId || 'S3_MASTER_MVP'}</strong>
-              </div>
-              <div className="s3-stat">
-                <span className="meta-label">Тягач</span>
-                <strong className="mono">{state?.tractorId || 'TR_001'}</strong>
-              </div>
-              <div className="s3-stat">
-                <span className="meta-label">LTE модем</span>
-                <strong>{s3.online ? (s3.lteOnline ? 'Онлайн' : 'Вимкнено') : 'Немає зв’язку'}</strong>
-              </div>
-              <div className="s3-stat">
-                <span className="meta-label">BLE Сервіс</span>
-                <strong>{s3.bleActive ? 'АКТИВНИЙ 15м' : 'OFF (у русі)'}</strong>
-              </div>
-              <div className="s3-stat">
-                <span className="meta-label">Буфер / Черга</span>
-                <strong className="tabular">
-                  {s3.blackBoxRecs} / {s3.pendingQueue}
-                </strong>
-              </div>
-            </div>
-          </article>
-
-          {/* Tractor Axles */}
-          <div className="asset-group surface">
-            <div className="asset-header">
-              <div>
-                <span className="asset-kicker">
-                  {cfg.rigProfile === 'mvp_front'
-                    ? 'MVP СТЕНД · ПЕРЕДНЯ ВІСЬ · 2 КОЛЕСА'
-                    : 'ТЯГАЧ · 2 ОСІ · 4 КОЛЕСА'}
+            {/* Головний блок і модулі */}
+            <section className="panel" aria-labelledby="device-title">
+              <div className="panel-head">
+                <h2 id="device-title">Головний блок</h2>
+                <span className="tag" data-sev={s3.online || activeAxlesCount > 0 ? 'ok' : 'off'}>
+                  {s3.online || activeAxlesCount > 0 ? "На зв'язку" : 'Очікування'}
                 </span>
-                <h2 className="asset-heading">
-                  <span>{state?.tractorId || 'TR_001'}</span>
-                  <span className="asset-bus-tag">
-                    {cfg.rigProfile === 'mvp_front'
-                      ? `T1-L + T1-R → ${getS3LinkShort(cfg.moduleSensors.s3Master.link)} → S3`
-                      : `T1 + T2 → ${getS3LinkShort(cfg.moduleSensors.s3Master.link)} → S3`}
-                  </span>
-                </h2>
               </div>
-              <span className="asset-note">Клік по колесу перемикає графік праворуч</span>
-            </div>
-
-            <div className="axles-stack">
-              {tractorAxles.map((ax) => (
-                <AxleBlock
-                  key={ax.slot}
-                  axle={ax}
-                  config={cfg}
-                  selectedWheel={selectedWheel}
-                  onSelectWheel={setSelectedWheel}
-                />
-              ))}
-            </div>
-          </div>
-
-          {/* Trailer Bridge & Axles (Only in 10-wheel profile) */}
-          {profile.hasBridge && (
-            <>
-              <div className="bridge-connector surface" data-online={bridge.online ? 'true' : 'false'}>
-                <div className="bridge-left">
-                  <div className="bridge-icon-box">
-                    <RadioIcon />
+              <div className="panel-body">
+                <dl className="facts">
+                  <div>
+                    <dt>Машина</dt>
+                    <dd>{isTruck ? 'Фура, 40 т' : 'Легковик (MVP)'}</dd>
                   </div>
                   <div>
-                    <div className="bridge-title-row">
-                      <h3>C3 Trailer Bridge · ESP-NOW LR + AES-128</h3>
-                      <span className="pill" data-state={bridge.online ? 'online' : 'offline'}>
-                        {bridge.online ? 'ONLINE' : 'OFFLINE'}
+                    <dt>Датчиків на зв&apos;язку</dt>
+                    <dd className="num">
+                      {activeAxlesCount} з {expectedAxles}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>ID блоку</dt>
+                    <dd className="mono">{s3.deviceId || state?.deviceId || 'S3_MASTER_MVP'}</dd>
+                  </div>
+                  <div>
+                    <dt>Прошивка</dt>
+                    <dd className="mono">{s3.fw || '2.3.0-mvp'}</dd>
+                  </div>
+                  <div>
+                    <dt>{isTruck ? 'Тягач' : 'Авто'}</dt>
+                    <dd className="mono">{state?.tractorId || 'SANTA_FE_MVP'}</dd>
+                  </div>
+                  {showTrailer && (
+                    <div>
+                      <dt>Причіп</dt>
+                      <dd className="mono">{state?.trailerId || 'TL_042'}</dd>
+                    </div>
+                  )}
+                  <div>
+                    <dt>Час блоку</dt>
+                    <dd>{s3.timeSet ? 'Синхронізовано' : 'Локальний'}</dd>
+                  </div>
+                  <div>
+                    <dt>Налаштування</dt>
+                    <dd className="num">Версія {cfg.configVersion ?? 1}</dd>
+                  </div>
+                  <div>
+                    <dt>Чорна скринька</dt>
+                    <dd className="num">{fmtInt(s3.blackBoxRecs)} записів</dd>
+                  </div>
+                </dl>
+
+                <ul className="modules" aria-label="Модулі блоку">
+                  <li data-available={totalCanRx > 0 ? 'true' : 'false'}>
+                    <CanIcon />
+                    <div>
+                      <b>Шина CAN</b>
+                      <span className="num">
+                        {totalCanRx > 0 ? `${fmtInt(totalCanRx)} кадрів прийнято` : 'Кадрів ще не зафіксовано'}
                       </span>
                     </div>
-                    <p className="bridge-sub">Бездротове зчеплення причепа Drop &amp; Hook · 2.4 ГГц</p>
-                  </div>
-                </div>
-                <div className="bridge-metrics">
-                  <div className="bridge-stat">
-                    <span className="meta-label">Причеп</span>
-                    <strong className="mono">{bridge.trailerId || state?.trailerId}</strong>
-                  </div>
-                  <div className="bridge-stat">
-                    <span className="meta-label">Спарення</span>
-                    <strong>{bridge.online ? (bridge.paired ? 'AES-128 OK' : 'Пошук') : 'Немає'}</strong>
-                  </div>
-                  <div className="bridge-stat">
-                    <span className="meta-label">RSSI</span>
-                    <strong className="tabular">
-                      {bridge.online && bridge.rssi !== null ? `${bridge.rssi} dBm` : '—'}
-                    </strong>
-                  </div>
-                  <div className="bridge-stat">
-                    <span className="meta-label">Вузлів / Seq</span>
-                    <strong className="tabular">
-                      {bridge.nodeCount} / #{bridge.seq || 0}
-                    </strong>
-                  </div>
-                </div>
-              </div>
+                    <span className="tag" data-sev={totalCanRx > 0 ? 'ok' : 'off'}>
+                      {totalCanRx > 0 ? 'Працює' : 'Немає'}
+                    </span>
+                  </li>
 
-              <div className="asset-group surface">
-                <div className="asset-header">
-                  <div>
-                    <span className="asset-kicker">ПРИЧЕП · 3 ОСІ · 6 КОЛІС</span>
-                    <h2 className="asset-heading">
-                      <span>{state?.trailerId || 'TL_042'}</span>
-                      <span className="asset-bus-tag">P1–P3 → C3 Bridge → ESP-NOW LR</span>
-                    </h2>
-                  </div>
-                </div>
-                <div className="axles-stack">
-                  {trailerAxles.map((ax) => (
-                    <AxleBlock
-                      key={ax.slot}
-                      axle={ax}
-                      config={cfg}
-                      selectedWheel={selectedWheel}
-                      onSelectWheel={setSelectedWheel}
-                    />
-                  ))}
-                </div>
+                  <li data-available={s3.bleActive ? 'true' : 'false'}>
+                    <BleIcon />
+                    <div>
+                      <b>Bluetooth</b>
+                      <span>
+                        {s3.bleActive
+                          ? 'Сервісний режим, вимкнеться через 15 хв'
+                          : 'Вимкнено або не виявлено на цьому блоці'}
+                      </span>
+                    </div>
+                    <span className="tag" data-sev={s3.bleActive ? 'info' : 'off'}>
+                      {s3.bleActive ? 'Увімкнено' : 'Немає'}
+                    </span>
+                  </li>
+
+                  <li data-available={s3.lteOnline ? 'true' : 'false'}>
+                    <LteIcon />
+                    <div>
+                      <b>Мобільний зв&apos;язок LTE</b>
+                      <span className="num">
+                        {s3.lteOnline
+                          ? `На зв'язку, у черзі ${s3.pendingQueue || 0} пакетів`
+                          : 'Модем не відповів. Дані лишаються на блоці'}
+                      </span>
+                    </div>
+                    <span className="tag" data-sev={s3.lteOnline ? 'ok' : 'off'}>
+                      {s3.lteOnline ? 'Працює' : 'Немає'}
+                    </span>
+                  </li>
+
+                  <li data-available={s3.sdMounted ? 'true' : 'false'}>
+                    <SdIcon />
+                    <div>
+                      <b>Карта пам&apos;яті</b>
+                      <span className="num">
+                        {s3.sdMounted
+                          ? `Записано ${fmtInt(s3.sdEvents)} подій`
+                          : 'Карту не вставлено'}
+                      </span>
+                    </div>
+                    <span className="tag" data-sev={s3.sdMounted ? 'ok' : 'off'}>
+                      {s3.sdMounted ? 'Працює' : 'Немає'}
+                    </span>
+                  </li>
+                </ul>
               </div>
-            </>
-          )}
+            </section>
+          </div>
+
+          {/* Спільний графік усіх коліс + спектр Фур'є */}
+          <LiveCharts layout="wide" />
+
+          {/* Таблиця показників по колесах */}
+          <section className="panel" aria-labelledby="table-title">
+            <div className="panel-head">
+              <h2 id="table-title">Показники по колесах</h2>
+              <a className="btn btn-sm" href="/api/export.csv" download="techbit_v2_ground_truth.csv">
+                <DownloadIcon />
+                <span>Завантажити CSV</span>
+              </a>
+            </div>
+            <div className="table-wrap" style={{ marginTop: 12 }}>
+              <table className="grouped">
+                <caption className="visually-hidden">
+                  Температура, вібрація й ознаки для кожного колеса
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Колесо</th>
+                    <th scope="col" className="r">Темп., °C</th>
+                    <th scope="col" className="r">Δ Л/П, °C</th>
+                    <th scope="col" className="r">Вібрація, мм/с</th>
+                    <th scope="col" className="r">Частота, Гц</th>
+                    <th scope="col" className="r">Куртозис</th>
+                    <th scope="col" className="r">Відхил., σ</th>
+                    <th scope="col">Стан</th>
+                    <th scope="col" className="r">Пакети / втрати</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleAxles.map((ax) => {
+                    const bothOnline = ax.left.online && ax.right.online;
+                    const deltaHot = bothOnline && ax.tempDeltaC >= (cfg.axleTempDeltaWarnC ?? 18);
+                    const deltaCrit = bothOnline && ax.tempDeltaC >= (cfg.axleTempDeltaCritC ?? 35);
+
+                    const renderReasonCell = (side) => {
+                      if (!side.online) return <span className="muted">Немає зв&apos;язку</span>;
+                      if (side.severity === 'GREEN') return 'Норма';
+                      const sev = severityToTagSev(side.severity);
+                      const text =
+                        ax.lastReason && ax.lastReason !== 'NORMAL'
+                          ? REASON_LABELS[ax.lastReason] || ax.lastReason
+                          : SEVERITY_LABELS[side.severity] || side.severity;
+                      return (
+                        <span className="tag" data-sev={sev}>
+                          {text}
+                        </span>
+                      );
+                    };
+
+                    const tempClass = (side) => {
+                      if (!side.online || side.tempC === null) return 'r';
+                      if (side.tempC >= (cfg.tempCritC ?? 95)) return 'r crit';
+                      if (side.tempC >= (cfg.tempWarnC ?? 70) || (deltaHot && ax.hotSide === side.side)) return 'r hot';
+                      return 'r';
+                    };
+
+                    return (
+                      <React.Fragment key={ax.slot}>
+                        <tr className="group">
+                          <th colSpan={9} scope="colgroup">
+                            Вісь {ax.slot}
+                            {ax.asset === 'trailer' ? ' · причіп' : ''} · датчик{' '}
+                            <span className="mono">{ax.nodeId || 'не підключено'}</span>
+                          </th>
+                        </tr>
+                        <tr>
+                          <th scope="row" className="mono">{ax.left.code}</th>
+                          <td className={tempClass(ax.left)}>
+                            {ax.left.online && ax.left.tempC !== null ? fmtUaNum(ax.left.tempC, 1) : '—'}
+                          </td>
+                          <td
+                            className={`r${deltaCrit ? ' crit' : deltaHot ? ' hot' : ''}`}
+                            rowSpan={2}
+                          >
+                            {bothOnline ? fmtUaNum(ax.tempDeltaC, 1) : '—'}
+                          </td>
+                          <td className="r">{ax.left.online ? fmtUaNum(ax.left.rmsMmS, 2) : '—'}</td>
+                          <td className="r">{ax.left.online ? Math.round(ax.left.fDomHz || 0) : '—'}</td>
+                          <td className="r">{ax.left.online ? fmtUaNum(ax.left.kurtosis, 1) : '—'}</td>
+                          <td className="r">
+                            {ax.left.online && ax.left.baseline?.ready
+                              ? fmtUaNum(ax.left.baseline.lastZScore, 1)
+                              : '—'}
+                          </td>
+                          <td>{renderReasonCell(ax.left)}</td>
+                          <td className="r" rowSpan={2}>
+                            {fmtInt(ax.rxCount)} / {fmtInt(ax.lostCount || 0)}
+                          </td>
+                        </tr>
+                        <tr>
+                          <th scope="row" className="mono">{ax.right.code}</th>
+                          <td className={tempClass(ax.right)}>
+                            {ax.right.online && ax.right.tempC !== null ? fmtUaNum(ax.right.tempC, 1) : '—'}
+                          </td>
+                          <td className="r">{ax.right.online ? fmtUaNum(ax.right.rmsMmS, 2) : '—'}</td>
+                          <td className="r">{ax.right.online ? Math.round(ax.right.fDomHz || 0) : '—'}</td>
+                          <td className="r">{ax.right.online ? fmtUaNum(ax.right.kurtosis, 1) : '—'}</td>
+                          <td className="r">
+                            {ax.right.online && ax.right.baseline?.ready
+                              ? fmtUaNum(ax.right.baseline.lastZScore, 1)
+                              : '—'}
+                          </td>
+                          <td>{renderReasonCell(ax.right)}</td>
+                        </tr>
+                      </React.Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </div>
-
-        {/* Live RMS & FFT Charts Right Beside Sensors */}
-        <LiveCharts />
-      </section>
-    </div>
+      )}
+    </>
   );
 }

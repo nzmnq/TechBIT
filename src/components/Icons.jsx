@@ -3,13 +3,13 @@ import React from 'react';
 const baseProps = {
   fill: 'none',
   stroke: 'currentColor',
-  strokeWidth: 2,
+  strokeWidth: 1.75,
   strokeLinecap: 'round',
   strokeLinejoin: 'round',
   'aria-hidden': true,
 };
 
-export function WheelLogoIcon({ className = 'ico ico-lg' }) {
+export function WheelLogoIcon({ className = 'icon' }) {
   return (
     <svg className={className} viewBox="0 0 24 24" {...baseProps}>
       <circle cx="12" cy="12" r="9" />
@@ -19,7 +19,136 @@ export function WheelLogoIcon({ className = 'ico ico-lg' }) {
   );
 }
 
-export function ActivityIcon({ className = 'ico ico-sm' }) {
+export function GaugeIcon({ className = 'icon' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
+      <path d="M3.5 18a9 9 0 1 1 17 0" />
+      <path d="M12 14l4-4" />
+      <circle cx="12" cy="14" r="1.2" />
+    </svg>
+  );
+}
+
+export function ListIcon({ className = 'icon' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
+      <path d="M9 6h11M9 12h11M9 18h11" />
+      <circle cx="4.5" cy="6" r="1" />
+      <circle cx="4.5" cy="12" r="1" />
+      <circle cx="4.5" cy="18" r="1" />
+    </svg>
+  );
+}
+
+export function FlaskIcon({ className = 'icon' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
+      <path d="M9 3h6M10 3v6.2L4.9 18a2 2 0 0 0 1.7 3h10.8a2 2 0 0 0 1.7-3L14 9.2V3" />
+      <path d="M7.5 15h9" />
+    </svg>
+  );
+}
+
+export function SlidersIcon({ className = 'icon' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
+      <path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1" />
+      <circle cx="15" cy="6" r="2" />
+      <circle cx="9" cy="12" r="2" />
+      <circle cx="17" cy="18" r="2" />
+    </svg>
+  );
+}
+
+export function PlugIcon({ className = 'icon' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
+      <path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0V7zM12 17v5" />
+    </svg>
+  );
+}
+
+export function UnplugIcon({ className = 'icon' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
+      <path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0V7zM12 17v5M3 3l18 18" />
+    </svg>
+  );
+}
+
+export function ThemeIcon({ className = 'icon' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
+      <circle cx="12" cy="12" r="8" />
+      <path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function AlertIcon({ className = 'icon' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
+      <path d="M10.3 3.9 2.4 17.5A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+      <path d="M12 9v4M12 17h.01" />
+    </svg>
+  );
+}
+
+export function CheckCircleIcon({ className = 'icon' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="m8 12.5 2.8 2.8L16 10" />
+    </svg>
+  );
+}
+
+export function CanIcon({ className = 'icon' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
+      <path d="M2 12h20" />
+      <path d="M6 12V7M12 12V5M18 12V7M6 12v5M18 12v5" />
+      <circle cx="6" cy="7" r="1.5" />
+      <circle cx="12" cy="5" r="1.5" />
+      <circle cx="18" cy="7" r="1.5" />
+    </svg>
+  );
+}
+
+export function BleIcon({ className = 'icon' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
+      <path d="m7 7 10 10-5 5V2l5 5L7 17" />
+    </svg>
+  );
+}
+
+export function LteIcon({ className = 'icon' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
+      <path d="M5 20v-4M10 20v-8M15 20v-12M20 20V4" />
+    </svg>
+  );
+}
+
+export function SdIcon({ className = 'icon' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
+      <path d="M7 3h8l4 4v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" />
+      <path d="M10 7v3M13 7v3M16 8v2" />
+    </svg>
+  );
+}
+
+export function DownloadIcon({ className = 'icon' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
+      <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
+    </svg>
+  );
+}
+
+export function ActivityIcon({ className = 'icon' }) {
   return (
     <svg className={className} viewBox="0 0 24 24" {...baseProps}>
       <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
@@ -27,86 +156,41 @@ export function ActivityIcon({ className = 'ico ico-sm' }) {
   );
 }
 
-export function BoxIcon({ className = 'ico ico-sm' }) {
+export function FlagIcon({ className = 'icon' }) {
   return (
     <svg className={className} viewBox="0 0 24 24" {...baseProps}>
-      <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
-      <path d="m3.3 7 8.7 5 8.7-5M12 22V12" />
+      <path d="M5 15s1-1 4-1 5 2 8 2 3-1 3-1V4s-1 1-3 1-5-2-8-2-4 1-4 1z" />
+      <path d="M5 22V4" />
     </svg>
   );
 }
 
-export function TerminalIcon({ className = 'ico ico-sm' }) {
+export function PlayIcon({ className = 'icon icon-play' }) {
   return (
     <svg className={className} viewBox="0 0 24 24" {...baseProps}>
-      <polyline points="4 17 10 11 4 5" />
-      <line x1="12" y1="19" x2="20" y2="19" />
+      <polygon points="6 4 20 12 6 20 6 4" />
     </svg>
   );
 }
 
-export function CpuIcon({ className = 'ico' }) {
+export function StopIcon({ className = 'icon' }) {
   return (
     <svg className={className} viewBox="0 0 24 24" {...baseProps}>
-      <rect x="4" y="4" width="16" height="16" rx="2" />
-      <path d="M9 9h6v6H9Z" />
-      <path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2" />
+      <rect x="6" y="6" width="12" height="12" rx="1.5" />
     </svg>
   );
 }
 
-export function UsbIcon({ className = 'ico' }) {
+export function PauseIcon({ className = 'icon' }) {
   return (
     <svg className={className} viewBox="0 0 24 24" {...baseProps}>
-      <path d="M10 7v14M10 7l-3 3M10 7l3 3M4 13v2a3 3 0 0 0 3 3h3M17 11v4a3 3 0 0 1-3 3h-4" />
-      <circle cx="4" cy="11" r="1.5" />
-      <rect x="15.5" y="8" width="3" height="3" rx="0.5" />
+      <rect x="6" y="4" width="4" height="16" />
+      <rect x="14" y="4" width="4" height="16" />
     </svg>
   );
 }
 
-export function PlugIcon({ className = 'ico ico-sm' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
-      <path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
-    </svg>
-  );
-}
-
-export function WifiIcon({ className = 'ico' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
-      <path d="M5 12.55a11 11 0 0 1 14.08 0" />
-      <path d="M1.42 9a16 16 0 0 1 21.16 0" />
-      <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
-      <circle cx="12" cy="20" r="1" />
-    </svg>
-  );
-}
-
-export function GlobeIcon({ className = 'ico' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
-      <circle cx="12" cy="12" r="10" />
-      <path d="M2 12h20" />
-      <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z" />
-    </svg>
-  );
-}
-
-export function RadioIcon({ className = 'ico' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
-      <path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9" />
-      <path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5" />
-      <circle cx="12" cy="12" r="2" />
-      <path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5" />
-      <path d="M19.1 4.9C23 8.8 23 15.1 19.1 19" />
-    </svg>
-  );
-}
-
-export function RotateCcwIcon({ className = 'ico ico-sm' }) {
+export function RotateCcwIcon({ className = 'icon' }) {
   return (
     <svg className={className} viewBox="0 0 24 24" {...baseProps}>
       <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
@@ -115,7 +199,42 @@ export function RotateCcwIcon({ className = 'ico ico-sm' }) {
   );
 }
 
-export function TrashIcon({ className = 'ico ico-sm' }) {
+export function UndoIcon({ className = 'icon' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
+      <path d="M9 14 4 9l5-5" />
+      <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+    </svg>
+  );
+}
+
+export function CopyIcon({ className = 'icon' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
+      <rect x="9" y="9" width="13" height="13" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </svg>
+  );
+}
+
+export function CheckIcon({ className = 'icon' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
+      <path d="M20 6 9 17l-5-5" />
+    </svg>
+  );
+}
+
+export function EditIcon({ className = 'icon' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </svg>
+  );
+}
+
+export function TrashIcon({ className = 'icon' }) {
   return (
     <svg className={className} viewBox="0 0 24 24" {...baseProps}>
       <path d="M3 6h18" />
@@ -125,17 +244,17 @@ export function TrashIcon({ className = 'ico ico-sm' }) {
   );
 }
 
-export function VolumeOnIcon({ className = 'ico ico-sm' }) {
+export function VolumeOnIcon({ className = 'icon' }) {
   return (
     <svg className={className} viewBox="0 0 24 24" {...baseProps}>
       <path d="M11 5 6 9H2v6h4l5 4V5Z" />
-      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-      <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+      <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+      <path d="M19 5a10 10 0 0 1 0 14" />
     </svg>
   );
 }
 
-export function VolumeOffIcon({ className = 'ico ico-sm' }) {
+export function VolumeOffIcon({ className = 'icon' }) {
   return (
     <svg className={className} viewBox="0 0 24 24" {...baseProps}>
       <path d="M11 5 6 9H2v6h4l5 4V5Z" />
@@ -144,97 +263,37 @@ export function VolumeOffIcon({ className = 'ico ico-sm' }) {
   );
 }
 
-export function CopyIcon({ className = 'ico ico-sm' }) {
+export function CpuIcon({ className = 'icon' }) {
   return (
     <svg className={className} viewBox="0 0 24 24" {...baseProps}>
-      <rect x="9" y="9" width="13" height="13" rx="2" />
-      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+      <rect x="4" y="4" width="16" height="16" rx="2" />
+      <path d="M9 9h6v6H9Z" />
+      <path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2" />
     </svg>
   );
 }
 
-export function CheckIcon({ className = 'ico ico-sm' }) {
+export function WifiIcon({ className = 'icon' }) {
   return (
     <svg className={className} viewBox="0 0 24 24" {...baseProps}>
-      <path d="M20 6 9 17l-5-5" />
+      <path d="M5 12.6a11 11 0 0 1 14 0" />
+      <path d="M1.5 9a16 16 0 0 1 21 0" />
+      <path d="M8.5 16.1a6 6 0 0 1 7 0" />
+      <circle cx="12" cy="20" r="1" />
     </svg>
   );
 }
 
-export function PlayIcon({ className = 'ico ico-sm icon-play' }) {
+export function GlobeIcon({ className = 'icon' }) {
   return (
     <svg className={className} viewBox="0 0 24 24" {...baseProps}>
-      <polygon points="6 4 20 12 6 20 6 4" />
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18" />
+      <path d="M12 3a14 14 0 0 1 3.6 9 14 14 0 0 1-3.6 9 14 14 0 0 1-3.6-9A14 14 0 0 1 12 3Z" />
     </svg>
   );
 }
 
-export function StopIcon({ className = 'ico ico-sm' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
-      <rect x="6" y="6" width="12" height="12" rx="1.5" />
-    </svg>
-  );
-}
-
-export function PauseIcon({ className = 'ico ico-sm' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
-      <rect x="6" y="4" width="4" height="16" />
-      <rect x="14" y="4" width="4" height="16" />
-    </svg>
-  );
-}
-
-export function DownloadIcon({ className = 'ico ico-sm' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
-      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-      <polyline points="7 10 12 15 17 10" />
-      <line x1="12" y1="15" x2="12" y2="3" />
-    </svg>
-  );
-}
-
-export function SlidersIcon({ className = 'ico' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
-      <line x1="4" y1="21" x2="4" y2="14" />
-      <line x1="4" y1="10" x2="4" y2="3" />
-      <line x1="12" y1="21" x2="12" y2="12" />
-      <line x1="12" y1="8" x2="12" y2="3" />
-      <line x1="20" y1="21" x2="20" y2="16" />
-      <line x1="20" y1="12" x2="20" y2="3" />
-      <line x1="1" y1="14" x2="7" y2="14" />
-      <line x1="9" y1="8" x2="15" y2="8" />
-      <line x1="17" y1="16" x2="23" y2="16" />
-    </svg>
-  );
-}
-
-export function DatabaseIcon({ className = 'ico ico-sm' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
-      <ellipse cx="12" cy="5" rx="9" ry="3" />
-      <path d="M3 5v14a9 3 0 0 0 18 0V5" />
-      <path d="M3 12a9 3 0 0 0 18 0" />
-    </svg>
-  );
-}
-
-export function FlagIcon({ className = 'ico ico-sm' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" {...baseProps}>
-      <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
-      <line x1="4" y1="22" x2="4" y2="15" />
-    </svg>
-  );
-}
-
-/**
- * Contextual icon cross-fade obeying `better-ui` exact recipe:
- * Both icons stay mounted in one grid cell; 300ms cubic-bezier(0.2, 0, 0, 1).
- */
 export function IconSwap({ active, inactiveIcon, activeIcon }) {
   return (
     <span className="icon-swap" data-active={active ? 'true' : 'false'} aria-hidden="true">

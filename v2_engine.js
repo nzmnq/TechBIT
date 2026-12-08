@@ -159,6 +159,7 @@ function createEmptyAxle(def) {
     seenEver: false,
     lastRxMs: 0,
     rxCount: 0,
+    lostCount: 0,
     left: createEmptySide(def.codeL, 'L'),
     right: createEmptySide(def.codeR, 'R'),
     tempDeltaC: 0,
@@ -260,6 +261,7 @@ class TechBitV2Engine {
   reset() {
     this.lastUpdateMs = 0;
     this.eventSeq = 0;
+    this._lastS3AutoSig = null;
     this.tractorId = this.config.vehicleClass === 'crossover' ? 'SANTA_FE_MVP' : 'TR_001';
     this.trailerId = 'TL_042';
     this.deviceId = 'S3_MASTER_MVP';
@@ -284,8 +286,13 @@ class TechBitV2Engine {
       seenEver: false,
       lastRxMs: 0,
       deviceId: 'S3_MASTER_MVP',
+      fw: '2.3.0-mvp',
       bleActive: false,
       lteOnline: false,
+      sdMounted: false,
+      sdEvents: 0,
+      canRx: 0,
+      timeSet: false,
       pendingQueue: 0,
       blackBoxRecs: 0,
       buzzerMuted: false,
@@ -429,6 +436,20 @@ class TechBitV2Engine {
       if (this.config.autoBaselineEnabled !== patch.autoBaselineEnabled) changed = true;
       this.config.autoBaselineEnabled = patch.autoBaselineEnabled;
     }
+    if (typeof patch.tractorId === 'string' && patch.tractorId.trim()) {
+      const cleanTractor = patch.tractorId.trim().slice(0, 24);
+      if (cleanTractor !== this.tractorId) {
+        this.tractorId = cleanTractor;
+        changed = true;
+      }
+    }
+    if (typeof patch.trailerId === 'string' && patch.trailerId.trim()) {
+      const cleanTrailer = patch.trailerId.trim().slice(0, 24);
+      if (cleanTrailer !== this.trailerId) {
+        this.trailerId = cleanTrailer;
+        changed = true;
+      }
+    }
 
     if (changed) {
       this.config.configVersion += 1;
@@ -554,6 +575,13 @@ class TechBitV2Engine {
         override.slot !== null ? override.slot : pkt.slot,
         fromTrailer
       );
+      if (!pkt._fromS3Master) {
+        if (slot >= 3 && this.config.rigProfile !== 'full_10') {
+          this.config.rigProfile = 'full_10';
+        } else if (slot === 2 && this.config.rigProfile === 'mvp_front') {
+          this.config.rigProfile = 'tractor_4';
+        }
+      }
       const ax = this.axles[slot - 1];
       ax.nodeId = pkt.nodeId || ax.nodeId || `C3_SLOT${slot}`;
       ax.seenEver = true;
@@ -605,10 +633,49 @@ class TechBitV2Engine {
       }
       if (pkt.tractorId) this.tractorId = pkt.tractorId;
       if (pkt.trailerId) this.trailerId = pkt.trailerId;
+      if (pkt.fw) this.s3Master.fw = String(pkt.fw).slice(0, 32);
       this.s3Master.bleActive = Boolean(pkt.bleActive);
       this.s3Master.lteOnline = Boolean(pkt.lteOnline);
+      if (pkt.sdMounted !== undefined) this.s3Master.sdMounted = Boolean(pkt.sdMounted);
+      if (pkt.sdEvents !== undefined) this.s3Master.sdEvents = Number(pkt.sdEvents) || 0;
+      if (pkt.canRx !== undefined) this.s3Master.canRx = Number(pkt.canRx) || 0;
+      if (pkt.timeSet !== undefined) this.s3Master.timeSet = Boolean(pkt.timeSet);
       this.s3Master.pendingQueue = Number(pkt.pendingQueue ?? 0);
       this.s3Master.blackBoxRecs = Number(pkt.blackBoxRecs ?? this.blackBoxRing.length);
+
+      // Auto-adapt vehicleClass & axle profile from live S3 telemetry (when S3 reports them)
+      const reportedVeh = VEHICLE_CLASSES.includes(pkt.vehicleClass) ? pkt.vehicleClass : null;
+      const reportedNodes = Array.isArray(pkt.nodes) ? pkt.nodes : null;
+      if (reportedVeh || reportedNodes) {
+        const hasTrailerNode = Boolean(
+          reportedNodes && reportedNodes.some((n) => Boolean(n.trailer) || Number(n.slot) >= 3)
+        );
+        const hasRearTractorNode = Boolean(
+          reportedNodes && reportedNodes.some((n) => Number(n.slot) === 2)
+        );
+        const hasTrailerId = Boolean(
+          pkt.trailerId && pkt.trailerId !== '—' && pkt.trailerId !== 'NONE' && String(pkt.trailerId).trim() !== ''
+        );
+        let autoProfile = null;
+        if (hasTrailerNode || (reportedVeh === 'truck' && hasTrailerId)) {
+          autoProfile = 'full_10';
+        } else if (hasRearTractorNode || reportedVeh === 'truck') {
+          autoProfile = 'tractor_4';
+        } else if (reportedVeh === 'crossover') {
+          autoProfile = 'mvp_front';
+        }
+        const autoSig = `${reportedVeh || ''}|${autoProfile || ''}`;
+        if (autoSig !== this._lastS3AutoSig) {
+          this._lastS3AutoSig = autoSig;
+          if (reportedVeh && reportedVeh !== this.config.vehicleClass) {
+            this.config.vehicleClass = reportedVeh;
+            this.resetBaselines();
+          }
+          if (autoProfile && autoProfile !== this.config.rigProfile) {
+            this.config.rigProfile = autoProfile;
+          }
+        }
+      }
 
       if (Array.isArray(pkt.nodes)) {
         for (const n of pkt.nodes) {
@@ -616,6 +683,7 @@ class TechBitV2Engine {
           this.ingestPacket(
             {
               type: 'techbit_c3_node',
+              _fromS3Master: true,
               nodeId: n.id,
               slot: n.slot,
               fromTrailer: Boolean(n.trailer),
@@ -673,6 +741,47 @@ class TechBitV2Engine {
         nowMs,
         override.sideOnly ? `${slot === 1 ? 'T1' : 'T2'}-${override.sideOnly}` : null
       );
+    }
+
+    if (pkt.type === 'techbit_axle') {
+      const slot = this.resolveSlot(
+        pkt.nodeId || pkt.id,
+        override.slot !== null ? override.slot : pkt.slot,
+        Boolean(pkt.trailer) || Number(pkt.slot) >= 3
+      );
+      const ok = this.ingestPacket(
+        {
+          type: 'techbit_c3_node',
+          nodeId: pkt.nodeId || pkt.id || `C3_SLOT${slot}`,
+          slot,
+          fromTrailer: Boolean(pkt.trailer) || slot >= 3,
+          left: {
+            rmsMmS: pkt.vL ?? 0,
+            rmsMv: Number(((pkt.vL ?? 0) / 0.045).toFixed(1)),
+            tempC: pkt.tL,
+            shtOk: true,
+            fDomHz: pkt.fL || 0,
+            kurtosis: pkt.kL ?? 3.0,
+            hfEnergy: pkt.hfL ?? 0.25,
+          },
+          right: {
+            rmsMmS: pkt.vR ?? 0,
+            rmsMv: Number(((pkt.vR ?? 0) / 0.045).toFixed(1)),
+            tempC: pkt.tR,
+            shtOk: true,
+            fDomHz: pkt.fR || 0,
+            kurtosis: pkt.kR ?? 3.0,
+            hfEnergy: pkt.hfR ?? 0.25,
+          },
+        },
+        nowMs,
+        slotOverride
+      );
+      if (ok && this.axles[slot - 1]) {
+        if (pkt.rx !== undefined) this.axles[slot - 1].rxCount = Number(pkt.rx) || this.axles[slot - 1].rxCount;
+        if (pkt.lost !== undefined) this.axles[slot - 1].lostCount = Number(pkt.lost) || 0;
+      }
+      return ok;
     }
 
     return false;

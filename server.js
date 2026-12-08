@@ -134,10 +134,15 @@ function generateV2SimPackets(rawScenario, elapsedMs, tickIdx, rigProfile = 'mvp
     type: 'techbit_s3_master',
     mcu: 'SIM_ESP32-S3',
     deviceId: isMvpFront ? 'S3_MASTER_MVP' : 'S3_A1B2C3',
+    fw: '2.3.0-mvp',
     tractorId: isCrossover ? 'SANTA_FE_MVP' : 'TR_001',
-    trailerId: profile.hasBridge ? 'TL_042' : '—',
+    trailerId: profile.hasBridge ? 'TL_042' : '',
     bleActive: s3Cfg.mode === 's3_ble_bridge',
     lteOnline: s3Cfg.mode !== 's3_usb_bench',
+    sdMounted: true,
+    sdEvents: 12,
+    canRx: tickIdx * slots.length * 2,
+    timeSet: true,
     pendingQueue: 0,
   });
 
@@ -374,7 +379,7 @@ function sendJson(res, statusCode, data) {
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
   });
   res.end(JSON.stringify(data));
@@ -547,6 +552,8 @@ function createServer(options = {}) {
     speedKmh: 60,
     pendingEventTag: null,
     potholeMarks: 0,
+    eventCounts: {},
+    marksLog: [],
     roughRoadMode: false,
     roughRoadFrames: 0,
     fftFrames: 0,
@@ -556,6 +563,44 @@ function createServer(options = {}) {
     current: null, // { passport, samples: [] }
     savedSessions: [], // [{ passport, samples }]
   };
+
+  function persistSessionFiles(session) {
+    if (!persistDatasets || !session?.passport?.session_id) return;
+    try {
+      fs.mkdirSync(DATASETS_DIR, { recursive: true });
+      const id = session.passport.session_id;
+      fs.writeFileSync(path.join(DATASETS_DIR, `${id}.json`), JSON.stringify(session, null, 2), 'utf-8');
+      fs.writeFileSync(path.join(DATASETS_DIR, `${id}.csv`), sessionSamplesToCsv(session), 'utf-8');
+      if ((session.passport.raw_frames || 0) > 0) {
+        fs.writeFileSync(path.join(DATASETS_DIR, `${id}_raw.csv`), sessionRawWaveformToCsv(session), 'utf-8');
+      }
+    } catch (_) {}
+  }
+
+  function loadPersistedSessions() {
+    if (!persistDatasets) return;
+    try {
+      if (!fs.existsSync(DATASETS_DIR)) return;
+      const files = fs
+        .readdirSync(DATASETS_DIR)
+        .filter((f) => f.endsWith('.json'))
+        .sort()
+        .reverse()
+        .slice(0, 20);
+      for (const file of files) {
+        const fullPath = path.join(DATASETS_DIR, file);
+        const stat = fs.statSync(fullPath);
+        if (stat.size > 20 * 1024 * 1024) continue;
+        const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf-8'));
+        if (parsed?.passport?.session_id && Array.isArray(parsed.samples)) {
+          datasetRecorder.savedSessions.push(parsed);
+        }
+      }
+      datasetRecorder.sessionSeq = datasetRecorder.savedSessions.length;
+    } catch (_) {}
+  }
+
+  loadPersistedSessions();
 
   function addLog(tag, text) {
     rawLogs.push({
@@ -700,6 +745,8 @@ function createServer(options = {}) {
     datasetRecorder.speedKmh = Number(passportInput.speed_kmh ?? 60);
     datasetRecorder.pendingEventTag = null;
     datasetRecorder.potholeMarks = 0;
+    datasetRecorder.eventCounts = {};
+    datasetRecorder.marksLog = [];
     datasetRecorder.roughRoadFrames = 0;
     datasetRecorder.fftFrames = 0;
     datasetRecorder.rawFrames = 0;
@@ -733,30 +780,52 @@ function createServer(options = {}) {
 
     datasetRecorder.active = false;
     datasetRecorder.startedAtMs = null;
+    datasetRecorder.roughRoadMode = false;
+    datasetRecorder.pendingEventTag = null;
+    datasetRecorder.potholeMarks = 0;
+    datasetRecorder.roughRoadFrames = 0;
+    datasetRecorder.eventCounts = {};
+    datasetRecorder.marksLog = [];
     datasetRecorder.current = null;
 
     datasetRecorder.savedSessions.unshift(finished);
     if (datasetRecorder.savedSessions.length > 20) datasetRecorder.savedSessions.pop();
 
-    if (persistDatasets) {
-      try {
-        fs.mkdirSync(DATASETS_DIR, { recursive: true });
-        const outJson = path.join(DATASETS_DIR, `${finished.passport.session_id}.json`);
-        const outCsv = path.join(DATASETS_DIR, `${finished.passport.session_id}.csv`);
-        fs.writeFileSync(outJson, JSON.stringify(finished, null, 2), 'utf-8');
-        fs.writeFileSync(outCsv, sessionSamplesToCsv(finished), 'utf-8');
-        if (finished.passport.raw_frames > 0) {
-          const outRawCsv = path.join(DATASETS_DIR, `${finished.passport.session_id}_raw.csv`);
-          fs.writeFileSync(outRawCsv, sessionRawWaveformToCsv(finished), 'utf-8');
-        }
-      } catch (_) {}
-    }
+    persistSessionFiles(finished);
 
     addLog(
       'DATASET',
       `Збережено ${finished.passport.session_id}: ${finished.samples.length} кадрів (FFT: ${finished.passport.fft_frames}, RAW: ${finished.passport.raw_frames})`
     );
     return finished;
+  }
+
+  function applyPassportPatch(targetPassport, patch = {}) {
+    if (!targetPassport || !patch || typeof patch !== 'object') return targetPassport;
+    const strFields = [
+      'vehicle_class',
+      'vehicle_model',
+      'fault_label',
+      'fault_wheel',
+      'paired_session_id',
+      'sensor_model',
+      'mount_type',
+      'road_notes',
+      'mechanic_notes',
+    ];
+    for (const k of strFields) {
+      if (typeof patch[k] === 'string') targetPassport[k] = patch[k].trim().slice(0, 180);
+    }
+    if (patch.condition === 'BEFORE_REPAIR' || patch.condition === 'AFTER_REPAIR') {
+      targetPassport.condition = patch.condition;
+    }
+    if (patch.wheel_diameter_inch !== undefined && Number.isFinite(Number(patch.wheel_diameter_inch))) {
+      targetPassport.wheel_diameter_inch = Number(patch.wheel_diameter_inch);
+    }
+    if (patch.ambient_temp_c !== undefined && Number.isFinite(Number(patch.ambient_temp_c))) {
+      targetPassport.ambient_temp_c = Number(patch.ambient_temp_c);
+    }
+    return targetPassport;
   }
 
   function getDatasetSnapshot() {
@@ -774,6 +843,8 @@ function createServer(options = {}) {
       estimatedKb: Math.round(datasetRecorder.estimatedBytes / 1024),
       speedKmh: datasetRecorder.speedKmh,
       potholeMarks: datasetRecorder.potholeMarks,
+      eventCounts: { ...datasetRecorder.eventCounts },
+      marksLog: datasetRecorder.marksLog.slice(-12),
       roughRoadMode: datasetRecorder.roughRoadMode,
       roughRoadFrames: datasetRecorder.roughRoadFrames,
       passport: datasetRecorder.current?.passport || null,
@@ -781,10 +852,14 @@ function createServer(options = {}) {
         session_id: s.passport.session_id,
         vehicle_model: s.passport.vehicle_model,
         vehicle_class: s.passport.vehicle_class,
+        wheel_diameter_inch: s.passport.wheel_diameter_inch,
         condition: s.passport.condition,
         fault_label: s.passport.fault_label,
         fault_wheel: s.passport.fault_wheel,
         paired_session_id: s.passport.paired_session_id,
+        ambient_temp_c: s.passport.ambient_temp_c,
+        road_notes: s.passport.road_notes,
+        mechanic_notes: s.passport.mechanic_notes,
         log_mode: s.passport.log_mode || 'features',
         log_modes_used: s.passport.log_modes_used || [s.passport.log_mode || 'features'],
         fft_frames: s.passport.fft_frames || 0,
@@ -853,7 +928,7 @@ function createServer(options = {}) {
     if (req.method === 'OPTIONS') {
       res.writeHead(204, {
         'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
+        'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
         'Access-Control-Allow-Headers': 'Content-Type',
       });
       res.end();
@@ -913,15 +988,98 @@ function createServer(options = {}) {
           );
         }
         if (body.eventTag) {
-          datasetRecorder.pendingEventTag = String(body.eventTag).toUpperCase().slice(0, 24);
-          if (datasetRecorder.pendingEventTag === 'POTHOLE') datasetRecorder.potholeMarks += 1;
-          addLog('DATASET', `Мітка події: ${datasetRecorder.pendingEventTag}`);
+          const cleanTag = String(body.eventTag).toUpperCase().slice(0, 24);
+          datasetRecorder.pendingEventTag = cleanTag;
+          if (cleanTag === 'POTHOLE') datasetRecorder.potholeMarks += 1;
+          datasetRecorder.eventCounts[cleanTag] = (datasetRecorder.eventCounts[cleanTag] || 0) + 1;
+          datasetRecorder.marksLog.push({
+            id: `${Date.now()}-${datasetRecorder.marksLog.length}`,
+            ts_utc: new Date().toISOString(),
+            tag: cleanTag,
+            speed_kmh: datasetRecorder.speedKmh,
+          });
+          if (datasetRecorder.marksLog.length > 30) datasetRecorder.marksLog.shift();
+          addLog('DATASET', `Мітка події: ${cleanTag}`);
         }
         broadcastState(boundPort);
         return sendJson(res, 200, { ok: true, dataset: getDatasetSnapshot() });
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: err.message });
       }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/dataset/undo-mark') {
+      const lastMark = datasetRecorder.marksLog.pop();
+      if (lastMark) {
+        if (datasetRecorder.pendingEventTag === lastMark.tag) {
+          datasetRecorder.pendingEventTag = null;
+        } else if (datasetRecorder.current?.samples?.length) {
+          for (let i = datasetRecorder.current.samples.length - 1; i >= 0; i--) {
+            if (datasetRecorder.current.samples[i].event_tag === lastMark.tag) {
+              datasetRecorder.current.samples[i].event_tag = 'NONE';
+              break;
+            }
+          }
+        }
+        if (lastMark.tag === 'POTHOLE') {
+          datasetRecorder.potholeMarks = Math.max(0, datasetRecorder.potholeMarks - 1);
+        }
+        if (datasetRecorder.eventCounts[lastMark.tag]) {
+          datasetRecorder.eventCounts[lastMark.tag] = Math.max(0, datasetRecorder.eventCounts[lastMark.tag] - 1);
+        }
+        addLog('DATASET', `Скасовано останню мітку: ${lastMark.tag}`);
+      }
+      broadcastState(boundPort);
+      return sendJson(res, 200, { ok: Boolean(lastMark), dataset: getDatasetSnapshot() });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/dataset/passport') {
+      try {
+        const body = await readJsonBody(req);
+        if (datasetRecorder.current?.passport) {
+          applyPassportPatch(datasetRecorder.current.passport, body);
+          addLog('DATASET', `Оновлено паспорт активного запису ${datasetRecorder.current.passport.session_id}`);
+          broadcastState(boundPort);
+          return sendJson(res, 200, { ok: true, passport: datasetRecorder.current.passport, dataset: getDatasetSnapshot() });
+        }
+        return sendJson(res, 400, { ok: false, error: 'No active session' });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if ((req.method === 'PATCH' || req.method === 'POST') && pathname.startsWith('/api/dataset/session/')) {
+      try {
+        const id = decodeURIComponent(pathname.slice('/api/dataset/session/'.length));
+        const session = datasetRecorder.savedSessions.find((s) => s.passport.session_id === id);
+        if (!session) return sendJson(res, 404, { ok: false, error: 'Session not found' });
+        const body = await readJsonBody(req);
+        applyPassportPatch(session.passport, body);
+        persistSessionFiles(session);
+        addLog('DATASET', `Оновлено збережену сесію ${id}`);
+        broadcastState(boundPort);
+        return sendJson(res, 200, { ok: true, session: session.passport, dataset: getDatasetSnapshot() });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
+    if (req.method === 'DELETE' && pathname.startsWith('/api/dataset/session/')) {
+      const id = decodeURIComponent(pathname.slice('/api/dataset/session/'.length));
+      const idx = datasetRecorder.savedSessions.findIndex((s) => s.passport.session_id === id);
+      if (idx === -1) return sendJson(res, 404, { ok: false, error: 'Session not found' });
+      datasetRecorder.savedSessions.splice(idx, 1);
+      if (persistDatasets) {
+        for (const suffix of ['.json', '.csv', '_raw.csv']) {
+          const target = path.join(DATASETS_DIR, `${id}${suffix}`);
+          try {
+            if (fs.existsSync(target)) fs.unlinkSync(target);
+          } catch (_) {}
+        }
+      }
+      addLog('DATASET', `Видалено сесію ${id}`);
+      broadcastState(boundPort);
+      return sendJson(res, 200, { ok: true, dataset: getDatasetSnapshot() });
     }
 
     if (req.method === 'POST' && pathname === '/api/dataset/stop') {
@@ -1007,6 +1165,8 @@ function createServer(options = {}) {
           const prevProfile = engine.config.rigProfile;
           const prevVeh = engine.config.vehicleClass;
           const prevLogMode = engine.config.logMode;
+          const prevTractor = engine.tractorId;
+          const prevTrailer = engine.trailerId;
           engine.updateConfig(body.config);
           if (body.config.vehicleClass && body.config.vehicleClass !== prevVeh) {
             queueEspCommand(`vehicle ${engine.config.vehicleClass}`);
@@ -1019,6 +1179,15 @@ function createServer(options = {}) {
             addLog('PROFILE', `Профіль стенду: ${engine.getProfileMeta().shortLabel}`);
           } else {
             addLog('CFG', `Оновлено конфігурацію v${engine.config.configVersion}`);
+          }
+          if (engine.tractorId !== prevTractor) queueEspCommand(`tractor ${engine.tractorId}`);
+          if (engine.trailerId !== prevTrailer) queueEspCommand(`trailer ${engine.trailerId}`);
+        } else if (action === 'assign_node' && body.nodeId && body.slot) {
+          const slotNum = Number(body.slot);
+          if (engine.assignSlot(body.nodeId, slotNum)) {
+            const sideSuffix = body.side === 'L' || body.side === 'R' ? ` ${body.side}` : '';
+            queueEspCommand(`map ${body.nodeId} ${slotNum}${sideSuffix}`);
+            addLog('CFG', `Призначено датчик ${body.nodeId} -> вісь ${slotNum}${sideSuffix}`);
           }
         } else if (action === 'resolve_ticket') {
           const tkt = engine.resolveIncident(body.ticketId, body.resolutionCode);
