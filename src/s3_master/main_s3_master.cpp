@@ -395,6 +395,7 @@ void setup() {
     pinMode(PIN_BUZZER, OUTPUT);
     pinMode(PIN_BTN_SERVICE, INPUT_PULLUP);
 
+    Serial.setTxBufferSize(4096);
     Serial.begin(115200);
     delay(350);
 

@@ -8,33 +8,40 @@
 namespace techbit {
 namespace rules {
 
-// Vehicle class adapts baseline noise floor & minimum vibration scale
-// while keeping domain-invariant features (kurtosis, HF energy, Z-score, L/R ratio, ΔT) universal.
+// ============================================================================
+// Усі стартові пороги й множники для тестування винесені на самий верх файлу:
+//   include/techbit_config.h
+// Також їх можна змінювати на льоту без перепрошивки через CLI: `cfg {...}`
+// ============================================================================
+
+// Клас авто адаптує шумову «підлогу» підвіски (тихий кросовер vs шумна фура),
+// але доменно-інваріантні ознаки (kurtosis, HF energy, Z-score, L/R ratio, ΔT) універсальні.
 enum VehicleClass : uint8_t {
-    VEHICLE_CROSSOVER = 0, // e.g., Hyundai Santa Fe MVP test vehicle (quieter suspension)
-    VEHICLE_TRUCK     = 1  // 40-ton commercial tractor + trailer (higher road noise floor)
+    VEHICLE_CROSSOVER = 0, // Hyundai Santa Fe / легковий кросовер MVP
+    VEHICLE_TRUCK     = 1  // 40-тонний тягач + причеп
 };
 
-// Cloud-configurable threshold set (loaded from NVS or updated via JSON over LTE/USB).
+// Динамічний набір порогів (ініціалізується константами з techbit_config.h,
+// може оновлюватись з NVS або по JSON через LTE/USB).
 struct RuleConfig {
-    VehicleClass vehicleClass    = VEHICLE_CROSSOVER;
-    float    tempWarnC           = kDefaultTempWarnC;
-    float    tempCritC           = kDefaultTempCritC;
-    float    axleTempDeltaWarnC  = kDefaultAxleTempDeltaWarnC;  // 15..20°C L vs R
-    float    axleTempDeltaCritC  = kDefaultAxleTempDeltaCritC;
-    float    vibWarnRmsMmS       = kDefaultVibWarnRmsMmS;
-    float    vibCritRmsMmS       = kDefaultVibCritRmsMmS;
-    float    vibDeltaRatioWarn   = kDefaultVibDeltaRatioWarn;
-    float    shadowVibRatio      = kDefaultShadowVibRatio;
-    float    kurtosisWarn        = 5.5f;  // Impulsive bearing spall threshold (~3.0 normal)
-    float    hfEnergyWarn        = 0.56f; // High-frequency 600..4500 Hz energy fraction
-    float    zScoreWarn          = 3.5f;  // Auto-Baseline deviation (sigma above own wheel norm)
-    float    zScoreCrit          = 6.0f;
-    uint32_t baselineMinSamples  = 25U;   // Quiet moving frames before Auto-Baseline activates
-    bool     autoBaselineEnabled = true;
-    uint32_t yellowConfirmMs     = kDefaultYellowConfirmMs;     // > 60 s ignores potholes
-    uint32_t redConfirmMs        = kDefaultRedConfirmMs;
-    bool     shadowModeEnabled   = true;
+    VehicleClass vehicleClass    = kDefaultVehicleIsCrossover ? VEHICLE_CROSSOVER : VEHICLE_TRUCK;
+    float    tempWarnC           = kDefaultTempWarnC;           // ЖОВТИЙ по температурі колеса (°C)
+    float    tempCritC           = kDefaultTempCritC;           // ЧЕРВОНИЙ по температурі колеса (°C)
+    float    axleTempDeltaWarnC  = kDefaultAxleTempDeltaWarnC;  // ЖОВТИЙ по ΔT ліве vs праве (°C)
+    float    axleTempDeltaCritC  = kDefaultAxleTempDeltaCritC;  // ЧЕРВОНИЙ по ΔT ліве vs праве (°C)
+    float    vibWarnRmsMmS       = kDefaultVibWarnRmsMmS;       // ЖОВТИЙ по абсолютній вібрації (мм/с)
+    float    vibCritRmsMmS       = kDefaultVibCritRmsMmS;       // ЧЕРВОНИЙ по абсолютній вібрації (мм/с)
+    float    vibDeltaRatioWarn   = kDefaultVibDeltaRatioWarn;   // Перекіс вібрації у разах (L vs R / інші осі)
+    float    shadowVibRatio      = kDefaultShadowVibRatio;      // Чутливість тихого Shadow Mode (у разах)
+    float    kurtosisWarn        = kDefaultKurtosisWarn;        // Поріг різкості ударів підшипника (~3.0 норма)
+    float    hfEnergyWarn        = kDefaultHfEnergyWarn;        // Поріг високого писку 600..4500 Гц (частка)
+    float    zScoreWarn          = kDefaultZScoreWarn;          // ЖОВТИЙ по відхиленню від норми (σ)
+    float    zScoreCrit          = kDefaultZScoreCrit;          // ЧЕРВОНИЙ по відхиленню від норми (σ)
+    uint32_t baselineMinSamples  = kDefaultBaselineMinSamples;  // Мін. спокійних кадрів для вивчення норми
+    bool     autoBaselineEnabled = kDefaultAutoBaselineEnabled; // Самонавчання нормі конкретного авто
+    uint32_t yellowConfirmMs     = kDefaultYellowConfirmMs;     // Таймер підтвердження ЖОВТОГО (мс)
+    uint32_t redConfirmMs        = kDefaultRedConfirmMs;        // Таймер підтвердження ЧЕРВОНОГО (мс)
+    bool     shadowModeEnabled   = kDefaultShadowModeEnabled;   // Тихий режим Shadow Mode
     uint32_t configVersion       = 1;
 };
 

@@ -1,7 +1,16 @@
+// ============================================================================
+// TechBIT Rule Engine & Auto-Baseline Evaluator (ESP32-S3 Master)
+// ----------------------------------------------------------------------------
+// УСІ пороги, множники (1.45x / 1.50x / 1.55x / 1.65x / 2.20x), фільтри ям
+// і таймери для тестування винесені на самий верх файлу:
+//   include/techbit_config.h
+// ============================================================================
+
 #include "RuleEngine.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace techbit {
@@ -26,8 +35,8 @@ void RuleEngine::init() {
 
 void RuleEngine::resetBaselines() {
     for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
-        std::memset(&nodes_[i].baseLeft, 0, sizeof(WheelBaseline));
-        std::memset(&nodes_[i].baseRight, 0, sizeof(WheelBaseline));
+        nodes_[i].baseLeft        = WheelBaseline{};
+        nodes_[i].baseRight       = WheelBaseline{};
         nodes_[i].yellowAccumMs   = 0;
         nodes_[i].redAccumMs      = 0;
         nodes_[i].yellowLatched   = false;
@@ -127,7 +136,9 @@ uint8_t RuleEngine::collectSummaries(can2::AxleTelemetry* outArr, uint8_t maxCou
 }
 
 void RuleEngine::updateWheelBaseline(WheelBaseline& b, float rms, bool allowLearn) {
-    const float stdFloor = (cfg_.vehicleClass == VEHICLE_CROSSOVER) ? 0.14f : 0.30f;
+    const float stdFloor = (cfg_.vehicleClass == VEHICLE_CROSSOVER)
+                               ? kCrossoverBaselineStdFloor
+                               : kTruckBaselineStdFloor;
 
     if (b.ready) {
         const float denom = std::max(b.stdRms, stdFloor);
@@ -136,17 +147,17 @@ void RuleEngine::updateWheelBaseline(WheelBaseline& b, float rms, bool allowLear
         b.lastZScore = 0.0f;
     }
 
-    if (!cfg_.autoBaselineEnabled || !allowLearn || rms < 0.08f) {
+    if (!cfg_.autoBaselineEnabled || !allowLearn || rms < kBaselineMinMovingRmsMmS) {
         return;
     }
 
     // Freeze baseline learning if current reading already deviates sharply from learned norm
     // so a progressive bearing failure never corrupts the healthy baseline!
-    if (b.ready && b.lastZScore >= (cfg_.zScoreWarn * 0.75f)) {
+    if (b.ready && b.lastZScore >= (cfg_.zScoreWarn * kBaselineFreezeZFactor)) {
         return;
     }
 
-    if (b.samples < 600U) {
+    if (b.samples < kBaselineWarmupSamples) {
         ++b.samples;
         const float delta  = rms - b.meanRms;
         b.meanRms         += delta / static_cast<float>(b.samples);
@@ -157,10 +168,10 @@ void RuleEngine::updateWheelBaseline(WheelBaseline& b, float rms, bool allowLear
         }
     } else {
         // Ultra-slow tracking once mature (adapts gently to new tires without erasing faults)
-        constexpr float kAlpha = 0.002f;
         const float diff = rms - b.meanRms;
-        b.meanRms += kAlpha * diff;
-        const float var = (1.0f - kAlpha) * (b.stdRms * b.stdRms) + kAlpha * (diff * diff);
+        b.meanRms += kBaselineSlowAlpha * diff;
+        const float var = (1.0f - kBaselineSlowAlpha) * (b.stdRms * b.stdRms) +
+                          kBaselineSlowAlpha * (diff * diff);
         b.stdRms = std::sqrt(std::max(var, 0.0001f));
     }
 
@@ -197,7 +208,9 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
         }
     }
 
-    const float fleetFloor   = (cfg_.vehicleClass == VEHICLE_CROSSOVER) ? 0.30f : 0.80f;
+    const float fleetFloor   = (cfg_.vehicleClass == VEHICLE_CROSSOVER)
+                                   ? kCrossoverVibFloorMmS
+                                   : kTruckVibFloorMmS;
     const float fleetMeanVib = (onlineCount > 0U)
                                    ? std::max(fleetFloor, vibSum / static_cast<float>(onlineCount))
                                    : 1.0f;
@@ -207,7 +220,7 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
     // - Single-axle MVP (e.g., Hyundai Santa Fe front L/R): both wheels vibrate symmetrically high
     uint8_t roughAxleCount = 0;
     const float roughThresh = (cfg_.vehicleClass == VEHICLE_CROSSOVER)
-                                  ? std::min(cfg_.vibWarnRmsMmS, 2.4f)
+                                  ? std::min(cfg_.vibWarnRmsMmS, kCrossoverRoughRoadCapMmS)
                                   : cfg_.vibWarnRmsMmS;
     for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
         if (!nodes_[i].used || !nodes_[i].online) continue;
@@ -221,7 +234,7 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
         if (onlineCount == 1U &&
             t.vibRmsLeft >= roughThresh &&
             t.vibRmsRight >= roughThresh &&
-            (maxV / minV) < 1.35f) {
+            (maxV / minV) < kVibRatioCobblestoneMax) {
             roughAxleCount = 2U;
         }
     }
@@ -239,56 +252,71 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
         const float maxTemp   = std::max(t.tempLeftC, t.tempRightC);
         const float tempDelta = std::fabs(t.tempLeftC - t.tempRightC);
 
-        // Identify hot/stressed side cleanly (thermal delta >= 3°C wins; otherwise vibration/kurtosis)
-        if (tempDelta >= 3.0f) {
+        // Identify hot/stressed side cleanly (thermal delta >= kTempHotSideWinDeltaC wins).
+        // Guard kurtosis bonus by kMinActiveVibForMlMmS so idle/unattached ADC noise never steals hot side!
+        const bool leftMlActive  = (t.vibRmsLeft >= kMinActiveVibForMlMmS);
+        const bool rightMlActive = (t.vibRmsRight >= kMinActiveVibForMlMmS);
+        if (tempDelta >= kTempHotSideWinDeltaC) {
             n.rightIsHotSide = (t.tempRightC > t.tempLeftC);
         } else {
-            const float scoreL = t.vibRmsLeft + ((t.kurtosisLeft >= cfg_.kurtosisWarn) ? 1.5f : 0.0f);
-            const float scoreR = t.vibRmsRight + ((t.kurtosisRight >= cfg_.kurtosisWarn) ? 1.5f : 0.0f);
+            const float scoreL = t.vibRmsLeft +
+                                 ((leftMlActive && t.kurtosisLeft >= cfg_.kurtosisWarn) ? kKurtosisHotSideBonusMmS : 0.0f);
+            const float scoreR = t.vibRmsRight +
+                                 ((rightMlActive && t.kurtosisRight >= cfg_.kurtosisWarn) ? kKurtosisHotSideBonusMmS : 0.0f);
             n.rightIsHotSide = (scoreR > scoreL);
         }
 
-        const float minSideFloor = (cfg_.vehicleClass == VEHICLE_CROSSOVER) ? 0.25f : 0.60f;
+        const float minSideFloor = (cfg_.vehicleClass == VEHICLE_CROSSOVER)
+                                       ? kCrossoverSideVibFloorMmS
+                                       : kTruckSideVibFloorMmS;
         const float minSideVib   = std::max(minSideFloor, std::min(t.vibRmsLeft, t.vibRmsRight));
         const float maxSideVib   = std::max(t.vibRmsLeft, t.vibRmsRight);
         const float sideRatio    = maxSideVib / minSideVib;
         const float peerRatio    = maxSideVib / fleetMeanVib;
 
+        const float hotRms       = n.rightIsHotSide ? t.vibRmsRight : t.vibRmsLeft;
+        const bool  hotMlActive  = (hotRms >= kMinActiveVibForMlMmS);
         const float hotCrest     = n.rightIsHotSide ? t.crestRight : t.crestLeft;
         const float hotKurtosis  = n.rightIsHotSide ? t.kurtosisRight : t.kurtosisLeft;
         const float hotHfEnergy  = n.rightIsHotSide ? t.hfEnergyRight : t.hfEnergyLeft;
 
-        // Pothole transient shock guard (high crest without sustained thermal build-up or HF bearing resonance)
+        // Pothole transient shock guard (high crest during real motion without thermal build-up or HF resonance)
         const bool transientPothole =
-            (hotCrest >= 4.2f) && (tempDelta < 10.0f) && (hotHfEnergy < cfg_.hfEnergyWarn);
+            hotMlActive &&
+            (hotCrest >= kPotholeCrestThreshold) &&
+            (tempDelta < kPotholeMaxTempDeltaC) &&
+            (hotHfEnergy < cfg_.hfEnergyWarn);
 
         // Update per-wheel Auto-Baseline on calm, non-pothole, non-overheating frames
-        const bool calmFrame = !transientPothole && !roughRoadAllWheels && (tempDelta < 12.0f);
-        updateWheelBaseline(n.baseLeft, t.vibRmsLeft, calmFrame && (sideRatio < 1.55f));
-        updateWheelBaseline(n.baseRight, t.vibRmsRight, calmFrame && (sideRatio < 1.55f));
+        const bool calmFrame = !transientPothole && !roughRoadAllWheels && (tempDelta < kCalmFrameMaxTempDeltaC);
+        updateWheelBaseline(n.baseLeft, t.vibRmsLeft, calmFrame && (sideRatio < kVibRatioBaselineFreeze));
+        updateWheelBaseline(n.baseRight, t.vibRmsRight, calmFrame && (sideRatio < kVibRatioBaselineFreeze));
 
         const WheelBaseline& hotBase = n.rightIsHotSide ? n.baseRight : n.baseLeft;
-        const float hotZScore = hotBase.ready ? hotBase.lastZScore : 0.0f;
+        const float hotZScore        = hotBase.ready ? hotBase.lastZScore : 0.0f;
 
-        // Domain-invariant bearing/spall impulse condition (scale-free: works on Santa Fe AND 40t trucks!)
+        // Domain-invariant bearing/spall detection (requires active motion >= kMinActiveVibForMlMmS
+        // so idle ESP32-C3 ADC spikes at 0.24..0.32 mm/s never trigger false bearing alarms!)
         const bool mlBearingImpulse =
+            hotMlActive &&
             !transientPothole &&
             !roughRoadAllWheels &&
             (hotKurtosis >= cfg_.kurtosisWarn) &&
             (hotHfEnergy >= cfg_.hfEnergyWarn) &&
-            (sideRatio >= 1.45f || hotZScore >= 2.5f);
+            (sideRatio >= kVibRatioBearingMin || hotZScore >= kZScoreBearingSupport);
 
-        // Domain-invariant Auto-Baseline Z-score condition (detects quiet crossover faults below truck mm/s!)
         const bool baselineDriftWarn =
-            cfg_.autoBaselineEnabled &&
+            hotMlActive &&
             hotBase.ready &&
             !transientPothole &&
             !roughRoadAllWheels &&
             (hotZScore >= cfg_.zScoreWarn) &&
-            (sideRatio >= 1.50f || hotHfEnergy >= cfg_.hfEnergyWarn || hotKurtosis >= 4.5f);
+            (sideRatio >= kVibRatioZDriftMin ||
+             hotHfEnergy >= cfg_.hfEnergyWarn ||
+             hotKurtosis >= kKurtosisZDriftSupport);
 
         const bool baselineDriftCrit =
-            cfg_.autoBaselineEnabled &&
+            hotMlActive &&
             hotBase.ready &&
             !transientPothole &&
             !roughRoadAllWheels &&
@@ -296,7 +324,7 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
             (sideRatio >= cfg_.vibDeltaRatioWarn) &&
             (hotKurtosis >= cfg_.kurtosisWarn || hotHfEnergy >= cfg_.hfEnergyWarn);
 
-        // Hard critical RED condition
+        // Critical RED condition (fast confirmation: kDefaultRedConfirmMs)
         const bool redCond =
             (maxTemp >= cfg_.tempCritC) ||
             (tempDelta >= cfg_.axleTempDeltaCritC) ||
@@ -304,7 +332,7 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
             (!transientPothole && !roughRoadAllWheels &&
              maxSideVib >= cfg_.vibCritRmsMmS && peerRatio >= cfg_.vibDeltaRatioWarn);
 
-        // Warning YELLOW condition (sustained > 60 s ignores potholes!)
+        // Warning YELLOW condition (sustained > kDefaultYellowConfirmMs ignores potholes!)
         const bool yellowCond =
             redCond ||
             (maxTemp >= cfg_.tempWarnC) ||
@@ -320,9 +348,9 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
             !yellowCond &&
             !transientPothole &&
             !roughRoadAllWheels &&
-            (sideRatio >= cfg_.shadowVibRatio ||
-             tempDelta >= (cfg_.axleTempDeltaWarnC * 0.65f) ||
-             (hotBase.ready && hotZScore >= 2.5f && hotHfEnergy >= 0.45f));
+            ((hotMlActive && sideRatio >= cfg_.shadowVibRatio) ||
+             tempDelta >= (cfg_.axleTempDeltaWarnC * kShadowTempDeltaFactor) ||
+             (hotMlActive && hotBase.ready && hotZScore >= kZScoreBearingSupport && hotHfEnergy >= kShadowHfEnergyMin));
 
         if (redCond) {
             n.redAccumMs = std::min<uint32_t>(n.redAccumMs + dtMs, cfg_.redConfirmMs + 5000U);

@@ -135,10 +135,10 @@ void test_rule_engine_pothole_and_cobblestone_suppressed(void) {
         TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, engine.indicator().driverSeverity);
     }
 
-    // Sharp single-wheel pothole strike (high crest = 6.5, normal temp) -> no YELLOW
+    // Sharp single-wheel pothole strike (high crest = 9.5 >= 8.5, normal temp) -> no YELLOW
     for (int i = 0; i < 3; ++i) {
         t += 1000;
-        can2::AxleTelemetry f{0x110011U, 34.0f, 34.5f, 5.8f, 1.1f, 22.0f, 3.0f, 6.5f, 2.5f, 310, 240, 3, 0};
+        can2::AxleTelemetry f{0x110011U, 34.0f, 34.5f, 5.8f, 1.1f, 22.0f, 3.0f, 9.5f, 2.5f, 310, 240, 3, 0};
         can2::AxleTelemetry r{0x110012U, 35.0f, 34.8f, 1.1f, 1.1f, 3.2f, 3.1f, 2.6f, 2.5f, 240, 245, 3, 0};
         engine.onAxleTelemetry(f, false, t);
         engine.onAxleTelemetry(r, false, t);
@@ -344,8 +344,8 @@ void test_crossover_auto_baseline_zscore_and_kurtosis_detects_low_rms_bearing_fa
         ax.crestRight    = 3.3f;
         ax.kurtosisLeft  = 3.0f;
         ax.kurtosisRight = 6.2f;
-        ax.hfEnergyLeft  = 0.24f;
-        ax.hfEnergyRight = 0.62f;
+        ax.hfEnergyLeft  = 0.62f;
+        ax.hfEnergyRight = 0.81f;
         engine.onAxleTelemetry(ax, false, t);
         auto evt = engine.update(t);
         if (evt.triggered && evt.severity == rules::SEV_YELLOW) {
@@ -374,8 +374,8 @@ void test_crossover_auto_baseline_zscore_and_kurtosis_detects_low_rms_bearing_fa
         ax.crestRight    = 3.45f;
         ax.kurtosisLeft  = 3.0f;
         ax.kurtosisRight = 7.5f;
-        ax.hfEnergyLeft  = 0.24f;
-        ax.hfEnergyRight = 0.72f;
+        ax.hfEnergyLeft  = 0.62f;
+        ax.hfEnergyRight = 0.84f;
         engine.onAxleTelemetry(ax, false, t);
         auto evt = engine.update(t);
         if (evt.triggered && evt.severity == rules::SEV_RED) {
@@ -386,6 +386,69 @@ void test_crossover_auto_baseline_zscore_and_kurtosis_detects_low_rms_bearing_fa
     TEST_ASSERT_TRUE(detectedRed);
     TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, engine.indicator().driverSeverity);
     TEST_ASSERT_TRUE(engine.indicator().buzzerOn);
+}
+
+void test_real_santa_fe_idle_adc_noise_and_dead_sensor_never_false_alarm_on_idle_wheel(void) {
+    rules::RuleEngine engine;
+    engine.init();
+    engine.config().vehicleClass       = rules::VEHICLE_CROSSOVER;
+    engine.config().yellowConfirmMs    = 10000U;
+    engine.config().baselineMinSamples = 20U;
+    engine.assignNodeSlot(0x9FA080U, rules::SLOT_TRACTOR_A1);
+
+    uint32_t t = 1000;
+    // Phase 1: 30s parked idle matching exact 2026-12-06 Santa Fe ADC noise floor (0.24..0.32 mm/s,
+    // high idle kurtosis 7.5, idle HF 0.83..0.94, idle crest 6.8..8.8).
+    // Auto-Baseline MUST NOT learn idle noise, and severity MUST remain GREEN / NORMAL!
+    for (int i = 0; i < 30; ++i) {
+        t += 1000;
+        can2::AxleTelemetry ax{};
+        ax.nodeId        = 0x9FA080U;
+        ax.tempLeftC     = 25.0f;
+        ax.tempRightC    = 25.0f;
+        ax.vibRmsLeft    = 0.24f;
+        ax.vibRmsRight   = 0.31f;
+        ax.vibPeakLeft   = 1.7f;
+        ax.vibPeakRight  = 2.6f;
+        ax.crestLeft     = 6.8f;
+        ax.crestRight    = 8.8f;
+        ax.kurtosisLeft  = 4.8f;
+        ax.kurtosisRight = 7.5f;
+        ax.hfEnergyLeft  = 0.94f;
+        ax.hfEnergyRight = 0.83f;
+        engine.onAxleTelemetry(ax, false, t);
+        auto evt = engine.update(t);
+        TEST_ASSERT_FALSE(evt.triggered);
+        TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, engine.indicator().driverSeverity);
+    }
+    TEST_ASSERT_FALSE(engine.nodes()[0].baseLeft.ready);
+    TEST_ASSERT_FALSE(engine.nodes()[0].baseRight.ready);
+    TEST_ASSERT_EQUAL_STRING("NORMAL", engine.nodes()[0].lastReason);
+
+    // Phase 2: Real driving where T1-L is unattached/dead (0.28 mm/s, ADC kurt=7.0, hf=0.90)
+    // and T1-R is healthy moving wheel (1.07 mm/s, kurt=2.7, hf=0.64, crest=5.8).
+    // Dead T1-L MUST NEVER steal hot side or trigger ML_BEARING_IMPULSE!
+    for (int i = 0; i < 15; ++i) {
+        t += 1000;
+        can2::AxleTelemetry ax{};
+        ax.nodeId        = 0x9FA080U;
+        ax.tempLeftC     = 25.0f;
+        ax.tempRightC    = 25.0f;
+        ax.vibRmsLeft    = 0.28f;
+        ax.vibRmsRight   = 1.07f;
+        ax.vibPeakLeft   = 1.8f;
+        ax.vibPeakRight  = 5.7f;
+        ax.crestLeft     = 6.7f;
+        ax.crestRight    = 5.8f;
+        ax.kurtosisLeft  = 7.0f;
+        ax.kurtosisRight = 2.7f;
+        ax.hfEnergyLeft  = 0.90f;
+        ax.hfEnergyRight = 0.64f;
+        engine.onAxleTelemetry(ax, false, t);
+        engine.update(t);
+        TEST_ASSERT_TRUE(engine.nodes()[0].rightIsHotSide);
+        TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, engine.indicator().driverSeverity);
+    }
 }
 
 int main(int argc, char** argv) {
@@ -399,5 +462,6 @@ int main(int argc, char** argv) {
     RUN_TEST(test_black_box_ring_buffer_and_ingest_json_contract);
     RUN_TEST(test_can_v2_ml_features_roundtrip);
     RUN_TEST(test_crossover_auto_baseline_zscore_and_kurtosis_detects_low_rms_bearing_fault);
+    RUN_TEST(test_real_santa_fe_idle_adc_noise_and_dead_sensor_never_false_alarm_on_idle_wheel);
     return UNITY_END();
 }
