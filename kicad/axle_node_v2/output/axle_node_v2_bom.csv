@@ -12,7 +12,7 @@
 "C22,C27","2.2u","Capacitor_SMD:C_0603_1608Metric","2",""
 "D1,D3","SS16","Diode_SMD:D_SMA","2",""
 "D2","SMBJ36A","Diode_SMD:D_SMB","1",""
-"D4","SS14","Diode_SMD:D_SMA","1",""
+"D4,D10,D11","SS14","Diode_SMD:D_SMA","3",""
 "D5","NUP2105L","Package_TO_SOT_SMD:SOT-23","1",""
 "D6,D7","SMAJ15CA","Diode_SMD:D_SMA","2",""
 "D8,D9","BAV199","Package_TO_SOT_SMD:SOT-23","2",""
