@@ -1,6 +1,6 @@
 # Осьовий вузол v2: проєкт KiCad
 
-Схема тестового осьового вузла TechBIT v2. Плата ще не розведена.
+Схема і плата тестового осьового вузла TechBIT v2. Плата 68 × 68 мм, 4 шари, розведена.
 
 ## Як відкрити
 
@@ -15,7 +15,7 @@
 | `temp` | роз'єми термопар, два MCP9600, підтяжки I2C |
 | `mcu` | ESP32-C3 Super Mini, тест-пади, монтажні отвори |
 
-Без KiCad можна переглянути `output/axle_node_v2_schematic.pdf` і `output/axle_node_v2_bom.csv`.
+Без KiCad можна переглянути файли в `output/`: схему (`axle_node_v2_schematic.pdf`), перелік деталей (`axle_node_v2_bom.csv`), вигляд плати (`axle_node_v2_pcb_top.png`, `axle_node_v2_pcb_bottom.png`) і шари (`axle_node_v2_pcb_layers.pdf`).
 
 ## Як змінювати
 
@@ -36,6 +36,32 @@ python3 scripts/gen_axle_node_v2.py
 ```bash
 /Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli sch export pdf -o kicad/axle_node_v2/output/axle_node_v2_schematic.pdf kicad/axle_node_v2/axle_node_v2.kicad_sch
 ```
+
+## Плата
+
+Плату створює `scripts/gen_axle_node_v2_pcb.py`. Його запускають інтерпретатором Python із KiCad, бо потрібен модуль `pcbnew`:
+
+```bash
+/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/3.9/bin/python3.9 scripts/gen_axle_node_v2_pcb.py route
+```
+
+Що робить скрипт:
+
+1. бере нетлист зі схеми;
+2. розставляє деталі за таблицею координат у скрипті (режим `place` зупиняється на цьому кроці);
+3. створює шар землі In1 (GND і GNDA) і зшивальні переходи;
+4. віддає плату автотрасувальнику Freerouting і забирає результат;
+5. додає полігони землі на решті шарів і зберігає плату.
+
+Для трасування потрібні Java і `freerouting-2.6.0.jar`. Шляхи до них задають змінні `JAVA` і `FREEROUTING_JAR`.
+
+Freerouting щоразу веде доріжки трохи інакше, тому повторний запуск замінить розводку на іншу. Перезапускати його варто лише після зміни схеми або розміщення, і щоразу перевіряти результат:
+
+```bash
+/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli pcb drc --schematic-parity kicad/axle_node_v2/axle_node_v2.kicad_pcb
+```
+
+Якщо плату правити руками в KiCad, генератор більше не запускати: він перезапише правки.
 
 ## Власні бібліотеки
 
