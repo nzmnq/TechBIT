@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Генератор схеми осьового вузла TechBIT v2 (KiCad 10).
 
-Створює в kicad/axle_node_v2/:
+Створює в v2/kicad/axle_node_v2/:
   axle_node_v2.kicad_pro / .kicad_sch   - проєкт і кореневий аркуш
   power / bus_can / afe / temp / mcu .kicad_sch - п'ять підаркушів
   TechBIT_v2.kicad_sym + sym-lib-table  - власні символи
@@ -10,7 +10,7 @@
 і порівнює його з таблицею EXPECTED (кожен вивід -> очікуване коло).
 
 Усі координати на аркушах задані в кроках сітки 1,27 мм.
-Запуск:  python3 scripts/gen_axle_node_v2.py
+Запуск:  python3 v2/scripts/gen_axle_node_v2.py
 """
 import copy
 import json
@@ -29,7 +29,7 @@ PROJECT = "axle_node_v2"
 LIB = "TechBIT_v2"
 U = 1.27
 DATE = "2026-12-09"
-REV = "A"
+REV = "B"
 SCH_VERSION = "20260306"
 NS = uuid.UUID("7b0b7b06-1c2f-4f4e-9d6e-a41e0de0b202")
 
@@ -353,7 +353,7 @@ def build_custom():
 
 
 RAILS = {"+24V_BUS", "5V_MOD", "AVDD", "3V3_P"}
-STD_PWR = {"GND": "power:GND", "GNDA": "power:GNDA", "PWR_FLAG": "power:PWR_FLAG"}
+STD_PWR = {"GND": "power:GND", "PWR_FLAG": "power:PWR_FLAG"}
 
 # ------------------------------------------------------------- геометрія
 
@@ -628,6 +628,7 @@ C1206 = "Capacitor_SMD:C_1206_3216Metric"
 C1210 = "Capacitor_SMD:C_1210_3225Metric"
 SMA = "Diode_SMD:D_SMA"
 SMB = "Diode_SMD:D_SMB"
+SOD323 = "Diode_SMD:D_SOD-323"
 SOT23 = "Package_TO_SOT_SMD:SOT-23"
 SOIC8 = "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"
 FB0603 = "Inductor_SMD:L_0603_1608Metric"
@@ -648,15 +649,15 @@ def sheet_power():
     y = 60
     s.text("ВХІД 9-36 В -> 5,3 В -> 5V_MOD -> 3V3_P", (20, 36), 2.2, True)
     s.text("Понижувач LMR16006X (700 кГц): на 2,1 МГц при 36 -> 5 В час увімкнення ключа менший за мінімальний (80 нс).\n"
-           "Vout = 0,765 В * (1 + R2/R3) = 5,28 В. Після D4 виходить 5V_MOD ~ 5,0 В.\n"
-           "D4 не пускає напругу з USB (вивід 5V модуля Super Mini) назад у понижувач.",
+           "Vout = 0,765 В * (1 + 30/5,1) = 5,27 В (R2=30k, R3=5.1k). Після D4 виходить 5V_MOD ~ 4,96 В.\n"
+           "D4 не пускає напругу з USB у понижувач; для одночасних 24 В і USB зняти джампер J7 (mcu).",
            (20, 44))
     # вхідний ланцюг
     s.pwr("+24V_BUS", (24, y))
     s.wire((24, y), (30, y))
-    p = s.ser("Device:Polyfuse", "F1", "200mA/60V", "Fuse:Fuse_1812_4532Metric", (30, y))
+    p = s.ser("Device:Polyfuse", "F1", "300mA/60V", "Fuse:Fuse_1812_4532Metric", (30, y))
     s.wire(p, (42, y))
-    p = s.ser("Diode:SS16", "D1", "SS16", SMA, (42, y), pin="2")           # анод зліва
+    p = s.ser("Diode:SS210", "D1", "SS210", SMA, (42, y), pin="2")           # анод зліва
     s.wire(p, (66, y))
     s.lab("VIN_PROT", (49, y))
     s.hang("Device:D_Zener", "D2", "SMBJ36A", SMB, (56, y))                 # катод угорі
@@ -665,7 +666,7 @@ def sheet_power():
     s.lab("VIN_F", (73, y))
     s.hang(C, "C1", "4.7u/100V", C1210, (77, y))
     s.pwr("PWR_FLAG", (83, y))
-    s.hang(C, "C2", "100n/100V", C0603, (89, y))
+    s.hang(C, "C2", "100n/100V", C0805, (89, y))
     s.tp("TP14", "VIN_F", (95, y))
     # понижувач
     s.sym("Regulator_Switching:LMR16006YQ", "U1", "LMR16006X", (120, 64),
@@ -679,15 +680,15 @@ def sheet_power():
     s.wire(p, (140, 54), (140, 64))
     s.wire((130, 64), (148, 64))
     s.lab("SW", (141, 64))
-    s.hang("Diode:SS16", "D3", "SS16", SMA, (144, 64))                      # катод угорі
+    s.hang("Diode:SS210", "D3", "SS210", SMA, (144, 64))                    # катод угорі
     p = s.ser(L, "L1", "22u/1A", "Inductor_SMD:L_Bourns_SRP5030T", (148, 64),
               ref_at=(-3.2, -2.6), val_at=(4.2, -2.6))
     s.wire(p, (192, 64))
     s.lab("+5V3", (163, 64))
     # зворотний зв'язок
-    b = s.two(R, "R2", "59k 1%", R0603, (160, 64), "1", "D")
+    b = s.two(R, "R2", "30k 1%", R0603, (160, 64), "1", "D")
     s.wire(b, (160, 76))
-    s.hang(R, "R3", "10k 1%", R0603, (160, 76))
+    s.hang(R, "R3", "5.1k 1%", R0603, (160, 76))
     s.wire((130, 68), (136, 68), (136, 76), (160, 76))
     s.lab("FB", (137, 76))
     s.hang(C, "C4", "22u/10V", C1206, (171, 64))
@@ -711,7 +712,7 @@ def sheet_power():
     s.pwr("3V3_P", (278, 64))
     s.tp("TP4", "3V3_P", (286, 64))
     s.text("3V3_P живить PCM1808 (VDD), MCP9600 x2, VIO трансивера й підтяжки I2C.\n"
-           "Вбудований LDO Super Mini живить лише сам ESP32-C3.", (236, 88))
+           "Вбудований LDO Super Mini живить лише сам ESP32-C3 і підтяжку R38 (GPIO2).", (236, 88))
 
     # аналогове живлення й опорна напруга
     y = 130
@@ -720,36 +721,28 @@ def sheet_power():
     s.wire((24, y), (30, y))
     p = s.ser(FB, "FB2", "600R", FB0603, (30, y))
     s.wire(p, (88, y))
-    s.hang(C, "C13", "10u/10V", C0805, (44, y), bottom="GNDA")
-    s.hang(C, "C14", "100n", C0603, (55, y), bottom="GNDA")
+    s.hang(C, "C13", "10u/10V", C0805, (44, y))
+    s.hang(C, "C14", "100n", C0603, (55, y))
     s.pwr("AVDD", (63, y))
     s.pwr("PWR_FLAG", (71, y))
     s.tp("TP2", "AVDD", (79, y))
     b = s.two(R, "R9", "10k 1%", R0603, (88, y), "1", "D")
-    s.hang(R, "R10", "10k 1%", R0603, b, bottom="GNDA")
+    s.hang(R, "R10", "10k 1%", R0603, b)
     s.wire(b, (122, b[1]))
-    s.hang(C, "C15", "10u/10V", C0805, (98, b[1]), bottom="GNDA")
-    s.hang(C, "C16", "100n", C0603, (109, b[1]), bottom="GNDA")
+    s.hang(C, "C15", "10u/10V", C0805, (98, b[1]))
+    s.hang(C, "C16", "100n", C0603, (109, b[1]))
     s.tp("TP3", "VREF", (116, b[1]))
     s.glab("VREF", (122, b[1]), 0, "output")
     s.text("VREF = AVDD / 2 ~ 2,5 В: середня точка підсилювачів заряду.", (88, 158))
 
     # земля
-    s.text("ЗЕМЛЯ: AGND і GND з'єднані в одній точці біля PCM1808", (150, 112), 2.2, True)
-    s.sym("Device:NetTie_2", "NT1", "NetTie", (170, 134), fp="NetTie:NetTie-2_SMD_Pad0.5mm",
-          ref_at=(0, -2.6), val_at=(0, 2.6))
-    s.wire((160, 134), (168, 134))
-    s.wire((172, 134), (180, 134))
+    s.text("СУЦІЛЬНА ЗЕМЛЯ GND (In1.Cu)", (150, 112), 2.2, True)
+    s.wire((154, 134), (160, 134), (160, 128))
     s.pwr("GND", (160, 134))
-    s.pwr("GNDA", (180, 134))
-    s.wire((160, 134), (160, 128))
     s.pwr("PWR_FLAG", (160, 128))
-    s.wire((180, 134), (180, 128))
-    s.pwr("PWR_FLAG", (180, 128))
-    s.wire((160, 134), (154, 134))
     s.tp("TP5", "GND", (154, 134))
-    s.text("NT1 - точка з'єднання полігонів на платі (не деталь).\n"
-           "Повернення датчиків детонації, MCP6022, AGND PCM1808 і VREF сидять на GNDA.", (150, 150))
+    s.text("На 4-шаровій платі In1.Cu - суцільний нерозрізаний полігон GND (за рекомендацією TI PCM1808).\n"
+           "Чистоту аналога забезпечує фізичне зонування: DC-DC і CAN винесені окремо від AFE.", (150, 150))
     return s
 
 
@@ -847,22 +840,22 @@ def afe_channel(s, Y, side, r):
     ys = Y - 2
     s.sym("Connector_Generic:Conn_01x03", r["J"], f"KNOCK_{side}", (24, Y), mirror="y", fp=PHX(3))
     s.wire((28, Y), (36, Y))
-    s.pwr("GNDA", (36, Y))
+    s.pwr("GND", (36, Y))
     s.wire((28, Y + 2), (31, Y + 2))
     s.pwr("GND", (31, Y + 2))
     s.wire((28, ys), (46, ys))
     s.lab(f"KNOCK_{side}", (29, ys))
-    s.hang("Diode:SMAJ15CA", r["TVS"], "SMAJ15CA", SMA, (41, ys))
+    s.hang("Device:D_TVS", r["TVS"], "PESD15VL1BA", SOD323, (41, ys))
     p = s.ser(R, r["Rin"], "1k", R0603, (46, ys))
     s.wire(p, (56, ys))
-    p = s.ser(C, r["Cin"], "100n/50V", C0805, (56, ys))
+    p = s.ser(C, r["Cin"], "100n C0G", C0805, (56, ys))
     s.wire(p, (94, ys))
     s.lab(f"INN_{side}", (63, ys))
     # маловитоковий захист входу ОП
     s.sym(f"{LIB}:BAV199", r["Dc"], "BAV199", (72, Y + 2), mirror="x", fp=SOT23,
           ref_at=(-5.5, -3.2), val_at=(6, -3.2))
     s.wire((66, Y + 2), (66, Y + 4))
-    s.pwr("GNDA", (66, Y + 4))
+    s.pwr("GND", (66, Y + 4))
     s.wire((78, Y + 2), (82, Y + 2), (82, Y - 6))
     s.pwr("AVDD", (82, Y - 6))
     # ОП
@@ -890,8 +883,8 @@ def afe_channel(s, Y, side, r):
     s.lab(f"AMP_{side}", (116.5, Y))
     p = s.ser(R, r["Ra"], "1k", R0603, (124, Y))
     s.wire(p, (146, Y))
-    s.hang(C, r["Ca"], "4.7n C0G", C0603, (133, Y), bottom="GNDA")
-    p = s.ser(C, r["Cc"], "2.2u", C0603, (146, Y))
+    s.hang(C, r["Ca"], "4.7n C0G", C0603, (133, Y))
+    p = s.ser(C, r["Cc"], "10u/10V", C0805, (146, Y))
     s.wire(p, (158, Y))
     s.lab(f"ADC_IN{side}", (158, Y))
 
@@ -907,20 +900,21 @@ def sheet_afe():
                                   Rf="R18", Cf="C25", Rb="R19", Rt="R20", Ra="R21", Ca="C26",
                                   Cc="C27", TP="TP7"))
     s.text("Підсилення за зарядом ~ C_датчика / Cf. Нижня частота 1/(2*pi*Rf*Cf) ~ 34 Гц.\n"
-           "D6/D7 (TVS) стоять ДО розділового конденсатора; на вході ОП - лише маловитоковий BAV199\n"
+           "D6/D7 (PESD15VL1BA, ~16 пФ) стоять ДО розділового конденсатора; на вході ОП - лише маловитоковий BAV199\n"
            "(витік BAT54S на гарячому через Rf = 10 МОм загнав би ОП у насичення).\n"
            "Діагностика обриву: GPIO3 (DIAG_1K) подає квадрат 1 кГц, ~33 мВ, на вхід «+».\n"
-           "Його підсилення = 1 + C_входу/Cf: ~3-4 з датчиком, ~1,5-2 при обриві, насичення при КЗ.\n"
-           "Пороги калібруємо на першій партії (ємність TVS і кабелю додається до C_входу).",
+           "Його підсилення = 1 + C_входу/Cf: ~3,5 з датчиком, ~1,3 при обриві, насичення при КЗ.\n"
+           "Пороги калібруємо на першій партії (ємність кабелю додається до C_входу).\n"
+           "C19/C24 - лише C0G: X7R під зміщенням 2,5 В і вібрацією сам генерує заряд (мікрофонний ефект).",
            (20, 196))
     # живлення ОП
     s.sym("Amplifier_Operational:MCP6022", "U4", "MCP6022", (172, 190), unit=3, fp=SOIC8,
           ref_at=(-5.5, -1.3), val_at=(-7.5, 1.3))
     s.wire((170, 184), (170, 180), (190, 180))
     s.pwr("AVDD", (170, 180))
-    s.pwr("GNDA", (170, 196))
-    s.hang(C, "C17", "100n", C0603, (180, 180), bottom="GNDA")
-    s.hang(C, "C18", "1u", C0603, (190, 180), bottom="GNDA")
+    s.pwr("GND", (170, 196))
+    s.hang(C, "C17", "100n", C0603, (180, 180))
+    s.hang(C, "C18", "1u", C0603, (190, 180))
 
     # АЦП
     s.text("АЦП PCM1808: 24 біт, I2S, режим slave (MD0 = MD1 = FMT = 0)", (200, 30), 2.2, True)
@@ -931,14 +925,14 @@ def sheet_afe():
     s.lab("ADC_INR", (208, 96), 0)
     s.wire((220, 104), (202, 104))
     s.lab("ADC_VREF", (203, 104))
-    s.hang(C, "C32", "10u/10V", C0805, (202, 104), bottom="GNDA")
-    s.hang(C, "C33", "100n", C0603, (213, 104), bottom="GNDA")
+    s.hang(C, "C32", "10u/10V", C0805, (202, 104))
+    s.hang(C, "C33", "100n", C0603, (213, 104))
     # VCC (аналог)
     s.wire((228, 88), (228, 66))
     s.pwr("AVDD", (228, 66))
     s.wire((228, 70), (208, 70))
-    s.hang(C, "C28", "10u/10V", C0805, (208, 70), bottom="GNDA")
-    s.hang(C, "C29", "100n", C0603, (219, 70), bottom="GNDA")
+    s.hang(C, "C28", "10u/10V", C0805, (208, 70))
+    s.hang(C, "C29", "100n", C0603, (219, 70))
     # VDD (цифра)
     s.wire((232, 88), (232, 74))
     s.pwr("3V3_P", (232, 74))
@@ -946,7 +940,7 @@ def sheet_afe():
     s.hang(C, "C30", "100n", C0603, (241, 78))
     s.hang(C, "C31", "10u/10V", C0805, (250, 78))
     # землі та режим
-    s.pwr("GNDA", (228, 116))
+    s.pwr("GND", (228, 116))
     s.wire((240, 108), (244, 108))
     s.wire((240, 110), (244, 110))
     s.wire((240, 112), (244, 112))
@@ -1047,34 +1041,39 @@ def sheet_mcu():
     s.text("ESP32-C3 SUPER MINI (єдиний готовий модуль на платі)", (20, 30), 2.2, True)
     s.sym(f"{LIB}:ESP32-C3_SuperMini", "U7", "ESP32-C3_SuperMini", (150, 100))
     lx, rx = 138, 162
-    # зустрічні діоди між 5V_MOD і виводом 5V модуля (він же VBUS роз'єму USB)
-    s.pwr("5V_MOD", (104, 86))
-    s.wire((104, 86), (112, 86))
-    p = s.ser("Diode:SS14", "D10", "SS14", SMA, (112, 86), pin="2")        # плата -> ESP
-    s.wire(p, (lx, 86))
+    # перемичка ізоляції J7 між 5V_MOD і виводом 5V модуля (він же VBUS роз'єму USB)
+    s.pwr("5V_MOD", (104, 84))
+    s.wire((104, 84), (118, 84))
+    s.sym("Connector_Generic:Conn_01x02", "J7", "5V_ESP", (114, 84), mirror="y",
+          fp="Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical",
+          ref_at=(0, -3.8), val_at=(0, 5.4))
+    s.wire((118, 86), (lx, 86))
     s.lab("5V_ESP", (124, 86))
-    s.wire((108, 86), (108, 78), (112, 78))
-    p = s.ser("Diode:SS14", "D11", "SS14", SMA, (112, 78), pin="1")        # USB -> плата
-    s.wire(p, (122, 78), (122, 86))
+    # JP3 - запаювана перемичка паралельно J7: постійне з'єднання для вузлів, що їдуть на машину
+    s.wire((108, 84), (108, 74))
+    p = s.ser("Jumper:SolderJumper_2_Open", "JP3", "5V_BYP",
+              "Jumper:SolderJumper-2_P1.3mm_Open_RoundedPad1.0x1.5mm", (108, 74))
+    s.wire(p, (128, 74), (128, 86))
     s.wire((132, 86), (132, 82))
     s.pwr("PWR_FLAG", (132, 82))
     s.wire((lx, 90), (120, 90))
     s.pwr("GND", (120, 90))
-    s.nc((lx, 94))
+    # вивід 3V3 модуля живить лише підтяжку strapping-піна GPIO2
+    s.wire((lx, 94), (112, 94), (112, 96))
+    s.lab("3V3_ESP", (124, 94))
     left = [(98, "I2S_MCLK", "output"), (102, "DIAG_1K", "output"), (106, None, None),
             (110, "I2C_SCL", "output"), (114, "I2C_SDA", "bidirectional")]
     for y, net, shape in left:
         if net:
             s.wire((lx, y), (132, y))
             s.glab(net, (132, y), 180, shape)
-    # GPIO2: підтяжка (вивід вибору режиму завантаження)
+    # GPIO2: підтяжка до 3V3 модуля (вивід вибору режиму завантаження)
     s.wire((lx, 106), (112, 106), (112, 102))
-    t = s.two(R, "R38", "10k", R0603, (112, 102), "2", "U")
-    s.pwr("3V3_P", t)
+    s.two(R, "R38", "10k", R0603, (112, 102), "2", "U")
     s.lab("GPIO2", (124, 106))
     right = [(86, "I2S_DIN", "input"), (90, "I2S_BCK", "output"), (94, "I2S_LRCK", "output"),
-             (98, None, None), (102, "BOOT", None), (106, None, None),
-             (110, "CAN_RX", "input"), (114, "CAN_TX", "output")]
+             (98, None, None), (102, "BOOT", None), (106, "CAN_TX", "output"),
+             (110, "CAN_RX", "input"), (114, None, None)]
     for y, net, shape in right:
         if net == "BOOT":
             s.wire((rx, y), (178, y))
@@ -1086,13 +1085,15 @@ def sheet_mcu():
         else:
             s.nc((rx, y))
     s.text("GPIO8 - світлодіод на модулі, GPIO9 - кнопка BOOT на модулі.\n"
-           "GPIO10 - резерв. GPIO2 - резерв із підтяжкою 10 кОм.\n"
-           "Вивід 3V3 модуля нікуди не підключений: периферію живить 3V3_P.\n"
-           "D10 і D11 - зустрічні діоди між 5V_MOD і виводом 5V модуля (це ж VBUS роз'єму USB):\n"
-           "  лише 24 В: 5V_MOD 5,0 В -> D10 -> ESP 4,7 В;\n"
-           "  лише USB: VBUS 5,0 В -> D11 -> 5V_MOD 4,7 В, працює вся плата, D4 не пускає струм у понижувач;\n"
-           "  USB і 24 В разом: з обох боків ~5,0 В, обидва діоди закриті, струм у порт комп'ютера не йде.\n"
-           "Виняток: вимкнений комп'ютер або хаб бачить на VBUS ~4,7 В від плати.", (60, 136))
+           "GPIO10 - CAN_TX (тихий при старті, на відміну від GPIO21/U0TXD із boot-логом ROM).\n"
+           "GPIO21 - резерв. GPIO2 - резерв із підтяжкою 10 кОм до 3V3_ESP (вивід 3V3 модуля).\n"
+           "Вивід 3V3 модуля не живить периферію (для цього є 3V3_P).\n"
+           "J7 - перемичка 2,54 мм між 5V_MOD і виводом 5V модуля (це ж VBUS роз'єму USB):\n"
+           "  лише 24 В або лише USB: перемичка замкнута, падіння на діодах немає (на USB 5V_MOD >= 4,8 В);\n"
+           "  USB і 24 В одночасно на столі: перемичку зняти - повна ізоляція порту ПК від плати.\n"
+           "JP3 - пади під пайку паралельно J7. На вузлі, що їде на машину, JP3 запаяти, а ковпачок J7 зняти:\n"
+           "  з'єднання не залежить від ковпачка, який може злетіти від вібрації. На столі JP3 розімкнена.",
+           (60, 136))
 
     s.text("ТЕСТ-ПАДИ I2S", (200, 60), 2.2, True)
     for i, (ref, net) in enumerate((("TP8", "I2S_BCK"), ("TP9", "I2S_LRCK"), ("TP10", "I2S_DIN"))):
@@ -1120,11 +1121,11 @@ def write_root(sheets):
     boxes = []
     pos = [(20, 60), (120, 60), (220, 60), (20, 120), (120, 120)]
     descr = {
-        "power": "Вхід 9-36 В, захист,\nLMR16006X -> 5V_MOD,\nAP2112K -> 3V3_P,\nAVDD, VREF, AGND",
+        "power": "Вхід 9-36 В, захист,\nLMR16006X -> 5V_MOD,\nAP2112K -> 3V3_P,\nAVDD, VREF, суцільний GND",
         "bus_can": "BUS_IN / BUS_OUT,\nTCAN1042HV, ESD,\nтермінатор JP1 + JP2",
         "afe": "KNOCK_L / KNOCK_R,\nMCP6022 (заряд),\nPCM1808 (I2S),\nдіагностика обриву",
         "temp": "TC_L / TC_R,\nMCP9600 x2 (I2C),\nфільтр і зміщення",
-        "mcu": "ESP32-C3 Super Mini,\nтест-пади, кріплення",
+        "mcu": "ESP32-C3 Super Mini,\nперемички J7 і JP3, тест-пади",
     }
     for sh, (x, y) in zip(sheets, pos):
         w, h = 70, 40
@@ -1139,11 +1140,11 @@ def write_root(sheets):
             f'(instances (project "{PROJECT}" (path "/{ROOT_UUID}" (page "{sh.page}")))))')
         root.text(descr[sh.key], (x + 3, y + 26), 1.6)
     root.text("Кола між аркушами (глобальні мітки):\n"
-              "живлення: +24V_BUS, 5V_MOD, 3V3_P, AVDD, VREF, GND, GNDA\n"
+              "живлення: +24V_BUS, 5V_MOD, 3V3_P, AVDD, VREF, GND\n"
               "шина: CANH, CANL, SHIELD, CAN_TX, CAN_RX\n"
               "АЦП: I2S_MCLK, I2S_BCK, I2S_LRCK, I2S_DIN, DIAG_1K\n"
               "термопари: I2C_SDA, I2C_SCL", (220, 130), 1.6)
-    root.text("Специфікація: docs/v2/axle-node-v2-spec.md. Генератор: scripts/gen_axle_node_v2.py.\n"
+    root.text("Специфікація: v2/docs/axle-node-v2-spec.md. Генератор: v2/scripts/gen_axle_node_v2.py.\n"
               "Схему не правити руками: зміни вносити в генератор і запускати його знову.",
               (20, 178), 1.6)
     root.write(extra_items=boxes, root=True)
@@ -1160,17 +1161,17 @@ CB: U1.1 C3.1
 SW: U1.6 C3.2 D3.1 L1.1
 +5V3: L1.2 R2.1 C4.1 C5.1 D4.2
 FB: U1.3 R2.2 R3.1
-5V_MOD: D4.1 C6.1 C7.1 C8.1 U2.1 U2.3 FB2.1 TP1.1 U3.3 C10.1 D10.2 D11.1
-5V_ESP: U7.16 D10.1 D11.2
-3V3_P: U2.5 C9.1 TP4.1 U3.5 C11.1 U5.4 C30.1 C31.1 U6.8 C34.1 C36.1 U8.8 U8.16 C35.1 C37.1 R30.1 R31.1 R32.1 R35.1 R38.1
+5V_MOD: D4.1 C6.1 C7.1 C8.1 U2.1 U2.3 FB2.1 TP1.1 U3.3 C10.1 J7.1 JP3.1
+5V_ESP: U7.16 J7.2 JP3.2
+3V3_P: U2.5 C9.1 TP4.1 U3.5 C11.1 U5.4 C30.1 C31.1 U6.8 C34.1 C36.1 U8.8 U8.16 C35.1 C37.1 R30.1 R31.1 R32.1 R35.1
+3V3_ESP: U7.14 R38.1
 AVDD: FB2.2 C13.1 C14.1 R9.1 TP2.1 D8.2 D9.2 U4.8 C17.1 C18.1 U5.3 C28.1 C29.1
 VREF: R9.2 R10.1 C15.1 C16.1 TP3.1 R13.2 R19.2
-GNDA: C13.2 C14.2 R10.2 C15.2 C16.2 NT1.2 J1.2 J3.2 D8.1 D9.1 U4.4 C17.2 C18.2 C21.2 C26.2 U5.2 C28.2 C29.2 C32.2 C33.2
-GND: D2.2 C1.2 C2.2 U1.2 D3.2 R3.2 C4.2 C5.2 C6.2 C7.2 C8.2 U2.2 C9.2 NT1.1 TP5.1 J5.2 J6.2 U3.2 C10.2 C11.2 R4.2 D5.3 C12.2 J1.3 J3.3 D6.2 D7.2 U5.5 U5.10 U5.11 U5.12 C30.2 C31.2 U6.1 U6.3 U6.5 U6.13 U6.17 U6.6 U6.7 U6.9 U6.10 U6.18 U6.21 U6.16 C34.2 C36.2 R33.2 R34.2 U8.1 U8.3 U8.5 U8.13 U8.17 U8.6 U8.7 U8.9 U8.10 U8.18 U8.21 C35.2 C37.2 R36.2 R37.2 U7.15
+GND: D2.2 C1.2 C2.2 U1.2 D3.2 R3.2 C4.2 C5.2 C6.2 C7.2 C8.2 U2.2 C9.2 C13.2 C14.2 R10.2 C15.2 C16.2 TP5.1 J5.2 J6.2 U3.2 C10.2 C11.2 R4.2 D5.3 C12.2 J1.2 J1.3 J3.2 J3.3 D6.2 D7.2 D8.1 D9.1 U4.4 C17.2 C18.2 C21.2 C26.2 U5.2 U5.5 U5.10 U5.11 U5.12 C28.2 C29.2 C30.2 C31.2 C32.2 C33.2 U6.1 U6.3 U6.5 U6.13 U6.17 U6.6 U6.7 U6.9 U6.10 U6.18 U6.21 U6.16 C34.2 C36.2 R33.2 R34.2 U8.1 U8.3 U8.5 U8.13 U8.17 U8.6 U8.7 U8.9 U8.10 U8.18 U8.21 C35.2 C37.2 R36.2 R37.2 U7.15
 CANH: J5.3 J6.3 R7.2 L2.2 D5.1 JP1.1 TP11.1
 CANL: J5.4 J6.4 R8.2 L2.4 D5.2 JP2.2 TP12.1
 SHIELD: J5.5 J6.5
-CAN_TX: U3.1 U7.8
+CAN_TX: U3.1 U7.6
 CAN_RX: U3.4 U7.7
 STB: U3.8 R4.1
 CANH_T: U3.7 R7.1 L2.1
@@ -1219,7 +1220,7 @@ I2C_SCL: U6.19 U8.19 R31.2 U7.10
 GPIO2: U7.11 R38.2
 BOOT: U7.5 TP13.1
 """
-EXPECTED_NC = "U2.4 U6.11 U6.12 U6.14 U6.15 U8.11 U8.12 U8.14 U8.15 U7.14 U7.4 U7.6".split()
+EXPECTED_NC = "U2.4 U6.11 U6.12 U6.14 U6.15 U8.11 U8.12 U8.14 U8.15 U7.8 U7.4".split()
 
 
 def expected_groups():

@@ -4,7 +4,7 @@
 	(generator_version "10.0")
 	(uuid "20a031bd-045a-5db3-aa9c-71896c7bcab4")
 	(paper "A3")
-	(title_block (title "Живлення: вхід 9-36 В, 5V_MOD, 3V3_P, AVDD, VREF") (date "2026-12-09") (rev "A") (company "TechBIT") (comment 1 "Осьовий вузол v2 - тестовий варіант для збору даних"))
+	(title_block (title "Живлення: вхід 9-36 В, 5V_MOD, 3V3_P, AVDD, VREF") (date "2026-12-09") (rev "B") (company "TechBIT") (comment 1 "Осьовий вузол v2 - тестовий варіант для збору даних"))
 	(lib_symbols
 		(symbol "TechBIT_v2:+24V_BUS"
 			(power global)
@@ -317,7 +317,7 @@
 			)
 			(embedded_fonts no)
 		)
-		(symbol "Diode:SS16"
+		(symbol "Diode:SS210"
 			(pin_numbers
 				(hide yes)
 			)
@@ -340,7 +340,7 @@
 					)
 				)
 			)
-			(property "Value" "SS16"
+			(property "Value" "SS210"
 				(at 0 -2.54 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -361,7 +361,7 @@
 					)
 				)
 			)
-			(property "Datasheet" "https://www.vishay.com/docs/88746/ss12.pdf"
+			(property "Datasheet" "https://www.wontop.com/uploadfiles/56/sort_excel/pdf/ss22.pdf"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -372,7 +372,7 @@
 					)
 				)
 			)
-			(property "Description" "60V 1A Schottky Diode, SMA"
+			(property "Description" "100V 2A Schottky Diode, SMA"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -405,7 +405,7 @@
 					)
 				)
 			)
-			(symbol "SS16_0_1"
+			(symbol "SS210_0_1"
 				(polyline
 					(pts
 						(xy -1.905 0.635)
@@ -452,7 +452,7 @@
 					)
 				)
 			)
-			(symbol "SS16_1_1"
+			(symbol "SS210_1_1"
 				(pin passive line
 					(at -3.81 0 0)
 					(length 2.54)
@@ -2538,126 +2538,6 @@
 			)
 			(embedded_fonts no)
 		)
-		(symbol "power:GNDA"
-			(power global)
-			(pin_numbers
-				(hide yes)
-			)
-			(pin_names
-				(offset 0)
-				(hide yes)
-			)
-			(exclude_from_sim no)
-			(in_bom yes)
-			(on_board yes)
-			(in_pos_files yes)
-			(duplicate_pin_numbers_are_jumpers no)
-			(property "Reference" "#PWR"
-				(at 0 -6.35 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Value" "GNDA"
-				(at 0 -3.81 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Footprint" ""
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Datasheet" ""
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Description" "Power symbol creates a global label with name \"GNDA\" , analog ground"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "ki_keywords" "global power"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(symbol "GNDA_0_1"
-				(polyline
-					(pts
-						(xy 0 0)
-						(xy 0 -1.27)
-						(xy 1.27 -1.27)
-						(xy 0 -2.54)
-						(xy -1.27 -1.27)
-						(xy 0 -1.27)
-					)
-					(stroke
-						(width 0)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-			)
-			(symbol "GNDA_1_1"
-				(pin power_in line
-					(at 0 0 270)
-					(length 0)
-					(name ""
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "1"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-			)
-			(embedded_fonts no)
-		)
 		(symbol "TechBIT_v2:AVDD"
 			(power global)
 			(pin_numbers
@@ -2800,152 +2680,9 @@
 			)
 			(embedded_fonts no)
 		)
-		(symbol "Device:NetTie_2"
-			(pin_numbers
-				(hide yes)
-			)
-			(pin_names
-				(offset 0)
-				(hide yes)
-			)
-			(exclude_from_sim no)
-			(in_bom no)
-			(on_board yes)
-			(in_pos_files yes)
-			(duplicate_pin_numbers_are_jumpers no)
-			(property "Reference" "NT"
-				(at 0 1.27 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Value" "NetTie_2"
-				(at 0 -1.27 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Footprint" ""
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Datasheet" ""
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Description" "Net tie, 2 pins"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "ki_keywords" "net tie short"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "ki_fp_filters" "Net*Tie*"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(symbol "NetTie_2_0_1"
-				(polyline
-					(pts
-						(xy -1.27 0)
-						(xy 1.27 0)
-					)
-					(stroke
-						(width 0.254)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-			)
-			(symbol "NetTie_2_1_1"
-				(pin passive line
-					(at -2.54 0 0)
-					(length 2.54)
-					(name "1"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "1"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin passive line
-					(at 2.54 0 180)
-					(length 2.54)
-					(name "2"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "2"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-			)
-			(embedded_fonts no)
-		)
 	)
 	(text "ВХІД 9-36 В -> 5,3 В -> 5V_MOD -> 3V3_P" (exclude_from_sim no) (at 25.4 45.72 0) (effects (font (size 2.2 2.2) (bold yes)) (justify left bottom)) (uuid "df3709e6-16ef-50ab-926a-e499b17cfe10"))
-	(text "Понижувач LMR16006X (700 кГц): на 2,1 МГц при 36 -> 5 В час увімкнення ключа менший за мінімальний (80 нс).\nVout = 0,765 В * (1 + R2/R3) = 5,28 В. Після D4 виходить 5V_MOD ~ 5,0 В.\nD4 не пускає напругу з USB (вивід 5V модуля Super Mini) назад у понижувач." (exclude_from_sim no) (at 25.4 55.88 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "07486866-05c3-5971-9edf-cf975a3ce3cc"))
+	(text "Понижувач LMR16006X (700 кГц): на 2,1 МГц при 36 -> 5 В час увімкнення ключа менший за мінімальний (80 нс).\nVout = 0,765 В * (1 + 30/5,1) = 5,27 В (R2=30k, R3=5.1k). Після D4 виходить 5V_MOD ~ 4,96 В.\nD4 не пускає напругу з USB у понижувач; для одночасних 24 В і USB зняти джампер J7 (mcu)." (exclude_from_sim no) (at 25.4 55.88 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "07486866-05c3-5971-9edf-cf975a3ce3cc"))
 	(symbol (lib_id "TechBIT_v2:+24V_BUS") (at 30.48 76.2 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "0f1e12df-0b38-5171-9892-f328a2c2f8a7")
 	(property "Reference" "#PWR001" (at 30.48 80.01 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Value" "+24V_BUS" (at 30.48 72.644 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
@@ -2958,7 +2695,7 @@
 	(wire (pts (xy 30.48 76.2) (xy 38.1 76.2)) (stroke (width 0) (type default)) (uuid "56e31263-f81a-590b-9d4a-f06966a20e04"))
 	(symbol (lib_id "Device:Polyfuse") (at 41.91 76.2 90) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "0d8091d8-dac4-53eb-948c-4915afc42832")
 	(property "Reference" "F1" (at 41.91 73.3 90) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
-	(property "Value" "200mA/60V" (at 41.91 79.1 90) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Value" "300mA/60V" (at 41.91 79.1 90) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 	(property "Footprint" "Fuse:Fuse_1812_4532Metric" (at 41.91 76.2 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Datasheet" "" (at 41.91 76.2 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Description" "Resettable fuse, polymeric positive temperature coefficient" (at 41.91 76.2 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
@@ -2967,12 +2704,12 @@
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/9bdb8b32-c832-5ee3-bae0-8112c85c59b8" (reference "F1") (unit 1))))
 	)
 	(wire (pts (xy 45.72 76.2) (xy 53.34 76.2)) (stroke (width 0) (type default)) (uuid "49ba6330-10cc-58ff-8558-584ca6c6c60d"))
-	(symbol (lib_id "Diode:SS16") (at 57.15 76.2 180) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "26d90626-c73d-55bf-9fa1-da6ad82cd28e")
+	(symbol (lib_id "Diode:SS210") (at 57.15 76.2 180) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "26d90626-c73d-55bf-9fa1-da6ad82cd28e")
 	(property "Reference" "D1" (at 57.15 73 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
-	(property "Value" "SS16" (at 57.15 79.4 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Value" "SS210" (at 57.15 79.4 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 	(property "Footprint" "Diode_SMD:D_SMA" (at 57.15 76.2 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Datasheet" "https://www.vishay.com/docs/88746/ss12.pdf" (at 57.15 76.2 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Description" "60V 1A Schottky Diode, SMA" (at 57.15 76.2 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Datasheet" "https://www.wontop.com/uploadfiles/56/sort_excel/pdf/ss22.pdf" (at 57.15 76.2 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "100V 2A Schottky Diode, SMA" (at 57.15 76.2 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(pin "1" (uuid "41c20447-5987-59d9-b122-755bc3faf96a"))
 	(pin "2" (uuid "be1fff78-f538-5c3a-9b62-0a490d5843b0"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/9bdb8b32-c832-5ee3-bae0-8112c85c59b8" (reference "D1") (unit 1))))
@@ -3041,7 +2778,7 @@
 	(symbol (lib_id "Device:C") (at 113.03 80.01 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "9b3ee0ca-f1eb-5820-991b-3d9f3f861126")
 	(property "Reference" "C2" (at 116.98 78.74 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 	(property "Value" "100n/100V" (at 120.655 81.28 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
-	(property "Footprint" "Capacitor_SMD:C_0603_1608Metric" (at 113.03 80.01 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Footprint" "Capacitor_SMD:C_0805_2012Metric" (at 113.03 80.01 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Datasheet" "" (at 113.03 80.01 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Description" "Unpolarized capacitor" (at 113.03 80.01 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(pin "1" (uuid "3c6550e1-2d72-55ff-b518-595f87b96fdb"))
@@ -3117,12 +2854,12 @@
 	(wire (pts (xy 177.8 68.58) (xy 177.8 81.28)) (stroke (width 0) (type default)) (uuid "7eebedad-3182-5e61-b8e7-b6d02c39e737"))
 	(wire (pts (xy 165.1 81.28) (xy 187.96 81.28)) (stroke (width 0) (type default)) (uuid "443204bc-9543-52db-90cb-6f46690de216"))
 	(label "SW" (at 179.07 81.28 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "1064b2b6-73eb-5687-8a2b-97decb1ea332"))
-	(symbol (lib_id "Diode:SS16") (at 182.88 85.09 270) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "f789856c-3ef2-5406-9c00-a1c3eb747fb7")
+	(symbol (lib_id "Diode:SS210") (at 182.88 85.09 270) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "f789856c-3ef2-5406-9c00-a1c3eb747fb7")
 	(property "Reference" "D3" (at 186.83 83.82 90) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
-	(property "Value" "SS16" (at 187.88 86.36 90) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Value" "SS210" (at 188.405 86.36 90) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 	(property "Footprint" "Diode_SMD:D_SMA" (at 182.88 85.09 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Datasheet" "https://www.vishay.com/docs/88746/ss12.pdf" (at 182.88 85.09 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Description" "60V 1A Schottky Diode, SMA" (at 182.88 85.09 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Datasheet" "https://www.wontop.com/uploadfiles/56/sort_excel/pdf/ss22.pdf" (at 182.88 85.09 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "100V 2A Schottky Diode, SMA" (at 182.88 85.09 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(pin "1" (uuid "e790c6b7-8d5d-5c67-9c52-fb42835d4abe"))
 	(pin "2" (uuid "40b415bd-291a-53de-a9af-99ba0442cad3"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/9bdb8b32-c832-5ee3-bae0-8112c85c59b8" (reference "D3") (unit 1))))
@@ -3150,7 +2887,7 @@
 	(label "+5V3" (at 207.01 81.28 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "08b692ec-00ff-51f7-a386-d8a237990cb9"))
 	(symbol (lib_id "Device:R") (at 203.2 85.09 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "28118291-ec42-5dd5-8fd5-350e615ca061")
 	(property "Reference" "R2" (at 206.15 83.82 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
-	(property "Value" "59k 1%" (at 208.25 86.36 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Value" "30k 1%" (at 208.25 86.36 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 	(property "Footprint" "Resistor_SMD:R_0603_1608Metric" (at 203.2 85.09 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Datasheet" "" (at 203.2 85.09 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Description" "Resistor" (at 203.2 85.09 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
@@ -3161,7 +2898,7 @@
 	(wire (pts (xy 203.2 88.9) (xy 203.2 96.52)) (stroke (width 0) (type default)) (uuid "86defa6f-b1d4-5630-8d04-276abfd80b3e"))
 	(symbol (lib_id "Device:R") (at 203.2 100.33 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "f85dadc0-a8bd-50d4-882b-5673fab5af99")
 	(property "Reference" "R3" (at 206.15 99.06 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
-	(property "Value" "10k 1%" (at 208.25 101.6 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Value" "5.1k 1%" (at 208.775 101.6 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 	(property "Footprint" "Resistor_SMD:R_0603_1608Metric" (at 203.2 100.33 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Datasheet" "" (at 203.2 100.33 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Description" "Resistor" (at 203.2 100.33 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
@@ -3377,7 +3114,7 @@
 	(pin "1" (uuid "b8ad2b9b-2b79-5623-939b-a9945ebdbb0d"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/9bdb8b32-c832-5ee3-bae0-8112c85c59b8" (reference "TP4") (unit 1))))
 	)
-	(text "3V3_P живить PCM1808 (VDD), MCP9600 x2, VIO трансивера й підтяжки I2C.\nВбудований LDO Super Mini живить лише сам ESP32-C3." (exclude_from_sim no) (at 299.72 111.76 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "6fa01510-fee7-5c38-8c75-6d9b47e52179"))
+	(text "3V3_P живить PCM1808 (VDD), MCP9600 x2, VIO трансивера й підтяжки I2C.\nВбудований LDO Super Mini живить лише сам ESP32-C3 і підтяжку R38 (GPIO2)." (exclude_from_sim no) (at 299.72 111.76 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "6fa01510-fee7-5c38-8c75-6d9b47e52179"))
 	(text "АНАЛОГОВЕ ЖИВЛЕННЯ AVDD І ОПОРНА НАПРУГА VREF" (exclude_from_sim no) (at 25.4 142.24 0) (effects (font (size 2.2 2.2) (bold yes)) (justify left bottom)) (uuid "8760c920-acb4-509d-bc30-38533b774662"))
 	(symbol (lib_id "TechBIT_v2:5V_MOD") (at 30.48 165.1 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "326cbc87-36ba-5182-87bd-e9ff00651a50")
 	(property "Reference" "#PWR017" (at 30.48 168.91 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
@@ -3410,12 +3147,12 @@
 	(pin "2" (uuid "29ebebd8-81a5-5aa5-ad98-e999f36841fa"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/9bdb8b32-c832-5ee3-bae0-8112c85c59b8" (reference "C13") (unit 1))))
 	)
-	(symbol (lib_id "power:GNDA") (at 55.88 172.72 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "4e5283a0-c9fc-5cbb-a2ea-8152ee1f0c18")
+	(symbol (lib_id "power:GND") (at 55.88 172.72 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "4e5283a0-c9fc-5cbb-a2ea-8152ee1f0c18")
 	(property "Reference" "#PWR018" (at 55.88 179.07 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Value" "GNDA" (at 55.88 176.53 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Value" "GND" (at 55.88 176.53 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 	(property "Footprint" "" (at 55.88 172.72 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Datasheet" "" (at 55.88 172.72 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Description" "Power symbol creates a global label with name \"GNDA\" , analog ground" (at 55.88 172.72 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "Power symbol creates a global label with name \"GND\" , ground" (at 55.88 172.72 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(pin "1" (uuid "32da2406-d863-53e5-9695-b5db017a44cf"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/9bdb8b32-c832-5ee3-bae0-8112c85c59b8" (reference "#PWR018") (unit 1))))
 	)
@@ -3429,12 +3166,12 @@
 	(pin "2" (uuid "811f116d-8f02-53c9-8de4-6c8c376ad837"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/9bdb8b32-c832-5ee3-bae0-8112c85c59b8" (reference "C14") (unit 1))))
 	)
-	(symbol (lib_id "power:GNDA") (at 69.85 172.72 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "0b8274b5-183c-56c8-99aa-37d46fd2cc5d")
+	(symbol (lib_id "power:GND") (at 69.85 172.72 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "0b8274b5-183c-56c8-99aa-37d46fd2cc5d")
 	(property "Reference" "#PWR019" (at 69.85 179.07 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Value" "GNDA" (at 69.85 176.53 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Value" "GND" (at 69.85 176.53 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 	(property "Footprint" "" (at 69.85 172.72 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Datasheet" "" (at 69.85 172.72 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Description" "Power symbol creates a global label with name \"GNDA\" , analog ground" (at 69.85 172.72 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "Power symbol creates a global label with name \"GND\" , ground" (at 69.85 172.72 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(pin "1" (uuid "65555b10-9ed5-5161-b183-7127cf95d006"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/9bdb8b32-c832-5ee3-bae0-8112c85c59b8" (reference "#PWR019") (unit 1))))
 	)
@@ -3485,12 +3222,12 @@
 	(pin "2" (uuid "b6b385b7-d45a-5dcd-8856-1abf9824976f"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/9bdb8b32-c832-5ee3-bae0-8112c85c59b8" (reference "R10") (unit 1))))
 	)
-	(symbol (lib_id "power:GNDA") (at 111.76 180.34 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "0a1f89bf-6bec-5476-be1e-5d7630cb4ac2")
+	(symbol (lib_id "power:GND") (at 111.76 180.34 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "0a1f89bf-6bec-5476-be1e-5d7630cb4ac2")
 	(property "Reference" "#PWR021" (at 111.76 186.69 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Value" "GNDA" (at 111.76 184.15 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Value" "GND" (at 111.76 184.15 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 	(property "Footprint" "" (at 111.76 180.34 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Datasheet" "" (at 111.76 180.34 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Description" "Power symbol creates a global label with name \"GNDA\" , analog ground" (at 111.76 180.34 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "Power symbol creates a global label with name \"GND\" , ground" (at 111.76 180.34 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(pin "1" (uuid "7fe2b5c4-eeb0-5346-a9f2-570892f75a78"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/9bdb8b32-c832-5ee3-bae0-8112c85c59b8" (reference "#PWR021") (unit 1))))
 	)
@@ -3505,12 +3242,12 @@
 	(pin "2" (uuid "ca1bd810-9e1c-5f44-af57-f9803b4eab82"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/9bdb8b32-c832-5ee3-bae0-8112c85c59b8" (reference "C15") (unit 1))))
 	)
-	(symbol (lib_id "power:GNDA") (at 124.46 180.34 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "b9887c9f-75f9-54c7-b166-d5fed6e9dc43")
+	(symbol (lib_id "power:GND") (at 124.46 180.34 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "b9887c9f-75f9-54c7-b166-d5fed6e9dc43")
 	(property "Reference" "#PWR022" (at 124.46 186.69 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Value" "GNDA" (at 124.46 184.15 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Value" "GND" (at 124.46 184.15 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 	(property "Footprint" "" (at 124.46 180.34 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Datasheet" "" (at 124.46 180.34 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Description" "Power symbol creates a global label with name \"GNDA\" , analog ground" (at 124.46 180.34 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "Power symbol creates a global label with name \"GND\" , ground" (at 124.46 180.34 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(pin "1" (uuid "847f8ab9-225f-51b0-9b89-be18cb47caf8"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/9bdb8b32-c832-5ee3-bae0-8112c85c59b8" (reference "#PWR022") (unit 1))))
 	)
@@ -3524,12 +3261,12 @@
 	(pin "2" (uuid "24fc0406-113f-59a3-804e-889a2419974e"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/9bdb8b32-c832-5ee3-bae0-8112c85c59b8" (reference "C16") (unit 1))))
 	)
-	(symbol (lib_id "power:GNDA") (at 138.43 180.34 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "53bb5bec-ed95-5b5c-b7e4-29a804dba46e")
+	(symbol (lib_id "power:GND") (at 138.43 180.34 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "53bb5bec-ed95-5b5c-b7e4-29a804dba46e")
 	(property "Reference" "#PWR023" (at 138.43 186.69 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Value" "GNDA" (at 138.43 184.15 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Value" "GND" (at 138.43 184.15 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 	(property "Footprint" "" (at 138.43 180.34 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Datasheet" "" (at 138.43 180.34 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Description" "Power symbol creates a global label with name \"GNDA\" , analog ground" (at 138.43 180.34 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "Power symbol creates a global label with name \"GND\" , ground" (at 138.43 180.34 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(pin "1" (uuid "8c9940e8-335f-55fd-86b9-588afd390521"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/9bdb8b32-c832-5ee3-bae0-8112c85c59b8" (reference "#PWR023") (unit 1))))
 	)
@@ -3544,19 +3281,9 @@
 	)
 	(global_label "VREF" (shape output) (at 154.94 172.72 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "3962492c-6ffe-5695-b09d-4bf3f7844c38") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
 	(text "VREF = AVDD / 2 ~ 2,5 В: середня точка підсилювачів заряду." (exclude_from_sim no) (at 111.76 200.66 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "531d00a3-2f03-582d-be1f-992202c4ad20"))
-	(text "ЗЕМЛЯ: AGND і GND з'єднані в одній точці біля PCM1808" (exclude_from_sim no) (at 190.5 142.24 0) (effects (font (size 2.2 2.2) (bold yes)) (justify left bottom)) (uuid "9d409de3-4e80-538e-abd8-485750fa85b5"))
-	(symbol (lib_id "Device:NetTie_2") (at 215.9 170.18 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "7ee9a1b0-b11d-5cf1-86c1-841530970aaf")
-	(property "Reference" "NT1" (at 215.9 167.58 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
-	(property "Value" "NetTie" (at 215.9 172.78 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
-	(property "Footprint" "NetTie:NetTie-2_SMD_Pad0.5mm" (at 215.9 170.18 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Datasheet" "" (at 215.9 170.18 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Description" "Net tie, 2 pins" (at 215.9 170.18 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(pin "1" (uuid "64e6b8fe-0317-562c-84e3-6e18b9d10531"))
-	(pin "2" (uuid "bf5a279f-c8f5-580c-a622-249d5f779372"))
-	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/9bdb8b32-c832-5ee3-bae0-8112c85c59b8" (reference "NT1") (unit 1))))
-	)
-	(wire (pts (xy 203.2 170.18) (xy 213.36 170.18)) (stroke (width 0) (type default)) (uuid "e4866f85-412e-532c-8062-cf8fce28327c"))
-	(wire (pts (xy 218.44 170.18) (xy 228.6 170.18)) (stroke (width 0) (type default)) (uuid "0e2d880c-e669-5366-92ec-2322dcbc96b1"))
+	(text "СУЦІЛЬНА ЗЕМЛЯ GND (In1.Cu)" (exclude_from_sim no) (at 190.5 142.24 0) (effects (font (size 2.2 2.2) (bold yes)) (justify left bottom)) (uuid "9d409de3-4e80-538e-abd8-485750fa85b5"))
+	(wire (pts (xy 195.58 170.18) (xy 203.2 170.18)) (stroke (width 0) (type default)) (uuid "e4866f85-412e-532c-8062-cf8fce28327c"))
+	(wire (pts (xy 203.2 170.18) (xy 203.2 162.56)) (stroke (width 0) (type default)) (uuid "0e2d880c-e669-5366-92ec-2322dcbc96b1"))
 	(symbol (lib_id "power:GND") (at 203.2 170.18 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "6700861b-63a2-5c2d-8ac2-beffce662992")
 	(property "Reference" "#PWR024" (at 203.2 176.53 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Value" "GND" (at 203.2 173.99 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
@@ -3566,16 +3293,6 @@
 	(pin "1" (uuid "050b6f22-8b50-50df-8fec-71b10f35a8ef"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/9bdb8b32-c832-5ee3-bae0-8112c85c59b8" (reference "#PWR024") (unit 1))))
 	)
-	(symbol (lib_id "power:GNDA") (at 228.6 170.18 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "4f227045-333e-5cec-af2a-e16019164939")
-	(property "Reference" "#PWR025" (at 228.6 176.53 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Value" "GNDA" (at 228.6 173.99 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
-	(property "Footprint" "" (at 228.6 170.18 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Datasheet" "" (at 228.6 170.18 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Description" "Power symbol creates a global label with name \"GNDA\" , analog ground" (at 228.6 170.18 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(pin "1" (uuid "5f5d6c76-ac0c-5d47-a14a-eb326689c15e"))
-	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/9bdb8b32-c832-5ee3-bae0-8112c85c59b8" (reference "#PWR025") (unit 1))))
-	)
-	(wire (pts (xy 203.2 170.18) (xy 203.2 162.56)) (stroke (width 0) (type default)) (uuid "9fc8fa4c-d77a-5b30-9471-4c9a0c11e413"))
 	(symbol (lib_id "power:PWR_FLAG") (at 203.2 162.56 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "ca8a6e85-1edc-518a-b265-6481eeab3e82")
 	(property "Reference" "#FLG04" (at 203.2 160.655 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Value" "PWR_FLAG" (at 203.2 158.75 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
@@ -3585,17 +3302,6 @@
 	(pin "1" (uuid "3ef83afa-3a72-53ec-8577-79651401e03d"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/9bdb8b32-c832-5ee3-bae0-8112c85c59b8" (reference "#FLG04") (unit 1))))
 	)
-	(wire (pts (xy 228.6 170.18) (xy 228.6 162.56)) (stroke (width 0) (type default)) (uuid "1310315b-d440-55b4-a817-bc1fef07941f"))
-	(symbol (lib_id "power:PWR_FLAG") (at 228.6 162.56 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "5c9e29bf-b3a4-5ff0-8355-e377ac24cce0")
-	(property "Reference" "#FLG05" (at 228.6 160.655 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Value" "PWR_FLAG" (at 228.6 158.75 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
-	(property "Footprint" "" (at 228.6 162.56 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Datasheet" "" (at 228.6 162.56 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Description" "Special symbol for telling ERC where power comes from" (at 228.6 162.56 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(pin "1" (uuid "7fbe72d9-0291-5f65-84a7-f49f4d617fcb"))
-	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/9bdb8b32-c832-5ee3-bae0-8112c85c59b8" (reference "#FLG05") (unit 1))))
-	)
-	(wire (pts (xy 203.2 170.18) (xy 195.58 170.18)) (stroke (width 0) (type default)) (uuid "d3206c85-fbeb-50ce-8766-372280846dc1"))
 	(symbol (lib_id "Connector:TestPoint") (at 195.58 170.18 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "df41a161-d47c-5dbb-a2ef-3b81251e3901")
 	(property "Reference" "TP5" (at 195.58 165.58 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 	(property "Value" "GND" (at 195.58 165.1 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
@@ -3605,7 +3311,7 @@
 	(pin "1" (uuid "75d507b0-8055-53a2-8590-af5b7f015a3f"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/9bdb8b32-c832-5ee3-bae0-8112c85c59b8" (reference "TP5") (unit 1))))
 	)
-	(text "NT1 - точка з'єднання полігонів на платі (не деталь).\nПовернення датчиків детонації, MCP6022, AGND PCM1808 і VREF сидять на GNDA." (exclude_from_sim no) (at 190.5 190.5 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "3ac97ede-780b-53c7-84d8-3edcb97c052d"))
+	(text "На 4-шаровій платі In1.Cu - суцільний нерозрізаний полігон GND (за рекомендацією TI PCM1808).\nЧистоту аналога забезпечує фізичне зонування: DC-DC і CAN винесені окремо від AFE." (exclude_from_sim no) (at 190.5 190.5 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "bf8606bc-5a03-5d73-ad3d-f26959499c4e"))
 	(junction (at 55.88 165.1) (diameter 0) (color 0 0 0 0) (uuid "1003a8e5-c783-5ce5-8529-d615cbf3cb71"))
 	(junction (at 69.85 165.1) (diameter 0) (color 0 0 0 0) (uuid "98ed4287-d68b-5f69-9d09-fe1d3baf9713"))
 	(junction (at 71.12 76.2) (diameter 0) (color 0 0 0 0) (uuid "5341abe0-62b1-508e-9ad9-08ef2be344e8"))
@@ -3627,7 +3333,6 @@
 	(junction (at 203.2 96.52) (diameter 0) (color 0 0 0 0) (uuid "19a34b8d-2aad-506b-91c4-74be60db079a"))
 	(junction (at 203.2 170.18) (diameter 0) (color 0 0 0 0) (uuid "f4515fad-103d-5e3a-b82d-c0d87d2b6f41"))
 	(junction (at 217.17 81.28) (diameter 0) (color 0 0 0 0) (uuid "1b84f57a-7a1d-5d9f-be89-3bd3c7f975cc"))
-	(junction (at 228.6 170.18) (diameter 0) (color 0 0 0 0) (uuid "866cdf15-2ea3-597b-94dd-ff3185abf47c"))
 	(junction (at 231.14 81.28) (diameter 0) (color 0 0 0 0) (uuid "a0c82977-92df-5484-8b2a-007cd17a2b30"))
 	(junction (at 257.81 81.28) (diameter 0) (color 0 0 0 0) (uuid "de116f64-43b8-5fa9-97a9-dca3aceee44e"))
 	(junction (at 261.62 81.28) (diameter 0) (color 0 0 0 0) (uuid "9b3bf0ff-f99a-5a91-a94a-aa3797aa7b32"))
