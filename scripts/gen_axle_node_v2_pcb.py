@@ -375,7 +375,7 @@ def build():
     silk("+", 57.1, 48.3, 0.9)
     silk("-", 57.1, 42.1, 0.9)
     silk("TERM", 15.8, 60.75, 0.8, "left")
-    silk("TechBIT AXLE v2  rev A", 34.0, 54.4, 1.0)
+    silk("Axly  AXLE NODE v2  rev A", 34.0, 54.4, 1.0)
 
     # ---- полігони землі на In1 (до трасування)
     def zone(netname, layer, pts, prio, name, hole=None):
