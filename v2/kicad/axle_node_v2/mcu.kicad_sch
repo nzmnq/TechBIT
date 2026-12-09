@@ -4,7 +4,7 @@
 	(generator_version "10.0")
 	(uuid "d5b0ed09-a41e-5028-a6c8-08c36a0e8fea")
 	(paper "A3")
-	(title_block (title "Контролер ESP32-C3 Super Mini, тест-пади, кріплення") (date "2026-12-09") (rev "A") (company "TechBIT") (comment 1 "Осьовий вузол v2 - тестовий варіант для збору даних"))
+	(title_block (title "Контролер ESP32-C3 Super Mini, тест-пади, кріплення") (date "2026-12-09") (rev "B") (company "TechBIT") (comment 1 "Осьовий вузол v2 - тестовий варіант для збору даних"))
 	(lib_symbols
 		(symbol "TechBIT_v2:ESP32-C3_SuperMini"
 			(exclude_from_sim no)
@@ -514,10 +514,7 @@
 			)
 			(embedded_fonts no)
 		)
-		(symbol "Diode:SS14"
-			(pin_numbers
-				(hide yes)
-			)
+		(symbol "Connector_Generic:Conn_01x02"
 			(pin_names
 				(offset 1.016)
 				(hide yes)
@@ -527,7 +524,7 @@
 			(on_board yes)
 			(in_pos_files yes)
 			(duplicate_pin_numbers_are_jumpers no)
-			(property "Reference" "D"
+			(property "Reference" "J"
 				(at 0 2.54 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -537,8 +534,8 @@
 					)
 				)
 			)
-			(property "Value" "SS14"
-				(at 0 -2.54 0)
+			(property "Value" "Conn_01x02"
+				(at 0 -5.08 0)
 				(show_name no)
 				(do_not_autoplace no)
 				(effects
@@ -547,18 +544,7 @@
 					)
 				)
 			)
-			(property "Footprint" "Diode_SMD:D_SMA"
-				(at 0 -4.445 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Datasheet" "https://www.vishay.com/docs/88746/ss12.pdf"
+			(property "Footprint" ""
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -569,7 +555,7 @@
 					)
 				)
 			)
-			(property "Description" "40V 1A Schottky Diode, SMA"
+			(property "Datasheet" ""
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -580,7 +566,7 @@
 					)
 				)
 			)
-			(property "ki_keywords" "diode Schottky"
+			(property "Description" "Generic connector, single row, 01x02, script generated (kicad-library-utils/schlib/autogen/connector/)"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -591,7 +577,7 @@
 					)
 				)
 			)
-			(property "ki_fp_filters" "D*SMA*"
+			(property "ki_keywords" "connector"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -602,58 +588,55 @@
 					)
 				)
 			)
-			(symbol "SS14_0_1"
-				(polyline
-					(pts
-						(xy -1.905 0.635)
-						(xy -1.905 1.27)
-						(xy -1.27 1.27)
-						(xy -1.27 -1.27)
-						(xy -0.635 -1.27)
-						(xy -0.635 -0.635)
+			(property "ki_fp_filters" "Connector*:*_1x??_*"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
 					)
+				)
+			)
+			(symbol "Conn_01x02_1_1"
+				(rectangle
+					(start -1.27 1.27)
+					(end 1.27 -3.81)
 					(stroke
 						(width 0.254)
 						(type default)
 					)
 					(fill
-						(type none)
+						(type background)
 					)
 				)
-				(polyline
-					(pts
-						(xy 1.27 1.27)
-						(xy 1.27 -1.27)
-						(xy -1.27 0)
-						(xy 1.27 1.27)
-					)
+				(rectangle
+					(start -1.27 0.127)
+					(end 0 -0.127)
 					(stroke
-						(width 0.254)
+						(width 0.1524)
 						(type default)
 					)
 					(fill
 						(type none)
 					)
 				)
-				(polyline
-					(pts
-						(xy 1.27 0)
-						(xy -1.27 0)
-					)
+				(rectangle
+					(start -1.27 -2.413)
+					(end 0 -2.667)
 					(stroke
-						(width 0)
+						(width 0.1524)
 						(type default)
 					)
 					(fill
 						(type none)
 					)
 				)
-			)
-			(symbol "SS14_1_1"
 				(pin passive line
-					(at -3.81 0 0)
-					(length 2.54)
-					(name "K"
+					(at -5.08 0 0)
+					(length 3.81)
+					(name "Pin_1"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -669,9 +652,189 @@
 					)
 				)
 				(pin passive line
-					(at 3.81 0 180)
-					(length 2.54)
+					(at -5.08 -2.54 0)
+					(length 3.81)
+					(name "Pin_2"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "2"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
+		(symbol "Jumper:SolderJumper_2_Open"
+			(pin_numbers
+				(hide yes)
+			)
+			(pin_names
+				(offset 0)
+				(hide yes)
+			)
+			(exclude_from_sim no)
+			(in_bom no)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "JP"
+				(at 0 2.032 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "SolderJumper_2_Open"
+				(at 0 -2.54 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Footprint" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Datasheet" ""
+				(at 0 -7.62 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" "Solder Jumper, 2-pole, open"
+				(at 0 -5.08 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_keywords" "solder jumper SPST"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_fp_filters" "SolderJumper*Open*"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "SolderJumper_2_Open_0_1"
+				(polyline
+					(pts
+						(xy -0.254 1.016)
+						(xy -0.254 -1.016)
+					)
+					(stroke
+						(width 0.1524)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(arc
+					(start -0.254 -1.016)
+					(mid -1.2656 0)
+					(end -0.254 1.016)
+					(stroke
+						(width 0.1524)
+						(type default)
+					)
+					(fill
+						(type outline)
+					)
+				)
+				(arc
+					(start 0.254 1.016)
+					(mid 1.2656 0)
+					(end 0.254 -1.016)
+					(stroke
+						(width 0.1524)
+						(type default)
+					)
+					(fill
+						(type outline)
+					)
+				)
+				(polyline
+					(pts
+						(xy 0.254 1.016)
+						(xy 0.254 -1.016)
+					)
+					(stroke
+						(width 0.1524)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+			)
+			(symbol "SolderJumper_2_Open_1_1"
+				(pin passive line
+					(at -5.08 0 0)
+					(length 3.81)
 					(name "A"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin passive line
+					(at 5.08 0 180)
+					(length 3.81)
+					(name "B"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -1069,148 +1232,6 @@
 			)
 			(embedded_fonts no)
 		)
-		(symbol "TechBIT_v2:3V3_P"
-			(power global)
-			(pin_numbers
-				(hide yes)
-			)
-			(pin_names
-				(offset 0)
-				(hide yes)
-			)
-			(exclude_from_sim no)
-			(in_bom yes)
-			(on_board yes)
-			(in_pos_files yes)
-			(duplicate_pin_numbers_are_jumpers no)
-			(property "Reference" "#PWR"
-				(at 0 -3.81 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Value" "3V3_P"
-				(at 0 3.556 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Footprint" ""
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Datasheet" ""
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Description" "Power symbol creates a global label with name \"3V3_P\""
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "ki_keywords" "global power"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(symbol "3V3_P_0_1"
-				(polyline
-					(pts
-						(xy -0.762 1.27)
-						(xy 0 2.54)
-					)
-					(stroke
-						(width 0)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-				(polyline
-					(pts
-						(xy 0 2.54)
-						(xy 0.762 1.27)
-					)
-					(stroke
-						(width 0)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-				(polyline
-					(pts
-						(xy 0 0)
-						(xy 0 2.54)
-					)
-					(stroke
-						(width 0)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-			)
-			(symbol "3V3_P_1_1"
-				(pin power_in line
-					(at 0 0 90)
-					(length 0)
-					(name ""
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "1"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-			)
-			(embedded_fonts no)
-		)
 		(symbol "Connector:TestPoint"
 			(pin_numbers
 				(hide yes)
@@ -1459,73 +1480,74 @@
 	(pin "8" (uuid "1f62c3a1-5761-584c-a46d-c39176aa0662"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "U7") (unit 1))))
 	)
-	(symbol (lib_id "TechBIT_v2:5V_MOD") (at 132.08 109.22 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "ba416db5-395e-5462-b0df-52ba533bda6a")
-	(property "Reference" "#PWR078" (at 132.08 113.03 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Value" "5V_MOD" (at 132.08 105.664 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
-	(property "Footprint" "" (at 132.08 109.22 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Datasheet" "" (at 132.08 109.22 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Description" "Power symbol creates a global label with name \"5V_MOD\"" (at 132.08 109.22 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(pin "1" (uuid "164cb88e-eb74-5795-bd01-5a0fde169634"))
-	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "#PWR078") (unit 1))))
+	(symbol (lib_id "TechBIT_v2:5V_MOD") (at 132.08 106.68 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "1efe5256-764b-5b6c-843b-b0b13366926c")
+	(property "Reference" "#PWR077" (at 132.08 110.49 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Value" "5V_MOD" (at 132.08 103.124 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Footprint" "" (at 132.08 106.68 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Datasheet" "" (at 132.08 106.68 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "Power symbol creates a global label with name \"5V_MOD\"" (at 132.08 106.68 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(pin "1" (uuid "bf0a8c07-ded3-5182-9258-55e8ee3f5972"))
+	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "#PWR077") (unit 1))))
 	)
-	(wire (pts (xy 132.08 109.22) (xy 142.24 109.22)) (stroke (width 0) (type default)) (uuid "ce3c1e12-1691-58fd-b7d9-fed26ef08175"))
-	(symbol (lib_id "Diode:SS14") (at 146.05 109.22 180) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "db9259c8-80a7-5fdf-b65d-05ae15ee4e01")
-	(property "Reference" "D10" (at 146.05 106.02 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
-	(property "Value" "SS14" (at 146.05 112.42 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
-	(property "Footprint" "Diode_SMD:D_SMA" (at 146.05 109.22 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Datasheet" "https://www.vishay.com/docs/88746/ss12.pdf" (at 146.05 109.22 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Description" "40V 1A Schottky Diode, SMA" (at 146.05 109.22 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(pin "1" (uuid "13a3803e-7b51-5779-9b86-c78a71409098"))
-	(pin "2" (uuid "f92670b1-bb87-519e-b5c5-0d0bb63923b0"))
-	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "D10") (unit 1))))
+	(wire (pts (xy 132.08 106.68) (xy 149.86 106.68)) (stroke (width 0) (type default)) (uuid "ce3c1e12-1691-58fd-b7d9-fed26ef08175"))
+	(symbol (lib_id "Connector_Generic:Conn_01x02") (at 144.78 106.68 0) (mirror y) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "0f8f1209-2181-5666-a1d3-44b862098b39")
+	(property "Reference" "J7" (at 144.78 102.88 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Value" "5V_ESP" (at 144.78 112.08 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical" (at 144.78 106.68 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Datasheet" "" (at 144.78 106.68 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "Generic connector, single row, 01x02, script generated (kicad-library-utils/schlib/autogen/connector/)" (at 144.78 106.68 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(pin "1" (uuid "f92857e6-6351-50b2-9edf-bc9ef0f5c0d4"))
+	(pin "2" (uuid "16fd9747-b153-5a44-821c-f42af7195baf"))
+	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "J7") (unit 1))))
 	)
 	(wire (pts (xy 149.86 109.22) (xy 175.26 109.22)) (stroke (width 0) (type default)) (uuid "d767d315-c156-53e3-a4cb-26746db71b55"))
 	(label "5V_ESP" (at 157.48 109.22 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "438e485f-cd53-5a3c-927a-16967238c9ce"))
-	(wire (pts (xy 137.16 109.22) (xy 137.16 99.06)) (stroke (width 0) (type default)) (uuid "b3a91cf4-2ba0-5b05-b9b4-07508310810c"))
-	(wire (pts (xy 137.16 99.06) (xy 142.24 99.06)) (stroke (width 0) (type default)) (uuid "ec7e0089-0d22-5e56-91c1-b7096f2cb9a4"))
-	(symbol (lib_id "Diode:SS14") (at 146.05 99.06 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "503f25db-5fec-5d18-ba63-4797b165835e")
-	(property "Reference" "D11" (at 146.05 95.86 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
-	(property "Value" "SS14" (at 146.05 102.26 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
-	(property "Footprint" "Diode_SMD:D_SMA" (at 146.05 99.06 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Datasheet" "https://www.vishay.com/docs/88746/ss12.pdf" (at 146.05 99.06 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Description" "40V 1A Schottky Diode, SMA" (at 146.05 99.06 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(pin "1" (uuid "24b230cf-36ca-5a97-ac88-bc26d803096b"))
-	(pin "2" (uuid "d4bc8491-8de1-58bf-9a5f-992f269f9d37"))
-	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "D11") (unit 1))))
+	(wire (pts (xy 137.16 106.68) (xy 137.16 93.98)) (stroke (width 0) (type default)) (uuid "b3a91cf4-2ba0-5b05-b9b4-07508310810c"))
+	(symbol (lib_id "Jumper:SolderJumper_2_Open") (at 142.24 93.98 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "f6f5da7b-57d8-55f7-8e46-6213123e3638")
+	(property "Reference" "JP3" (at 142.24 91.08 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Value" "5V_BYP" (at 142.24 96.88 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Footprint" "Jumper:SolderJumper-2_P1.3mm_Open_RoundedPad1.0x1.5mm" (at 142.24 93.98 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Datasheet" "" (at 142.24 93.98 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "Solder Jumper, 2-pole, open" (at 142.24 93.98 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(pin "1" (uuid "3c3a197f-fafe-59cb-a84a-6d913045ad98"))
+	(pin "2" (uuid "fc72b5a9-5db7-5fec-8be0-4b98dd5fa1ba"))
+	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "JP3") (unit 1))))
 	)
-	(wire (pts (xy 149.86 99.06) (xy 154.94 99.06)) (stroke (width 0) (type default)) (uuid "b511f5ac-a874-5891-a319-2a3859a7d1c9"))
-	(wire (pts (xy 154.94 99.06) (xy 154.94 109.22)) (stroke (width 0) (type default)) (uuid "b50cc603-040c-5057-9aa8-e039a9aab267"))
-	(wire (pts (xy 167.64 109.22) (xy 167.64 104.14)) (stroke (width 0) (type default)) (uuid "6bd1165e-4e3b-5a1c-a54d-6d6a9e1e94f3"))
-	(symbol (lib_id "power:PWR_FLAG") (at 167.64 104.14 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "e45e9521-68d3-58aa-81fd-e59ef88fa80f")
-	(property "Reference" "#FLG07" (at 167.64 102.235 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(wire (pts (xy 147.32 93.98) (xy 162.56 93.98)) (stroke (width 0) (type default)) (uuid "ec7e0089-0d22-5e56-91c1-b7096f2cb9a4"))
+	(wire (pts (xy 162.56 93.98) (xy 162.56 109.22)) (stroke (width 0) (type default)) (uuid "b511f5ac-a874-5891-a319-2a3859a7d1c9"))
+	(wire (pts (xy 167.64 109.22) (xy 167.64 104.14)) (stroke (width 0) (type default)) (uuid "b50cc603-040c-5057-9aa8-e039a9aab267"))
+	(symbol (lib_id "power:PWR_FLAG") (at 167.64 104.14 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "bfa9ccac-e22f-55f4-b5f6-22be816cfae7")
+	(property "Reference" "#FLG06" (at 167.64 102.235 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Value" "PWR_FLAG" (at 167.64 100.33 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 	(property "Footprint" "" (at 167.64 104.14 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Datasheet" "" (at 167.64 104.14 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Description" "Special symbol for telling ERC where power comes from" (at 167.64 104.14 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(pin "1" (uuid "b95684fe-980c-504f-95cc-9a995882e836"))
-	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "#FLG07") (unit 1))))
+	(pin "1" (uuid "44b34549-5d4b-5ecb-bb25-cb733655c95c"))
+	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "#FLG06") (unit 1))))
 	)
-	(wire (pts (xy 175.26 114.3) (xy 152.4 114.3)) (stroke (width 0) (type default)) (uuid "5dd43ad7-396e-5373-8d96-bfdfdade28bd"))
-	(symbol (lib_id "power:GND") (at 152.4 114.3 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "e6fe8459-d54d-548d-b02e-8c6b8e8a7189")
-	(property "Reference" "#PWR079" (at 152.4 120.65 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(wire (pts (xy 175.26 114.3) (xy 152.4 114.3)) (stroke (width 0) (type default)) (uuid "6bd1165e-4e3b-5a1c-a54d-6d6a9e1e94f3"))
+	(symbol (lib_id "power:GND") (at 152.4 114.3 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "ba416db5-395e-5462-b0df-52ba533bda6a")
+	(property "Reference" "#PWR078" (at 152.4 120.65 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Value" "GND" (at 152.4 118.11 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 	(property "Footprint" "" (at 152.4 114.3 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Datasheet" "" (at 152.4 114.3 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Description" "Power symbol creates a global label with name \"GND\" , ground" (at 152.4 114.3 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(pin "1" (uuid "eb9ac559-31f6-5c59-8b5a-3547a66bafc1"))
-	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "#PWR079") (unit 1))))
+	(pin "1" (uuid "164cb88e-eb74-5795-bd01-5a0fde169634"))
+	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "#PWR078") (unit 1))))
 	)
-	(no_connect (at 175.26 119.38) (uuid "8c3d5ab9-6d0e-57ec-980d-98e3350c518f"))
-	(wire (pts (xy 175.26 124.46) (xy 167.64 124.46)) (stroke (width 0) (type default)) (uuid "2a151b06-2f0c-5cc9-91e5-88fb3f36ae78"))
-	(global_label "I2S_MCLK" (shape output) (at 167.64 124.46 180) (effects (font (size 1.27 1.27)) (justify right)) (uuid "a31d211f-ee6c-553f-aa14-3f08451cae3c") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
-	(wire (pts (xy 175.26 129.54) (xy 167.64 129.54)) (stroke (width 0) (type default)) (uuid "3a8ed7ca-6871-5681-aeed-467a36837b75"))
-	(global_label "DIAG_1K" (shape output) (at 167.64 129.54 180) (effects (font (size 1.27 1.27)) (justify right)) (uuid "cfd9b435-9428-58f8-af4f-30c87713213b") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
-	(wire (pts (xy 175.26 139.7) (xy 167.64 139.7)) (stroke (width 0) (type default)) (uuid "f89ed80f-775d-55d4-a4c6-20d2d4e24e97"))
-	(global_label "I2C_SCL" (shape output) (at 167.64 139.7 180) (effects (font (size 1.27 1.27)) (justify right)) (uuid "7550cfc4-7659-561d-9be5-dd288783b45b") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
-	(wire (pts (xy 175.26 144.78) (xy 167.64 144.78)) (stroke (width 0) (type default)) (uuid "8e3e2cce-c71d-5ec1-a662-b70941e0e2ac"))
-	(global_label "I2C_SDA" (shape bidirectional) (at 167.64 144.78 180) (effects (font (size 1.27 1.27)) (justify right)) (uuid "c10cec3b-0ac1-593e-bd49-4c7514464b9c") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
-	(wire (pts (xy 175.26 134.62) (xy 142.24 134.62)) (stroke (width 0) (type default)) (uuid "23de5042-6dc8-579f-b510-bdc31b2ea933"))
-	(wire (pts (xy 142.24 134.62) (xy 142.24 129.54)) (stroke (width 0) (type default)) (uuid "57aa879a-63a8-5a2d-98cd-780243de7ec9"))
+	(wire (pts (xy 175.26 119.38) (xy 142.24 119.38)) (stroke (width 0) (type default)) (uuid "5dd43ad7-396e-5373-8d96-bfdfdade28bd"))
+	(wire (pts (xy 142.24 119.38) (xy 142.24 121.92)) (stroke (width 0) (type default)) (uuid "c4593f3c-209d-59c3-86a1-fa28d880c8cc"))
+	(label "3V3_ESP" (at 157.48 119.38 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "f233b80e-e864-56bc-b94e-56f6ae6eda5b"))
+	(wire (pts (xy 175.26 124.46) (xy 167.64 124.46)) (stroke (width 0) (type default)) (uuid "268d1db6-0ce7-54d5-a6bd-399d2f531e81"))
+	(global_label "I2S_MCLK" (shape output) (at 167.64 124.46 180) (effects (font (size 1.27 1.27)) (justify right)) (uuid "8199a86f-6ed4-5a0a-8d3b-3bd9947ced28") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(wire (pts (xy 175.26 129.54) (xy 167.64 129.54)) (stroke (width 0) (type default)) (uuid "e9cb9fb9-4c4f-5000-ac64-72ea160e4b2c"))
+	(global_label "DIAG_1K" (shape output) (at 167.64 129.54 180) (effects (font (size 1.27 1.27)) (justify right)) (uuid "bdad194c-aa51-54d6-be0c-1cd09e22e9cb") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(wire (pts (xy 175.26 139.7) (xy 167.64 139.7)) (stroke (width 0) (type default)) (uuid "12750135-9d87-572a-9057-81b97bed2be1"))
+	(global_label "I2C_SCL" (shape output) (at 167.64 139.7 180) (effects (font (size 1.27 1.27)) (justify right)) (uuid "b7b3efbb-b17c-547b-b34b-1b0540cfa695") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(wire (pts (xy 175.26 144.78) (xy 167.64 144.78)) (stroke (width 0) (type default)) (uuid "e0f89a51-06d7-54ce-a4a0-4e350aa1d274"))
+	(global_label "I2C_SDA" (shape bidirectional) (at 167.64 144.78 180) (effects (font (size 1.27 1.27)) (justify right)) (uuid "2d23eef4-e474-59f5-bbc7-b6d131cc5604") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(wire (pts (xy 175.26 134.62) (xy 142.24 134.62)) (stroke (width 0) (type default)) (uuid "57aa879a-63a8-5a2d-98cd-780243de7ec9"))
+	(wire (pts (xy 142.24 134.62) (xy 142.24 129.54)) (stroke (width 0) (type default)) (uuid "bc67e04b-b102-5fa6-bad1-115993e7f7cd"))
 	(symbol (lib_id "Device:R") (at 142.24 125.73 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "84a5ff4c-5b02-5fb3-bb09-a2e8e51fdc17")
 	(property "Reference" "R38" (at 145.715 124.46 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 	(property "Value" "10k" (at 145.715 127 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
@@ -1536,25 +1558,16 @@
 	(pin "2" (uuid "d286b734-4e85-5f1c-b0f0-2b1af7d49cc2"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "R38") (unit 1))))
 	)
-	(symbol (lib_id "TechBIT_v2:3V3_P") (at 142.24 121.92 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "bbb1be24-4b30-5bdd-922c-5af16d3903bd")
-	(property "Reference" "#PWR080" (at 142.24 125.73 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Value" "3V3_P" (at 142.24 118.364 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
-	(property "Footprint" "" (at 142.24 121.92 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Datasheet" "" (at 142.24 121.92 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(property "Description" "Power symbol creates a global label with name \"3V3_P\"" (at 142.24 121.92 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
-	(pin "1" (uuid "e08c19e3-9988-5ab9-bdca-2753f1c9aae2"))
-	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "#PWR080") (unit 1))))
-	)
-	(label "GPIO2" (at 157.48 134.62 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "523e61d1-5eb5-5cb1-9ef3-588760ef3026"))
-	(wire (pts (xy 205.74 109.22) (xy 213.36 109.22)) (stroke (width 0) (type default)) (uuid "40374191-79e8-5651-b5c8-abeb1279cf1f"))
-	(global_label "I2S_DIN" (shape input) (at 213.36 109.22 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "a2fd9a39-2d08-52dc-845a-4a1d28055ef9") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
-	(wire (pts (xy 205.74 114.3) (xy 213.36 114.3)) (stroke (width 0) (type default)) (uuid "00745bcb-99b3-5aa1-8e03-cf77cbc93f90"))
-	(global_label "I2S_BCK" (shape output) (at 213.36 114.3 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "e6505307-8cb8-5b46-ab39-dfd1e1bf2d68") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
-	(wire (pts (xy 205.74 119.38) (xy 213.36 119.38)) (stroke (width 0) (type default)) (uuid "24c93714-12ee-5499-87e8-eb6f74cae341"))
-	(global_label "I2S_LRCK" (shape output) (at 213.36 119.38 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "a820c82f-e0cf-59f7-ac07-fb7939805ed6") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
-	(no_connect (at 205.74 124.46) (uuid "2017c152-d2e1-5690-b481-b78bf954b264"))
-	(wire (pts (xy 205.74 129.54) (xy 226.06 129.54)) (stroke (width 0) (type default)) (uuid "404eb63c-89e9-56ee-8ddc-1689de6d0a44"))
-	(label "BOOT" (at 210.82 129.54 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "c16ee15f-2c59-5b88-b470-fd4b85dfdbbf"))
+	(label "GPIO2" (at 157.48 134.62 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "14fbf189-bb90-581d-95fa-9b37ec4ba779"))
+	(wire (pts (xy 205.74 109.22) (xy 213.36 109.22)) (stroke (width 0) (type default)) (uuid "385bb69d-9698-5ad2-8c56-ddb56e1766d6"))
+	(global_label "I2S_DIN" (shape input) (at 213.36 109.22 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "7fdf1b29-7f62-5c4c-a37d-b96af7d8cf63") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(wire (pts (xy 205.74 114.3) (xy 213.36 114.3)) (stroke (width 0) (type default)) (uuid "af5be028-d7c1-5542-84b4-de3ddcfe5795"))
+	(global_label "I2S_BCK" (shape output) (at 213.36 114.3 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "0e0eeaf4-89ca-53ec-b2f5-7d0195615b70") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(wire (pts (xy 205.74 119.38) (xy 213.36 119.38)) (stroke (width 0) (type default)) (uuid "968b6ad6-b0cf-5bf1-9bad-6d9b583689fd"))
+	(global_label "I2S_LRCK" (shape output) (at 213.36 119.38 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "1927c435-7351-598f-8aa7-811c318da9de") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(no_connect (at 205.74 124.46) (uuid "3c83e9f2-f197-5cda-a003-d9fece031820"))
+	(wire (pts (xy 205.74 129.54) (xy 226.06 129.54)) (stroke (width 0) (type default)) (uuid "0cd6594d-9f2a-5df6-8039-e37a771f8e98"))
+	(label "BOOT" (at 210.82 129.54 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "e1b5f2d5-9d51-5ca6-862f-9a671a805eb5"))
 	(symbol (lib_id "Connector:TestPoint") (at 226.06 129.54 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "8d25d4e6-fab8-5990-a440-fe4a22b5aa32")
 	(property "Reference" "TP13" (at 226.06 124.94 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 	(property "Value" "BOOT" (at 226.06 124.46 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
@@ -1564,13 +1577,13 @@
 	(pin "1" (uuid "72092d71-6a62-57b7-b12f-a3e646236867"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "TP13") (unit 1))))
 	)
-	(no_connect (at 205.74 134.62) (uuid "e34ea501-c036-52bf-b377-9324fd1b625b"))
-	(wire (pts (xy 205.74 139.7) (xy 213.36 139.7)) (stroke (width 0) (type default)) (uuid "40307f3a-7ab4-5aac-8191-9035332eea9e"))
-	(global_label "CAN_RX" (shape input) (at 213.36 139.7 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "b1c7e810-b9e6-5034-ac95-bbfdfcae30d5") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
-	(wire (pts (xy 205.74 144.78) (xy 213.36 144.78)) (stroke (width 0) (type default)) (uuid "b5d5c810-0ca5-5823-bdec-009c726f6a1e"))
-	(global_label "CAN_TX" (shape output) (at 213.36 144.78 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "56a474c8-cf7a-5e31-85cf-e6fac2249fc8") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
-	(text "GPIO8 - світлодіод на модулі, GPIO9 - кнопка BOOT на модулі.\nGPIO10 - резерв. GPIO2 - резерв із підтяжкою 10 кОм.\nВивід 3V3 модуля нікуди не підключений: периферію живить 3V3_P.\nD10 і D11 - зустрічні діоди між 5V_MOD і виводом 5V модуля (це ж VBUS роз'єму USB):\n  лише 24 В: 5V_MOD 5,0 В -> D10 -> ESP 4,7 В;\n  лише USB: VBUS 5,0 В -> D11 -> 5V_MOD 4,7 В, працює вся плата, D4 не пускає струм у понижувач;\n  USB і 24 В разом: з обох боків ~5,0 В, обидва діоди закриті, струм у порт комп'ютера не йде.\nВиняток: вимкнений комп'ютер або хаб бачить на VBUS ~4,7 В від плати." (exclude_from_sim no) (at 76.2 172.72 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "99faf195-6625-5d25-a3c1-06e4fd90006c"))
-	(text "ТЕСТ-ПАДИ I2S" (exclude_from_sim no) (at 254 76.2 0) (effects (font (size 2.2 2.2) (bold yes)) (justify left bottom)) (uuid "627cd34a-a678-5d27-97a1-294607c71927"))
+	(wire (pts (xy 205.74 134.62) (xy 213.36 134.62)) (stroke (width 0) (type default)) (uuid "40307f3a-7ab4-5aac-8191-9035332eea9e"))
+	(global_label "CAN_TX" (shape output) (at 213.36 134.62 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "b1c7e810-b9e6-5034-ac95-bbfdfcae30d5") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(wire (pts (xy 205.74 139.7) (xy 213.36 139.7)) (stroke (width 0) (type default)) (uuid "b5d5c810-0ca5-5823-bdec-009c726f6a1e"))
+	(global_label "CAN_RX" (shape input) (at 213.36 139.7 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "56a474c8-cf7a-5e31-85cf-e6fac2249fc8") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(no_connect (at 205.74 144.78) (uuid "6c3803dc-6ac9-53b2-9192-bd857a1a1343"))
+	(text "GPIO8 - світлодіод на модулі, GPIO9 - кнопка BOOT на модулі.\nGPIO10 - CAN_TX (тихий при старті, на відміну від GPIO21/U0TXD із boot-логом ROM).\nGPIO21 - резерв. GPIO2 - резерв із підтяжкою 10 кОм до 3V3_ESP (вивід 3V3 модуля).\nВивід 3V3 модуля не живить периферію (для цього є 3V3_P).\nJ7 - перемичка 2,54 мм між 5V_MOD і виводом 5V модуля (це ж VBUS роз'єму USB):\n  лише 24 В або лише USB: перемичка замкнута, падіння на діодах немає (на USB 5V_MOD >= 4,8 В);\n  USB і 24 В одночасно на столі: перемичку зняти - повна ізоляція порту ПК від плати.\nJP3 - пади під пайку паралельно J7. На вузлі, що їде на машину, JP3 запаяти, а ковпачок J7 зняти:\n  з'єднання не залежить від ковпачка, який може злетіти від вібрації. На столі JP3 розімкнена." (exclude_from_sim no) (at 76.2 172.72 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "627cd34a-a678-5d27-97a1-294607c71927"))
+	(text "ТЕСТ-ПАДИ I2S" (exclude_from_sim no) (at 254 76.2 0) (effects (font (size 2.2 2.2) (bold yes)) (justify left bottom)) (uuid "d06aaf64-887d-5ca5-8d4d-20769d2ec3fa"))
 	(symbol (lib_id "Connector:TestPoint") (at 261.62 96.52 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "ef563ae2-dfb3-5f90-b8f4-7762e4b491fe")
 	(property "Reference" "TP8" (at 261.62 91.92 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 	(property "Value" "I2S_BCK" (at 261.62 91.44 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
@@ -1580,8 +1593,8 @@
 	(pin "1" (uuid "a8dc583b-9af1-5acf-ba05-d45f62b031a9"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "TP8") (unit 1))))
 	)
-	(wire (pts (xy 261.62 96.52) (xy 271.78 96.52)) (stroke (width 0) (type default)) (uuid "b569e549-377e-5401-8e9b-e25344a53a4c"))
-	(global_label "I2S_BCK" (shape passive) (at 271.78 96.52 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "24786f8e-57e7-58e3-be60-32d5caf415bf") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(wire (pts (xy 261.62 96.52) (xy 271.78 96.52)) (stroke (width 0) (type default)) (uuid "701fa09e-1d00-5734-b131-49062b58f5a5"))
+	(global_label "I2S_BCK" (shape passive) (at 271.78 96.52 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "cdeaf0d5-b467-54a3-b689-78a76e431a8b") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
 	(symbol (lib_id "Connector:TestPoint") (at 261.62 109.22 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "57ba28fd-6893-5772-bb05-b23b2149ffbd")
 	(property "Reference" "TP9" (at 261.62 104.62 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 	(property "Value" "I2S_LRCK" (at 261.62 104.14 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
@@ -1591,8 +1604,8 @@
 	(pin "1" (uuid "16a15c28-ac9b-56e8-b08b-2155237a5d1c"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "TP9") (unit 1))))
 	)
-	(wire (pts (xy 261.62 109.22) (xy 271.78 109.22)) (stroke (width 0) (type default)) (uuid "90baaec0-3299-564f-b81a-1ddbb7cb4b74"))
-	(global_label "I2S_LRCK" (shape passive) (at 271.78 109.22 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "7dc06cbd-138d-5618-a570-baf020f3e607") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(wire (pts (xy 261.62 109.22) (xy 271.78 109.22)) (stroke (width 0) (type default)) (uuid "dc975e4c-b402-51b9-9fe0-84a895229745"))
+	(global_label "I2S_LRCK" (shape passive) (at 271.78 109.22 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "2d499045-a6d0-5a65-811b-a1b1afa41c5a") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
 	(symbol (lib_id "Connector:TestPoint") (at 261.62 121.92 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "96f54c76-e340-5688-8e75-1915036d5639")
 	(property "Reference" "TP10" (at 261.62 117.32 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 	(property "Value" "I2S_DIN" (at 261.62 116.84 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
@@ -1602,9 +1615,9 @@
 	(pin "1" (uuid "0ca9a434-aad2-51c4-b518-12f861627a6b"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "TP10") (unit 1))))
 	)
-	(wire (pts (xy 261.62 121.92) (xy 271.78 121.92)) (stroke (width 0) (type default)) (uuid "dd8b26b8-0d9b-506c-a039-9500555dcda3"))
-	(global_label "I2S_DIN" (shape passive) (at 271.78 121.92 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "56227eda-4530-547e-b10d-7a0baf009fa0") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
-	(text "КРІПЛЕННЯ ПЛАТИ: 4 отвори M3" (exclude_from_sim no) (at 254 147.32 0) (effects (font (size 2.2 2.2) (bold yes)) (justify left bottom)) (uuid "f25608e8-8789-55db-a16d-fa5c7e82b660"))
+	(wire (pts (xy 261.62 121.92) (xy 271.78 121.92)) (stroke (width 0) (type default)) (uuid "79773205-db97-5734-925a-d85c69f5dbdf"))
+	(global_label "I2S_DIN" (shape passive) (at 271.78 121.92 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "ae678df2-5e89-5684-a00d-49cb39f55929") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(text "КРІПЛЕННЯ ПЛАТИ: 4 отвори M3" (exclude_from_sim no) (at 254 147.32 0) (effects (font (size 2.2 2.2) (bold yes)) (justify left bottom)) (uuid "38296b6e-dbe2-50ae-844e-c98a360a0955"))
 	(symbol (lib_id "Mechanical:MountingHole") (at 261.62 165.1 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "b3b10750-a1f9-57ed-a42a-530e1a0aaaa0")
 	(property "Reference" "H1" (at 261.62 160.02 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 	(property "Value" "M3" (at 261.62 161.925 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
@@ -1637,8 +1650,8 @@
 	(property "Description" "Mounting Hole without connection" (at 307.34 165.1 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "H4") (unit 1))))
 	)
-	(junction (at 137.16 109.22) (diameter 0) (color 0 0 0 0) (uuid "ffc76fe4-8ad2-5ffa-9513-c47f222fecef"))
-	(junction (at 154.94 109.22) (diameter 0) (color 0 0 0 0) (uuid "d90f2c35-b256-505f-b51a-21b34ba56331"))
+	(junction (at 137.16 106.68) (diameter 0) (color 0 0 0 0) (uuid "25e01c91-1b59-5d87-ba98-b655afac7b4d"))
+	(junction (at 162.56 109.22) (diameter 0) (color 0 0 0 0) (uuid "8b61a438-562f-5849-b627-cfda9c527133"))
 	(junction (at 167.64 109.22) (diameter 0) (color 0 0 0 0) (uuid "91da8eab-2bb6-5b83-8511-0ef80969eeb3"))
 	(embedded_fonts no)
 )
