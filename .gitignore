@@ -29,3 +29,8 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .venv/
+
+# Freerouting
+*.dsn
+*.ses
+freerouting.log

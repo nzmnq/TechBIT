@@ -455,7 +455,7 @@ class Sheet:
         mir = f" (mirror {mirror})" if mirror else ""
         hide_ref = " (hide yes)" if power else ""
         hide_val = " (hide yes)" if hide_value else ""
-        inbom = "no" if power else "yes"
+        inbom = "no" if power or ref.startswith(("TP", "H", "NT", "JP")) else "yes"
         s = [f'(symbol (lib_id "{lib_id}") (at {x:g} {y:g} {rot}){mir} (unit {unit}) '
              f'(exclude_from_sim no) (in_bom {inbom}) (on_board yes) (dnp {"yes" if dnp else "no"}) '
              f'(uuid "{uid(f"{self.key}:sym:{ref}:{unit}")}")',
