@@ -1,0 +1,1310 @@
+(kicad_sch
+	(version 20260306)
+	(generator "techbit_gen")
+	(generator_version "10.0")
+	(uuid "d5b0ed09-a41e-5028-a6c8-08c36a0e8fea")
+	(paper "A3")
+	(title_block (title "Контролер ESP32-C3 Super Mini, тест-пади, кріплення") (date "2026-12-09") (rev "A") (company "TechBIT") (comment 1 "Осьовий вузол v2 - тестовий варіант для збору даних"))
+	(lib_symbols
+		(symbol "TechBIT_v2:ESP32-C3_SuperMini"
+			(exclude_from_sim no)
+			(in_bom yes)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "U"
+				(at -12.7 21.59 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+					(justify left)
+				)
+			)
+			(property "Value" "ESP32-C3_SuperMini"
+				(at -12.7 -21.59 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+					(justify left)
+				)
+			)
+			(property "Footprint" "TechBIT_v2:ESP32-C3_SuperMini"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Datasheet" "~"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" "ESP32-C3 Super Mini module (USB-C, LDO, LED on GPIO8, BOOT on GPIO9)"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "ESP32-C3_SuperMini_0_1"
+				(rectangle
+					(start -12.7 20.32)
+					(end 12.7 -20.32)
+					(stroke
+						(width 0.254)
+						(type default)
+					)
+					(fill
+						(type background)
+					)
+				)
+			)
+			(symbol "ESP32-C3_SuperMini_1_1"
+				(pin power_in line
+					(at -15.24 17.78 0)
+					(length 2.54)
+					(name "5V"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "16"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin power_in line
+					(at -15.24 12.700000000000001 0)
+					(length 2.54)
+					(name "GND"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "15"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin power_out line
+					(at -15.24 7.620000000000001 0)
+					(length 2.54)
+					(name "3V3"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "14"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin bidirectional line
+					(at -15.24 2.540000000000001 0)
+					(length 2.54)
+					(name "GPIO4"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "13"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin bidirectional line
+					(at -15.24 -2.539999999999999 0)
+					(length 2.54)
+					(name "GPIO3"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "12"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin bidirectional line
+					(at -15.24 -7.619999999999997 0)
+					(length 2.54)
+					(name "GPIO2"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "11"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin bidirectional line
+					(at -15.24 -12.7 0)
+					(length 2.54)
+					(name "GPIO1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "10"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin bidirectional line
+					(at -15.24 -17.78 0)
+					(length 2.54)
+					(name "GPIO0"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "9"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin bidirectional line
+					(at 15.24 17.78 180)
+					(length 2.54)
+					(name "GPIO5"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin bidirectional line
+					(at 15.24 12.700000000000001 180)
+					(length 2.54)
+					(name "GPIO6"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "2"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin bidirectional line
+					(at 15.24 7.620000000000001 180)
+					(length 2.54)
+					(name "GPIO7"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "3"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin bidirectional line
+					(at 15.24 2.540000000000001 180)
+					(length 2.54)
+					(name "GPIO8/LED"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "4"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin bidirectional line
+					(at 15.24 -2.539999999999999 180)
+					(length 2.54)
+					(name "GPIO9/BOOT"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "5"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin bidirectional line
+					(at 15.24 -7.619999999999997 180)
+					(length 2.54)
+					(name "GPIO10"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "6"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin bidirectional line
+					(at 15.24 -12.7 180)
+					(length 2.54)
+					(name "GPIO20"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "7"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin bidirectional line
+					(at 15.24 -17.78 180)
+					(length 2.54)
+					(name "GPIO21"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "8"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
+		(symbol "TechBIT_v2:5V_MOD"
+			(power global)
+			(pin_numbers
+				(hide yes)
+			)
+			(pin_names
+				(offset 0)
+				(hide yes)
+			)
+			(exclude_from_sim no)
+			(in_bom yes)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "#PWR"
+				(at 0 -3.81 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "5V_MOD"
+				(at 0 3.556 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Footprint" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Datasheet" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" "Power symbol creates a global label with name \"5V_MOD\""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_keywords" "global power"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "5V_MOD_0_1"
+				(polyline
+					(pts
+						(xy -0.762 1.27)
+						(xy 0 2.54)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 0 2.54)
+						(xy 0.762 1.27)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 0 0)
+						(xy 0 2.54)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+			)
+			(symbol "5V_MOD_1_1"
+				(pin power_in line
+					(at 0 0 90)
+					(length 0)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
+		(symbol "power:GND"
+			(power global)
+			(pin_numbers
+				(hide yes)
+			)
+			(pin_names
+				(offset 0)
+				(hide yes)
+			)
+			(exclude_from_sim no)
+			(in_bom yes)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "#PWR"
+				(at 0 -6.35 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "GND"
+				(at 0 -3.81 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Footprint" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Datasheet" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" "Power symbol creates a global label with name \"GND\" , ground"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_keywords" "global power"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "GND_0_1"
+				(polyline
+					(pts
+						(xy 0 0)
+						(xy 0 -1.27)
+						(xy 1.27 -1.27)
+						(xy 0 -2.54)
+						(xy -1.27 -1.27)
+						(xy 0 -1.27)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+			)
+			(symbol "GND_1_1"
+				(pin power_in line
+					(at 0 0 270)
+					(length 0)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
+		(symbol "Device:R"
+			(pin_numbers
+				(hide yes)
+			)
+			(pin_names
+				(offset 0)
+			)
+			(exclude_from_sim no)
+			(in_bom yes)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "R"
+				(at 2.032 0 90)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "R"
+				(at 0 0 90)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Footprint" ""
+				(at -1.778 0 90)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Datasheet" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" "Resistor"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_keywords" "R res resistor"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_fp_filters" "R_*"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "R_0_1"
+				(rectangle
+					(start -1.016 -2.54)
+					(end 1.016 2.54)
+					(stroke
+						(width 0.254)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+			)
+			(symbol "R_1_1"
+				(pin passive line
+					(at 0 3.81 270)
+					(length 1.27)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin passive line
+					(at 0 -3.81 90)
+					(length 1.27)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "2"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
+		(symbol "TechBIT_v2:3V3_P"
+			(power global)
+			(pin_numbers
+				(hide yes)
+			)
+			(pin_names
+				(offset 0)
+				(hide yes)
+			)
+			(exclude_from_sim no)
+			(in_bom yes)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "#PWR"
+				(at 0 -3.81 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "3V3_P"
+				(at 0 3.556 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Footprint" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Datasheet" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" "Power symbol creates a global label with name \"3V3_P\""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_keywords" "global power"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "3V3_P_0_1"
+				(polyline
+					(pts
+						(xy -0.762 1.27)
+						(xy 0 2.54)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 0 2.54)
+						(xy 0.762 1.27)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 0 0)
+						(xy 0 2.54)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+			)
+			(symbol "3V3_P_1_1"
+				(pin power_in line
+					(at 0 0 90)
+					(length 0)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
+		(symbol "Connector:TestPoint"
+			(pin_numbers
+				(hide yes)
+			)
+			(pin_names
+				(offset 0.762)
+				(hide yes)
+			)
+			(exclude_from_sim no)
+			(in_bom yes)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "TP"
+				(at 0 6.858 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "TestPoint"
+				(at 0 5.08 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Footprint" ""
+				(at 5.08 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Datasheet" ""
+				(at 5.08 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" "test point"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_keywords" "test point tp"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_fp_filters" "Pin* Test*"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "TestPoint_0_1"
+				(circle
+					(center 0 3.302)
+					(radius 0.762)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+			)
+			(symbol "TestPoint_1_1"
+				(pin passive line
+					(at 0 0 90)
+					(length 2.54)
+					(name "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
+		(symbol "Mechanical:MountingHole"
+			(pin_names
+				(offset 1.016)
+			)
+			(exclude_from_sim no)
+			(in_bom no)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "H"
+				(at 0 5.08 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "MountingHole"
+				(at 0 3.175 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Footprint" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Datasheet" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" "Mounting Hole without connection"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_keywords" "mounting hole"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_fp_filters" "MountingHole*"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "MountingHole_0_1"
+				(circle
+					(center 0 0)
+					(radius 1.27)
+					(stroke
+						(width 1.27)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
+	)
+	(text "ESP32-C3 SUPER MINI (єдиний готовий модуль на платі)" (exclude_from_sim no) (at 25.4 38.1 0) (effects (font (size 2.2 2.2) (bold yes)) (justify left bottom)) (uuid "d7ef381f-3197-5e19-917d-eb2f3b569d31"))
+	(symbol (lib_id "TechBIT_v2:ESP32-C3_SuperMini") (at 190.5 127 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "c379ad6b-5239-5f86-a9c8-f760d82b25b3")
+	(property "Reference" "U7" (at 177.8 105.41 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27)) (justify left)))
+	(property "Value" "ESP32-C3_SuperMini" (at 177.8 148.59 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27)) (justify left)))
+	(property "Footprint" "TechBIT_v2:ESP32-C3_SuperMini" (at 190.5 127 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Datasheet" "~" (at 190.5 127 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "ESP32-C3 Super Mini module (USB-C, LDO, LED on GPIO8, BOOT on GPIO9)" (at 190.5 127 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(pin "16" (uuid "f730a97b-5e54-5584-a21f-dba25534f3b6"))
+	(pin "15" (uuid "d7bc94ff-73ed-559f-b63b-0782b5f99bfc"))
+	(pin "14" (uuid "eabfb703-7cfa-5339-bb1c-a538d500ee1c"))
+	(pin "13" (uuid "10f4be20-fc0e-5fca-8735-eb6fd4311c5e"))
+	(pin "12" (uuid "34e16053-ead7-5d6b-b66d-7a6a2b043b76"))
+	(pin "11" (uuid "f460827e-555e-5a82-a462-64cbf0941e32"))
+	(pin "10" (uuid "a069f3dc-b01e-5562-9bbb-852af4736f02"))
+	(pin "9" (uuid "bf23c253-b653-5a8f-8072-defa978df4c7"))
+	(pin "1" (uuid "91e2c039-89d9-5775-80e5-512bbf6f0c65"))
+	(pin "2" (uuid "adc4eb67-4a3f-5d89-976a-74c9a7cdf78a"))
+	(pin "3" (uuid "a0cc9e45-ba82-5b4f-ab7b-a5d83ee8127e"))
+	(pin "4" (uuid "a3e8b63d-5b18-5bd4-a483-2bb0be47db7d"))
+	(pin "5" (uuid "9c616130-298c-58ca-a8f6-96d1d0c29eac"))
+	(pin "6" (uuid "b7f7e02c-f66c-5a32-b0cf-74418c780ef7"))
+	(pin "7" (uuid "1e1f4e29-afaa-56d0-9891-09d921ae369b"))
+	(pin "8" (uuid "1f62c3a1-5761-584c-a46d-c39176aa0662"))
+	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "U7") (unit 1))))
+	)
+	(wire (pts (xy 175.26 109.22) (xy 162.56 109.22)) (stroke (width 0) (type default)) (uuid "ce3c1e12-1691-58fd-b7d9-fed26ef08175"))
+	(symbol (lib_id "TechBIT_v2:5V_MOD") (at 162.56 109.22 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "ba416db5-395e-5462-b0df-52ba533bda6a")
+	(property "Reference" "#PWR078" (at 162.56 113.03 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Value" "5V_MOD" (at 162.56 105.664 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Footprint" "" (at 162.56 109.22 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Datasheet" "" (at 162.56 109.22 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "Power symbol creates a global label with name \"5V_MOD\"" (at 162.56 109.22 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(pin "1" (uuid "164cb88e-eb74-5795-bd01-5a0fde169634"))
+	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "#PWR078") (unit 1))))
+	)
+	(wire (pts (xy 175.26 114.3) (xy 152.4 114.3)) (stroke (width 0) (type default)) (uuid "d767d315-c156-53e3-a4cb-26746db71b55"))
+	(symbol (lib_id "power:GND") (at 152.4 114.3 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "e6fe8459-d54d-548d-b02e-8c6b8e8a7189")
+	(property "Reference" "#PWR079" (at 152.4 120.65 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Value" "GND" (at 152.4 118.11 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Footprint" "" (at 152.4 114.3 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Datasheet" "" (at 152.4 114.3 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "Power symbol creates a global label with name \"GND\" , ground" (at 152.4 114.3 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(pin "1" (uuid "eb9ac559-31f6-5c59-8b5a-3547a66bafc1"))
+	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "#PWR079") (unit 1))))
+	)
+	(no_connect (at 175.26 119.38) (uuid "3886df4b-ca63-53fd-bb27-afa8eb314b9f"))
+	(wire (pts (xy 175.26 124.46) (xy 167.64 124.46)) (stroke (width 0) (type default)) (uuid "b3a91cf4-2ba0-5b05-b9b4-07508310810c"))
+	(global_label "I2S_MCLK" (shape output) (at 167.64 124.46 180) (effects (font (size 1.27 1.27)) (justify right)) (uuid "3b1702d3-5449-5bf3-a6c5-e06ddb133c65") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(wire (pts (xy 175.26 129.54) (xy 167.64 129.54)) (stroke (width 0) (type default)) (uuid "b511f5ac-a874-5891-a319-2a3859a7d1c9"))
+	(global_label "DIAG_1K" (shape output) (at 167.64 129.54 180) (effects (font (size 1.27 1.27)) (justify right)) (uuid "466ff70b-6452-557c-bf2c-9f90b1e78ef0") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(wire (pts (xy 175.26 139.7) (xy 167.64 139.7)) (stroke (width 0) (type default)) (uuid "6bd1165e-4e3b-5a1c-a54d-6d6a9e1e94f3"))
+	(global_label "I2C_SCL" (shape output) (at 167.64 139.7 180) (effects (font (size 1.27 1.27)) (justify right)) (uuid "f8505aca-f7c7-54de-becb-8459eeecfd21") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(wire (pts (xy 175.26 144.78) (xy 167.64 144.78)) (stroke (width 0) (type default)) (uuid "c4593f3c-209d-59c3-86a1-fa28d880c8cc"))
+	(global_label "I2C_SDA" (shape bidirectional) (at 167.64 144.78 180) (effects (font (size 1.27 1.27)) (justify right)) (uuid "495ee060-f413-543f-81d2-c5e8f3598c31") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(wire (pts (xy 175.26 134.62) (xy 142.24 134.62)) (stroke (width 0) (type default)) (uuid "268d1db6-0ce7-54d5-a6bd-399d2f531e81"))
+	(wire (pts (xy 142.24 134.62) (xy 142.24 129.54)) (stroke (width 0) (type default)) (uuid "3a8ed7ca-6871-5681-aeed-467a36837b75"))
+	(symbol (lib_id "Device:R") (at 142.24 125.73 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "84a5ff4c-5b02-5fb3-bb09-a2e8e51fdc17")
+	(property "Reference" "R38" (at 145.715 124.46 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Value" "10k" (at 145.715 127 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Footprint" "Resistor_SMD:R_0603_1608Metric" (at 142.24 125.73 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Datasheet" "" (at 142.24 125.73 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "Resistor" (at 142.24 125.73 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(pin "1" (uuid "6e36e904-1168-5f18-ad56-8b28be96777e"))
+	(pin "2" (uuid "d286b734-4e85-5f1c-b0f0-2b1af7d49cc2"))
+	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "R38") (unit 1))))
+	)
+	(symbol (lib_id "TechBIT_v2:3V3_P") (at 142.24 121.92 0) (unit 1) (exclude_from_sim no) (in_bom no) (on_board yes) (dnp no) (uuid "bbb1be24-4b30-5bdd-922c-5af16d3903bd")
+	(property "Reference" "#PWR080" (at 142.24 125.73 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Value" "3V3_P" (at 142.24 118.364 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Footprint" "" (at 142.24 121.92 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Datasheet" "" (at 142.24 121.92 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "Power symbol creates a global label with name \"3V3_P\"" (at 142.24 121.92 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(pin "1" (uuid "e08c19e3-9988-5ab9-bdca-2753f1c9aae2"))
+	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "#PWR080") (unit 1))))
+	)
+	(label "GPIO2" (at 157.48 134.62 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "e4f71c9f-a49d-536a-b179-697371315512"))
+	(wire (pts (xy 205.74 109.22) (xy 213.36 109.22)) (stroke (width 0) (type default)) (uuid "f89ed80f-775d-55d4-a4c6-20d2d4e24e97"))
+	(global_label "I2S_DIN" (shape input) (at 213.36 109.22 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "7550cfc4-7659-561d-9be5-dd288783b45b") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(wire (pts (xy 205.74 114.3) (xy 213.36 114.3)) (stroke (width 0) (type default)) (uuid "8e3e2cce-c71d-5ec1-a662-b70941e0e2ac"))
+	(global_label "I2S_BCK" (shape output) (at 213.36 114.3 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "c10cec3b-0ac1-593e-bd49-4c7514464b9c") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(wire (pts (xy 205.74 119.38) (xy 213.36 119.38)) (stroke (width 0) (type default)) (uuid "23de5042-6dc8-579f-b510-bdc31b2ea933"))
+	(global_label "I2S_LRCK" (shape output) (at 213.36 119.38 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "0501af44-1ac4-5457-bdfd-55adcb22ba0f") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(no_connect (at 205.74 124.46) (uuid "df449456-5b60-526b-9ba3-8e890a2b7f91"))
+	(wire (pts (xy 205.74 129.54) (xy 226.06 129.54)) (stroke (width 0) (type default)) (uuid "40374191-79e8-5651-b5c8-abeb1279cf1f"))
+	(label "BOOT" (at 210.82 129.54 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "ac17caf4-419b-5926-b9f9-0d29cd8d8916"))
+	(symbol (lib_id "Connector:TestPoint") (at 226.06 129.54 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "8d25d4e6-fab8-5990-a440-fe4a22b5aa32")
+	(property "Reference" "TP13" (at 226.06 124.94 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Value" "BOOT" (at 226.06 124.46 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Footprint" "TestPoint:TestPoint_Pad_D1.5mm" (at 226.06 129.54 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Datasheet" "" (at 226.06 129.54 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "test point" (at 226.06 129.54 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(pin "1" (uuid "72092d71-6a62-57b7-b12f-a3e646236867"))
+	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "TP13") (unit 1))))
+	)
+	(no_connect (at 205.74 134.62) (uuid "56a2d301-69e0-5a56-8dba-cc81cfe10274"))
+	(wire (pts (xy 205.74 139.7) (xy 213.36 139.7)) (stroke (width 0) (type default)) (uuid "af5be028-d7c1-5542-84b4-de3ddcfe5795"))
+	(global_label "CAN_RX" (shape input) (at 213.36 139.7 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "0e0eeaf4-89ca-53ec-b2f5-7d0195615b70") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(wire (pts (xy 205.74 144.78) (xy 213.36 144.78)) (stroke (width 0) (type default)) (uuid "968b6ad6-b0cf-5bf1-9bad-6d9b583689fd"))
+	(global_label "CAN_TX" (shape output) (at 213.36 144.78 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "1927c435-7351-598f-8aa7-811c318da9de") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(text "GPIO8 - світлодіод на модулі, GPIO9 - кнопка BOOT на модулі.\nGPIO10 - резерв. GPIO2 - резерв із підтяжкою 10 кОм.\nВивід 3V3 модуля нікуди не підключений: периферію живить 3V3_P.\nUSB-C модуля: прошивка й відновлення. Якщо в модулі немає діода між VBUS і 5V,\nне підключати USB і шину 24 В одночасно." (exclude_from_sim no) (at 127 162.56 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "74ad7d91-650d-5f9e-93dd-68bbd6bc28b0"))
+	(text "ТЕСТ-ПАДИ I2S" (exclude_from_sim no) (at 254 76.2 0) (effects (font (size 2.2 2.2) (bold yes)) (justify left bottom)) (uuid "4dc6dcec-07f1-562c-a136-12a4cd95b1a4"))
+	(symbol (lib_id "Connector:TestPoint") (at 261.62 96.52 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "ef563ae2-dfb3-5f90-b8f4-7762e4b491fe")
+	(property "Reference" "TP8" (at 261.62 91.92 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Value" "I2S_BCK" (at 261.62 91.44 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Footprint" "TestPoint:TestPoint_Pad_D1.5mm" (at 261.62 96.52 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Datasheet" "" (at 261.62 96.52 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "test point" (at 261.62 96.52 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(pin "1" (uuid "a8dc583b-9af1-5acf-ba05-d45f62b031a9"))
+	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "TP8") (unit 1))))
+	)
+	(wire (pts (xy 261.62 96.52) (xy 271.78 96.52)) (stroke (width 0) (type default)) (uuid "403bc54a-245c-5e8f-a5f4-5e27e0e7059c"))
+	(global_label "I2S_BCK" (shape passive) (at 271.78 96.52 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "9ad9811f-3b19-58dc-aa3c-b522e2d5f877") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(symbol (lib_id "Connector:TestPoint") (at 261.62 109.22 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "57ba28fd-6893-5772-bb05-b23b2149ffbd")
+	(property "Reference" "TP9" (at 261.62 104.62 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Value" "I2S_LRCK" (at 261.62 104.14 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Footprint" "TestPoint:TestPoint_Pad_D1.5mm" (at 261.62 109.22 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Datasheet" "" (at 261.62 109.22 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "test point" (at 261.62 109.22 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(pin "1" (uuid "16a15c28-ac9b-56e8-b08b-2155237a5d1c"))
+	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "TP9") (unit 1))))
+	)
+	(wire (pts (xy 261.62 109.22) (xy 271.78 109.22)) (stroke (width 0) (type default)) (uuid "467876d2-1745-5547-87a1-4d33bce1dfba"))
+	(global_label "I2S_LRCK" (shape passive) (at 271.78 109.22 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "012f6cbe-edd1-5103-b103-b2f371bd79f8") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(symbol (lib_id "Connector:TestPoint") (at 261.62 121.92 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "96f54c76-e340-5688-8e75-1915036d5639")
+	(property "Reference" "TP10" (at 261.62 117.32 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Value" "I2S_DIN" (at 261.62 116.84 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Footprint" "TestPoint:TestPoint_Pad_D1.5mm" (at 261.62 121.92 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Datasheet" "" (at 261.62 121.92 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "test point" (at 261.62 121.92 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(pin "1" (uuid "0ca9a434-aad2-51c4-b518-12f861627a6b"))
+	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "TP10") (unit 1))))
+	)
+	(wire (pts (xy 261.62 121.92) (xy 271.78 121.92)) (stroke (width 0) (type default)) (uuid "907e5517-ede9-5510-86d3-d345e80b5495"))
+	(global_label "I2S_DIN" (shape passive) (at 271.78 121.92 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "38fc8f72-b242-56c6-ae78-0fb8f94a1185") (property "Intersheetrefs" "${INTERSHEET_REFS}" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27)))))
+	(text "КРІПЛЕННЯ ПЛАТИ: 4 отвори M3" (exclude_from_sim no) (at 254 147.32 0) (effects (font (size 2.2 2.2) (bold yes)) (justify left bottom)) (uuid "627cd34a-a678-5d27-97a1-294607c71927"))
+	(symbol (lib_id "Mechanical:MountingHole") (at 261.62 165.1 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "b3b10750-a1f9-57ed-a42a-530e1a0aaaa0")
+	(property "Reference" "H1" (at 261.62 160.02 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Value" "M3" (at 261.62 161.925 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Footprint" "MountingHole:MountingHole_3.2mm_M3" (at 261.62 165.1 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Datasheet" "" (at 261.62 165.1 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "Mounting Hole without connection" (at 261.62 165.1 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "H1") (unit 1))))
+	)
+	(symbol (lib_id "Mechanical:MountingHole") (at 276.86 165.1 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "d9a290a7-1d57-50fa-b386-1650e55319f1")
+	(property "Reference" "H2" (at 276.86 160.02 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Value" "M3" (at 276.86 161.925 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Footprint" "MountingHole:MountingHole_3.2mm_M3" (at 276.86 165.1 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Datasheet" "" (at 276.86 165.1 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "Mounting Hole without connection" (at 276.86 165.1 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "H2") (unit 1))))
+	)
+	(symbol (lib_id "Mechanical:MountingHole") (at 292.1 165.1 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "8061ef18-f7c3-57eb-b2b8-66de941821df")
+	(property "Reference" "H3" (at 292.1 160.02 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Value" "M3" (at 292.1 161.925 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Footprint" "MountingHole:MountingHole_3.2mm_M3" (at 292.1 165.1 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Datasheet" "" (at 292.1 165.1 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "Mounting Hole without connection" (at 292.1 165.1 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "H3") (unit 1))))
+	)
+	(symbol (lib_id "Mechanical:MountingHole") (at 307.34 165.1 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "f8cc2a97-a755-5c23-8929-8362485527ad")
+	(property "Reference" "H4" (at 307.34 160.02 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Value" "M3" (at 307.34 161.925 0) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+	(property "Footprint" "MountingHole:MountingHole_3.2mm_M3" (at 307.34 165.1 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Datasheet" "" (at 307.34 165.1 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "Description" "Mounting Hole without connection" (at 307.34 165.1 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "H4") (unit 1))))
+	)
+	(embedded_fonts no)
+)
