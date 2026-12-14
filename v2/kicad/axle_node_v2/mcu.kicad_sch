@@ -1554,6 +1554,8 @@
 	(property "Footprint" "Resistor_SMD:R_0603_1608Metric" (at 142.24 125.73 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Datasheet" "" (at 142.24 125.73 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(property "Description" "Resistor" (at 142.24 125.73 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "LCSC" "C25804" (at 142.24 125.73 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
+	(property "MPN" "0603WAF1002T5E" (at 142.24 125.73 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))
 	(pin "1" (uuid "6e36e904-1168-5f18-ad56-8b28be96777e"))
 	(pin "2" (uuid "d286b734-4e85-5f1c-b0f0-2b1af7d49cc2"))
 	(instances (project "axle_node_v2" (path "/468b7692-703b-5386-9d4e-0d7a6a5f8c5a/1a537465-3575-5768-a755-0d98d132d8e8" (reference "R38") (unit 1))))

@@ -470,6 +470,9 @@ class Sheet:
             val = str(p[2]) if p else ""
             s.append(f'(property "{pname}" "{val}" (at {x:g} {y:g} 0) (show_name no) '
                      f'(do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))')
+        part = None if power else PARTS.get(value)
+        if part:
+            extra = dict(extra or {}, LCSC=part[0], MPN=part[1])
         for k, v in (extra or {}).items():
             s.append(f'(property "{k}" "{v}" (at {x:g} {y:g} 0) (show_name no) '
                      f'(do_not_autoplace no) (hide yes) (effects (font (size 1.27 1.27))))')
@@ -635,6 +638,52 @@ FB0603 = "Inductor_SMD:L_0603_1608Metric"
 FB0805 = "Inductor_SMD:L_0805_2012Metric"
 
 
+# Деталі для монтажу в JLCPCB: номінал у схемі -> (номер LCSC, тип виробника).
+# Наявність на складі JLCPCB перевірено 2026-12-09. Деталей THT (клемники, J7, модуль U7) тут немає.
+PARTS = {
+    "4.7u/100V": ("C385986", "HMK325C7475KMHPE"),
+    "100n/100V": ("C28233", "CL21B104KCFNNNE"),
+    "100n": ("C14663", "CC0603KRX7R9BB104"),
+    "22u/10V": ("C12891", "CL31A226KAHNNNE"),
+    "10u/10V": ("C15850", "CL21A106KAYNNNE"),
+    "1u": ("C15849", "CL10A105KB8NNNC"),
+    "4.7n/100V": ("C12164", "0603B472K101NT"),
+    "100n C0G": ("C97946", "GRM31C5C1H104JA01L"),
+    "470p C0G": ("C62771", "CC0805JRNPO9BN471"),
+    "4.7n C0G": ("C85980", "GRM1885C1H472JA01D"),
+    "SS210": ("C14996", "SS210"),
+    "SMBJ36A": ("C114001", "SMBJ36A"),
+    "SS14": ("C2480", "SS14"),
+    "NUP2105L": ("C14486", "NUP2105LT1G"),
+    "PESD15VL1BA": ("C85378", "PESD15VL1BA,115"),
+    "BAV199": ("C40919", "BAV199,215"),
+    "300mA/60V": ("C2798025", "BSMD1812-030-60V"),
+    "600R/1A": ("C21519", "MPZ2012S601AT000"),
+    "600R": ("C1002", "GZ1608D601TF"),
+    "22u/1A": ("C48689556", "FXL0530-220-M"),
+    "100k": ("C25803", "0603WAF1003T5E"),
+    "30k 1%": ("C22984", "0603WAF3002T5E"),
+    "5.1k 1%": ("C23186", "0603WAF5101T5E"),
+    "10k": ("C25804", "0603WAF1002T5E"),
+    "10k 1%": ("C25804", "0603WAF1002T5E"),
+    "60.4R 1%": ("C57572", "1206W4F604JT5E"),
+    "0R": ("C21189", "0603WAF0000T5E"),
+    "1k": ("C21190", "0603WAF1001T5E"),
+    "10M": ("C26108", "0805W8F1005T5E"),
+    "1M": ("C22935", "0603WAF1004T5E"),
+    "33R": ("C23140", "0603WAF330JT5E"),
+    "100R": ("C22775", "0603WAF1000T5E"),
+    "4.7k": ("C23162", "0603WAF4701T5E"),
+    "2M": ("C22976", "0603WAF2004T5E"),
+    "LMR16006X": ("C87080", "LMR16006XDDCR"),
+    "AP2112K-3.3": ("C51118", "AP2112K-3.3TRG1"),
+    "TCAN1042HV": ("C127869", "TCAN1042HVDR"),
+    "MCP6022": ("C57639", "MCP6022T-I/SN"),
+    "PCM1808": ("C55513", "PCM1808PWR"),
+    "MCP9600": ("C220851", "MCP9600-E/MX"),
+}
+
+
 def PHX(n):
     return (f"Connector_Phoenix_MC:PhoenixContact_MC_1,5_{n}-GF-3.5_1x0{n}_P3.50mm_"
             f"Horizontal_ThreadedFlange")
@@ -681,7 +730,7 @@ def sheet_power():
     s.wire((130, 64), (148, 64))
     s.lab("SW", (141, 64))
     s.hang("Diode:SS210", "D3", "SS210", SMA, (144, 64))                    # катод угорі
-    p = s.ser(L, "L1", "22u/1A", "Inductor_SMD:L_Bourns_SRP5030T", (148, 64),
+    p = s.ser(L, "L1", "22u/1A", "Inductor_SMD:L_Changjiang_FXL0530", (148, 64),
               ref_at=(-3.2, -2.6), val_at=(4.2, -2.6))
     s.wire(p, (192, 64))
     s.lab("+5V3", (163, 64))
@@ -848,7 +897,7 @@ def afe_channel(s, Y, side, r):
     s.hang("Device:D_TVS", r["TVS"], "PESD15VL1BA", SOD323, (41, ys))
     p = s.ser(R, r["Rin"], "1k", R0603, (46, ys))
     s.wire(p, (56, ys))
-    p = s.ser(C, r["Cin"], "100n C0G", C0805, (56, ys))
+    p = s.ser(C, r["Cin"], "100n C0G", C1206, (56, ys))
     s.wire(p, (94, ys))
     s.lab(f"INN_{side}", (63, ys))
     # маловитоковий захист входу ОП

@@ -106,7 +106,12 @@ def load_netlist():
         sp = child(c, "sheetpath")
         ds = child(c, "datasheet")
         de = child(c, "description")
-        comps[ref] = dict(value=child(c, "value")[1], fp=child(c, "footprint")[1],
+        extra = {}
+        for f in (child(c, "fields") or [])[1:]:
+            fname = child(f, "name")[1]
+            if fname in ("LCSC", "MPN") and len(f) > 2:
+                extra[fname] = f[2]
+        comps[ref] = dict(value=child(c, "value")[1], fp=child(c, "footprint")[1], extra=extra,
                           sheet=child(sp, "tstamps")[1], uuid=child(c, "tstamps")[1],
                           datasheet=ds[1] if ds else "", description=de[1] if de else "")
     pad_net = {}
@@ -180,8 +185,8 @@ def table():
     put("R22", 42.3, 26.2, 0)
     put("R23", 45.6, 26.2, 0)
     put("R24", 48.9, 26.2, 0)
-    put("R30", 55.6, 33.4, 0)
-    put("R31", 55.6, 35.6, 0)
+    put("R30", 56.4, 33.4, 0)
+    put("R31", 56.4, 35.6, 0)
 
     # ---- аналоговий тракт (симетрично по центру x = 37,0, на F.Cu)
     put("D6", 14.8, 24.5, 0)                 # PESD15VL1BA біля KNOCK_L (подалі від TP14 і написів SIG/RET)
@@ -191,7 +196,7 @@ def table():
     put("C17", 35.3, 29.0, 0)
     put("C18", 38.7, 29.0, 0)
     for ref, x, y, rot in (
-        ("R11", 21.8, 33.6, 0), ("C19", 25.4, 33.6, 0),
+        ("R11", 20.9, 33.6, 0), ("C19", 25.0, 33.6, 0),
         ("C20", 30.0, 28.95, 0), ("R12", 30.0, 31.0, 0),
         ("D8",  29.5, 34.4, 0), ("R13", 29.4, 37.4, 0), ("R14", 25.8, 37.4, 0),
         ("R15", 33.4, 37.6, 270), ("C21", 31.2, 40.0, 270), ("C22", 29.0, 40.3, 270),
@@ -199,7 +204,7 @@ def table():
     ):
         put(ref, x, y, rot)
     for ref, x, y, rot in (
-        ("R17", 52.2, 33.6, 180), ("C24", 48.6, 33.6, 180),
+        ("R17", 53.1, 33.6, 180), ("C24", 49.0, 33.6, 180),
         ("C25", 44.0, 28.95, 180), ("R18", 44.0, 31.0, 180),
         ("D9",  44.5, 34.4, 180), ("R19", 44.6, 37.4, 180), ("R20", 48.2, 37.4, 180),
         ("R21", 40.6, 37.6, 270),  ("C26", 42.8, 40.0, 270),  ("C27", 45.0, 40.3, 270),
@@ -302,7 +307,7 @@ STITCH = [
     # повернення біля входу живлення, понижувача й LDO
     (9.8, 17.5), (18.0, 22.4), (24.5, 20.5), (35.5, 26.8), (50.8, 25.0),
     # біля AFE, PCM1808 і CAN (у т.ч. біля U5.5 DGND і J6.2 GND для повних термоспиць)
-    (27.5, 34.4), (46.5, 34.4), (35.7, 45.4), (37.65, 45.4), (33.5, 41.2), (40.5, 41.2),
+    (27.6, 34.4), (46.4, 34.4), (35.7, 45.4), (37.65, 45.4), (33.5, 41.2), (40.5, 41.2),
     (25.2, 10.2), (33.5, 64.2), (47.5, 58.8),
     # периметр
     (9.5, 12.0), (9.5, 39.0), (9.5, 62.0), (64.5, 39.0), (64.5, 62.0), (64.5, 16.0),
@@ -491,6 +496,9 @@ def build():
             else:
                 fp.SetField(fname, c[key])
                 fp.GetField(fname).SetVisible(False)
+        for fname, fval in c["extra"].items():      # номери LCSC і типи деталей для монтажу
+            fp.SetField(fname, fval)
+            fp.GetField(fname).SetVisible(False)
         if "DNP" in c["value"]:
             fp.SetDNP(True)
 
