@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="uk" data-connection="connected" data-vehicle="truck" data-has-trailer data-has-ble data-has-lte data-has-sd>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Налаштування · TechBIT</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="demo.js"></script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-wheel" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v6M12 15v6M3 12h6M15 12h6"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M3.5 18a9 9 0 1 1 17 0"/><path d="M12 14l4-4"/><circle cx="12" cy="14" r="1.2"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0V7zM12 17v5"/></symbol>
+  <symbol id="i-unplug" viewBox="0 0 24 24"><path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0V7zM12 17v5M3 3l18 18"/></symbol>
+  <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 3.9 2.4 17.5A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16 10"/></symbol>
+  <symbol id="i-can" viewBox="0 0 24 24"><path d="M2 12h20"/><path d="M6 12V7M12 12V5M18 12V7M6 12v5M18 12v5"/><circle cx="6" cy="7" r="1.5"/><circle cx="12" cy="5" r="1.5"/><circle cx="18" cy="7" r="1.5"/></symbol>
+  <symbol id="i-ble" viewBox="0 0 24 24"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></symbol>
+  <symbol id="i-lte" viewBox="0 0 24 24"><path d="M5 20v-4M10 20v-8M15 20v-12M20 20V4"/></symbol>
+  <symbol id="i-sd" viewBox="0 0 24 24"><path d="M7 3h8l4 4v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M10 7v3M13 7v3M16 8v2"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
+</svg>
+
+<header class="topbar">
+  <a class="brand" href="index.html">
+    <span class="brand-mark"><svg class="icon"><use href="#i-wheel"/></svg></span>
+    <span><span class="brand-name">TechBIT</span> <span class="brand-sub">панель стенду</span></span>
+  </a>
+  <nav class="nav" aria-label="Розділи">
+    <a href="index.html"><svg class="icon"><use href="#i-gauge"/></svg>Датчики</a>
+    <a href="incidents.html"><svg class="icon"><use href="#i-list"/></svg>Події <span class="nav-count" data-needs="connection" aria-label="3 відкриті">3</span></a>
+    <a href="settings.html" aria-current="page"><svg class="icon"><use href="#i-sliders"/></svg>Налаштування</a>
+  </nav>
+  <div class="topbar-end">
+    <span class="port">
+      <span class="port-dot"></span>
+      <span class="port-text" data-needs="connection"><span class="mono">COM3</span> · 115200</span>
+      <span class="port-text" data-show="disconnected">Порт не підключено</span>
+    </span>
+    <button class="btn btn-sm" type="button" data-needs="connection serial" data-action="disconnect"><svg class="icon"><use href="#i-unplug"/></svg>Відключити</button>
+    <button class="btn btn-sm btn-primary" type="button" data-show="disconnected" data-needs="serial" data-action="connect"><svg class="icon"><use href="#i-plug"/></svg>Підключити порт</button>
+    <button class="btn btn-sm btn-quiet btn-icon" type="button" data-action="theme" aria-label="Змінити тему"><svg class="icon"><use href="#i-theme"/></svg></button>
+  </div>
+</header>
+
+<main class="page">
+  <div class="page-head">
+    <div>
+      <h1>Налаштування</h1>
+      <p>Зміни записуються в головний блок і зберігаються в ньому після вимкнення.</p>
+    </div>
+  </div>
+
+  <p class="notice" data-show="disconnected" role="note" style="margin-bottom: 24px"><svg class="icon"><use href="#i-alert"/></svg><span>Блок не підключено. Значення нижче з останнього підключення, надіслати їх зараз не вийде.</span></p>
+
+  <div class="settings">
+    <nav class="toc" aria-label="Розділи налаштувань">
+      <a href="#vehicle">Машина</a>
+      <a href="#nodes">Датчики на шині</a>
+      <a href="#thresholds">Пороги</a>
+      <a href="#logs">Запис даних</a>
+      <a href="#console">Консоль</a>
+    </nav>
+
+    <div class="stack">
+      <!-- ===== Машина ===== -->
+      <section class="panel" id="vehicle" aria-labelledby="vehicle-title">
+        <form action="/api/command" method="post">
+          <div class="panel-head"><h2 id="vehicle-title">Машина</h2></div>
+          <div class="panel-body">
+            <div class="form-grid">
+              <div class="field">
+                <span id="vclass-label">Тип машини</span>
+                <div class="seg" role="radiogroup" aria-labelledby="vclass-label">
+                  <label><input type="radio" name="vehicleClass" value="crossover">Легковик</label>
+                  <label><input type="radio" name="vehicleClass" value="truck" checked>Фура</label>
+                </div>
+              </div>
+              <label class="field">
+                <span>ID тягача</span>
+                <input class="input mono" name="tractorId" value="TR_001" autocomplete="off" spellcheck="false">
+              </label>
+              <label class="field" data-needs="trailer">
+                <span>ID причепа</span>
+                <input class="input mono" name="trailerId" value="TL_014" autocomplete="off" spellcheck="false">
+                <small>Змініть, коли перечіпляєте причіп.</small>
+              </label>
+            </div>
+            <div class="checks">
+              <div class="check">
+                <svg class="icon" style="margin-top:1px; color: var(--text-2)"><use href="#i-wheel"/></svg>
+                <div>
+                  <b>Норма кожного колеса</b>
+                  <span>Блок вивчає, як поводиться кожне колесо в перші 120 с руху. Скиньте після ремонту або заміни датчика.</span>
+                  <div style="margin-top: 8px"><button class="btn btn-sm" type="button" data-command="relearn" data-needs="connection">Вивчити норму заново</button></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="form-foot">
+            <span class="small muted">Надсилає команди <code>vehicle</code>, <code>tractor</code>, <code>trailer</code></span>
+            <button class="btn btn-primary" type="submit" data-needs="connection">Записати в блок</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- ===== Датчики на шині ===== -->
+      <section class="panel" id="nodes" aria-labelledby="nodes-title">
+        <div class="panel-head">
+          <h2 id="nodes-title">Датчики на шині</h2>
+          <p>Блок бачить кожен датчик осі за його ID. Новий датчик треба призначити на вісь, інакше його показники не потраплять на схему.</p>
+        </div>
+        <div class="table-wrap" style="margin-top: 16px">
+          <table>
+            <caption class="visually-hidden">Датчики осей і їхнє призначення</caption>
+            <thead>
+              <tr>
+                <th scope="col">Датчик</th>
+                <th scope="col">Вісь</th>
+                <th scope="col">Колеса</th>
+                <th scope="col">Зв'язок</th>
+                <th scope="col" class="r">Дія</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row" class="mono">C3_93A510</th>
+                <td>
+                  <label class="visually-hidden" for="slot-new">Вісь для датчика C3_93A510</label>
+                  <select class="select" id="slot-new" name="slot" style="width:auto">
+                    <option value="">Не призначено</option>
+                    <option value="1">1 · тягач, передня</option>
+                    <option value="2" data-needs="truck">2 · тягач, задня</option>
+                    <option value="3" data-needs="trailer">3 · причіп</option>
+                    <option value="4" data-needs="trailer">4 · причіп</option>
+                    <option value="5" data-needs="trailer">5 · причіп</option>
+                  </select>
+                </td>
+                <td>
+                  <label class="visually-hidden" for="side-new">Колеса для датчика C3_93A510</label>
+                  <select class="select" id="side-new" name="side" style="width:auto">
+                    <option value="">Обидва</option>
+                    <option value="L">Ліве</option>
+                    <option value="R">Праве</option>
+                  </select>
+                </td>
+                <td><span class="tag" data-sev="info">Новий</span></td>
+                <td class="r"><button class="btn btn-sm btn-primary" type="button" data-needs="connection">Призначити</button></td>
+              </tr>
+              <tr><th scope="row" class="mono">C3_4A1F2C</th><td>1 · тягач, передня</td><td>Обидва</td><td><span class="tag" data-sev="ok">На зв'язку</span></td><td class="r"><button class="btn btn-sm btn-quiet" type="button">Змінити</button></td></tr>
+              <tr data-needs="truck"><th scope="row" class="mono">C3_51B7E0</th><td>2 · тягач, задня</td><td>Обидва</td><td><span class="tag" data-sev="ok">На зв'язку</span></td><td class="r"><button class="btn btn-sm btn-quiet" type="button">Змінити</button></td></tr>
+              <tr data-needs="trailer"><th scope="row" class="mono">C3_6C0D93</th><td>3 · причіп</td><td>Обидва</td><td><span class="tag" data-sev="ok">На зв'язку</span></td><td class="r"><button class="btn btn-sm btn-quiet" type="button">Змінити</button></td></tr>
+              <tr data-needs="trailer"><th scope="row" class="mono">C3_7E22A1</th><td>4 · причіп</td><td>Обидва</td><td><span class="tag" data-sev="ok">На зв'язку</span></td><td class="r"><button class="btn btn-sm btn-quiet" type="button">Змінити</button></td></tr>
+              <tr data-needs="trailer"><th scope="row" class="mono">C3_8F3B44</th><td>5 · причіп</td><td>Обидва</td><td><span class="tag" data-sev="off">Немає 2 хв</span></td><td class="r"><button class="btn btn-sm btn-quiet" type="button">Змінити</button></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ===== Пороги ===== -->
+      <section class="panel" id="thresholds" aria-labelledby="thr-title">
+        <form action="/api/command" method="post">
+          <div class="panel-head">
+            <h2 id="thr-title">Пороги</h2>
+            <span class="small muted num">Версія 7 у блоці</span>
+          </div>
+          <div class="panel-body">
+            <fieldset>
+              <legend>Температура колеса</legend>
+              <div class="form-grid">
+                <label class="field" data-changed>
+                  <span>Попередження</span>
+                  <span class="input-unit"><input class="input" name="tempWarnC" inputmode="decimal" value="75"><em>°C</em></span>
+                  <small>Було 70, у блоці ще не записано</small>
+                </label>
+                <label class="field">
+                  <span>Критично</span>
+                  <span class="input-unit"><input class="input" name="tempCritC" inputmode="decimal" value="95"><em>°C</em></span>
+                  <small>За замовчуванням 95</small>
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset>
+              <legend>Різниця лівого й правого колеса</legend>
+              <p>Головна ознака заклиненого гальма: одне колесо осі гріється, друге ні. Довге гальмування на спуску гріє обидва колеса однаково.</p>
+              <div class="form-grid">
+                <label class="field">
+                  <span>Попередження</span>
+                  <span class="input-unit"><input class="input" name="axleTempDeltaWarnC" inputmode="decimal" value="18"><em>°C</em></span>
+                  <small>За замовчуванням 18</small>
+                </label>
+                <label class="field">
+                  <span>Критично</span>
+                  <span class="input-unit"><input class="input" name="axleTempDeltaCritC" inputmode="decimal" value="35"><em>°C</em></span>
+                  <small>За замовчуванням 35</small>
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset>
+              <legend>Вібрація</legend>
+              <div class="form-grid">
+                <label class="field">
+                  <span>Попередження</span>
+                  <span class="input-unit"><input class="input" name="vibWarnRmsMmS" inputmode="decimal" value="3,5"><em>мм/с</em></span>
+                </label>
+                <label class="field">
+                  <span>Критично</span>
+                  <span class="input-unit"><input class="input" name="vibCritRmsMmS" inputmode="decimal" value="6,5"><em>мм/с</em></span>
+                </label>
+                <label class="field">
+                  <span>Співвідношення Л/П</span>
+                  <span class="input-unit"><input class="input" name="vibDeltaRatioWarn" inputmode="decimal" value="2,2"><em>раз</em></span>
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset>
+              <legend>Ознаки підшипника</legend>
+              <div class="form-grid">
+                <label class="field">
+                  <span>Куртозис</span>
+                  <span class="input-unit"><input class="input" name="kurtosisWarn" inputmode="decimal" value="5,5"></span>
+                  <small>Норма близько 3</small>
+                </label>
+                <label class="field">
+                  <span>Частка ВЧ-енергії</span>
+                  <span class="input-unit"><input class="input" name="hfEnergyWarn" inputmode="decimal" value="0,56"></span>
+                </label>
+                <label class="field">
+                  <span>Відхилення: увага</span>
+                  <span class="input-unit"><input class="input" name="zScoreWarn" inputmode="decimal" value="3,5"><em>σ</em></span>
+                </label>
+                <label class="field">
+                  <span>Відхилення: критично</span>
+                  <span class="input-unit"><input class="input" name="zScoreCrit" inputmode="decimal" value="6"><em>σ</em></span>
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset>
+              <legend>Час підтвердження</legend>
+              <p>Скільки відхилення має триматися, перш ніж водій побачить сигнал. Відсікає удари в ями й бруківку.</p>
+              <div class="form-grid">
+                <label class="field">
+                  <span>Жовтий рівень</span>
+                  <span class="input-unit"><input class="input" name="yellowConfirmSec" inputmode="numeric" value="60"><em>с</em></span>
+                </label>
+                <label class="field">
+                  <span>Червоний рівень</span>
+                  <span class="input-unit"><input class="input" name="redConfirmSec" inputmode="numeric" value="5"><em>с</em></span>
+                </label>
+              </div>
+              <div class="checks">
+                <label class="check">
+                  <input type="checkbox" name="autoBaselineEnabled" checked>
+                  <div><b>Порівнювати з нормою колеса</b><span>Сигнал, коли колесо поводиться інакше, ніж зазвичай на цій машині.</span></div>
+                </label>
+                <label class="check">
+                  <input type="checkbox" name="shadowModeEnabled" checked>
+                  <div><b>Тіньовий запис</b><span>Записує ранні слабкі відхилення в журнал, водій їх не бачить.</span></div>
+                </label>
+              </div>
+            </fieldset>
+          </div>
+          <div class="form-foot">
+            <span class="small muted">Змінено 1 значення</span>
+            <div style="display:flex; gap: 8px">
+              <button class="btn btn-quiet" type="reset">Скасувати зміни</button>
+              <button class="btn btn-primary" type="submit" data-needs="connection">Надіслати в блок</button>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <!-- ===== Запис даних ===== -->
+      <section class="panel" id="logs" aria-labelledby="logs-title">
+        <div class="panel-head">
+          <h2 id="logs-title">Запис даних</h2>
+          <p>Що датчики осей надсилають у порт. Для звичайної роботи досить ознак, сирий сигнал потрібен для навчання моделі.</p>
+        </div>
+        <div class="panel-body">
+          <div class="checks" style="margin-top: 0" role="radiogroup" aria-label="Режим запису">
+            <label class="check"><input type="radio" name="logMode" value="features" checked><div><b>Ознаки</b><span>Температура, вібрація, частота, куртозис. Рядок на секунду.</span></div></label>
+            <label class="check"><input type="radio" name="logMode" value="fft"><div><b>Ознаки й спектр</b><span>Додає 32 смуги спектра вібрації.</span></div></label>
+            <label class="check"><input type="radio" name="logMode" value="raw"><div><b>Сирий сигнал</b><span>9 тис. відліків на секунду. Великий обсяг, лише для коротких записів.</span></div></label>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== Консоль ===== -->
+      <section class="panel" id="console" aria-labelledby="console-title">
+        <div class="panel-head">
+          <h2 id="console-title">Консоль</h2>
+          <p>Текстові повідомлення блоку й ручні команди. Пакети з даними сюди не потрапляють.</p>
+        </div>
+        <div class="panel-body">
+<pre class="console" tabindex="0" aria-label="Вивід блоку"><span class="t">14:30:51</span> === TechBIT S3 Master (2.0.0-mvp) Tractor=TR_001 Trailer=TL_014 ===
+<span class="t">14:30:51</span> LED=1 Code=P2-R ActiveNodes=5 Offline=0 BlackBoxRecs=180 BLE=on LTE=on PendingQ=0 CfgV=7
+<span class="t">14:30:51</span> Boot=37 TFT=ok SD=ok(31/14 MB rows=52 114 events=148) CAN_RX=18 377
+<span class="t">14:31:02</span> <span class="w">[S3 BLACK BOX] YELLOW Wheel=P2-R Reason=TEMP_DELTA_HIGH</span>
+<span class="t">14:31:40</span> <span class="in">&gt; sd</span>
+<span class="t">14:31:40</span> [S3 SD] mounted=true totalMB=31 usedMB=14 rows=52 118 events=148
+<span class="t">14:32:05</span> <span class="in">&gt; map C3_93A510 5 R</span>
+<span class="t">14:32:05</span> [S3 Master] Node C3_93A510 has not been seen on the bus yet (see "status")</pre>
+          <form class="console-input" action="/api/command" method="post" data-needs="connection">
+            <label class="visually-hidden" for="cmd">Команда</label>
+            <input class="input" id="cmd" name="cmd" placeholder="status" autocomplete="off" spellcheck="false">
+            <button class="btn btn-primary" type="submit">Надіслати</button>
+          </form>
+          <div class="quick" data-needs="connection" aria-label="Швидкі команди">
+            <button class="btn btn-sm" type="button" data-command="status">status</button>
+            <button class="btn btn-sm" type="button" data-command="sd" data-needs="sd">sd</button>
+            <button class="btn btn-sm" type="button" data-command="disp">disp</button>
+            <button class="btn btn-sm" type="button" data-command="ble off" data-needs="ble">ble off</button>
+            <button class="btn btn-sm" type="button" data-command="sim">sim</button>
+            <button class="btn btn-sm" type="button" data-command="dump">dump</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<div class="demo" role="group" aria-label="Демо-стан сторінки">
+  <span>Демо-стан</span>
+  <div class="seg">
+    <label><input type="radio" name="demo-state" value="none">Не підключено</label>
+    <label><input type="radio" name="demo-state" value="mvp">Легковик MVP</label>
+    <label><input type="radio" name="demo-state" value="truck" checked>Фура, 5 осей</label>
+  </div>
+</div>
+</body>
+</html>

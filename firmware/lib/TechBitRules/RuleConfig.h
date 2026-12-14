@@ -30,7 +30,8 @@ struct RuleConfig {
     float    hfEnergyWarn        = 0.56f; // High-frequency 600..4500 Hz energy fraction
     float    zScoreWarn          = 3.5f;  // Auto-Baseline deviation (sigma above own wheel norm)
     float    zScoreCrit          = 6.0f;
-    uint32_t baselineMinSamples  = 25U;   // Quiet moving frames before Auto-Baseline activates
+    uint32_t baselineMinSamples  = 120U;  // Seconds of MOVING data before Auto-Baseline activates (was 25:
+                                          // the first seconds after pulling away are not a norm)
     bool     autoBaselineEnabled = true;
     uint32_t yellowConfirmMs     = kDefaultYellowConfirmMs;     // > 60 s ignores potholes
     uint32_t redConfirmMs        = kDefaultRedConfirmMs;

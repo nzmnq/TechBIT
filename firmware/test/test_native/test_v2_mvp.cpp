@@ -264,6 +264,256 @@ void test_black_box_ring_buffer_and_ingest_json_contract(void) {
     TEST_ASSERT_NOT_NULL(std::strstr(json, "\"burst_samples_base64\":"));
 }
 
+// A single-sensor module (one piezo + one SHT40) reports its sensor on the left channel and mirrors
+// it to the right one, exactly as the c3_node firmware does with TECHBIT_NODE_HAS_RIGHT_VIB=0.
+static can2::AxleTelemetry singleSensorFrame(uint32_t nodeId, float tempC, float vibRms) {
+    can2::AxleTelemetry t{};
+    t.nodeId      = nodeId;
+    t.tempLeftC   = tempC;
+    t.tempRightC  = tempC;
+    t.vibRmsLeft  = vibRms;
+    t.vibRmsRight = vibRms;
+    t.vibPeakLeft = t.vibPeakRight = vibRms * 2.6f;
+    t.crestLeft   = t.crestRight   = 2.6f;
+    t.statusFlags = can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OPEN;
+    return t;
+}
+
+void test_single_sensor_left_right_pair_delta_temp_names_the_hot_wheel(void) {
+    rules::RuleEngine engine;
+    engine.init();
+    engine.assignNodeSlot(0xAA0001U, rules::SLOT_TRACTOR_A1, rules::SIDE_LEFT);
+    engine.assignNodeSlot(0xAA0002U, rules::SLOT_TRACTOR_A1, rules::SIDE_RIGHT);
+
+    // Left wheel 34 C, right wheel 58 C: delta 24 C (YELLOW band 18..35 C), same quiet vibration.
+    uint32_t t = 5000;
+    bool triggeredYellow = false;
+    for (int i = 0; i < 70; ++i) {
+        t += 1000;
+        engine.onAxleTelemetry(singleSensorFrame(0xAA0001U, 34.0f, 1.0f), false, t);
+        engine.onAxleTelemetry(singleSensorFrame(0xAA0002U, 58.0f, 1.0f), false, t);
+        auto evt = engine.update(t);
+        if (i < 55) {
+            TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, engine.indicator().driverSeverity);
+        }
+        if (evt.triggered && evt.severity == rules::SEV_YELLOW) {
+            triggeredYellow = true;
+            TEST_ASSERT_EQUAL_STRING("T1-R", evt.wheelCode);
+            TEST_ASSERT_EQUAL_UINT32(0xAA0002U, evt.triggerNodeId); // The module at the hot wheel
+            TEST_ASSERT_EQUAL_STRING("TEMP_DELTA_HIGH", evt.reason);
+        }
+    }
+    TEST_ASSERT_TRUE(triggeredYellow);
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_YELLOW, engine.indicator().driverSeverity);
+    TEST_ASSERT_EQUAL_STRING("T1-R", engine.indicator().wheelCode);
+    TEST_ASSERT_EQUAL_UINT8(2, engine.indicator().activeNodeCount); // Still two modules on the bus
+
+    // Both modules carry the axle state, so the display can colour either card
+    const rules::TrackedAxleNode* nodes = engine.nodes();
+    int pairedSeen = 0;
+    for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+        if (!nodes[i].used) continue;
+        TEST_ASSERT_TRUE(nodes[i].pairedNow);
+        TEST_ASSERT_TRUE(nodes[i].yellowLatched);
+        ++pairedSeen;
+    }
+    TEST_ASSERT_EQUAL_INT(2, pairedSeen);
+
+    // Critical delta (>= 35 C) across the two modules -> RED + buzzer within the 5 s confirmation
+    bool triggeredRed = false;
+    for (int i = 0; i < 8; ++i) {
+        t += 1000;
+        engine.onAxleTelemetry(singleSensorFrame(0xAA0001U, 34.0f, 1.0f), false, t);
+        engine.onAxleTelemetry(singleSensorFrame(0xAA0002U, 74.0f, 1.0f), false, t);
+        auto evt = engine.update(t);
+        if (evt.triggered && evt.severity == rules::SEV_RED) {
+            triggeredRed = true;
+            TEST_ASSERT_EQUAL_STRING("T1-R", evt.wheelCode);
+        }
+    }
+    TEST_ASSERT_TRUE(triggeredRed);
+    TEST_ASSERT_TRUE(engine.indicator().buzzerOn);
+}
+
+void test_single_sensor_nodes_without_pairing_never_see_delta_temp(void) {
+    // Same data as above, but the modules are mapped as two separate axles: no L/R comparison exists,
+    // and 58 C is below the 70 C absolute warning, so nothing may alarm.
+    rules::RuleEngine engine;
+    engine.init();
+    engine.assignNodeSlot(0xAA0001U, rules::SLOT_TRACTOR_A1);
+    engine.assignNodeSlot(0xAA0002U, rules::SLOT_TRACTOR_A2);
+
+    uint32_t t = 5000;
+    for (int i = 0; i < 70; ++i) {
+        t += 1000;
+        engine.onAxleTelemetry(singleSensorFrame(0xAA0001U, 34.0f, 1.0f), false, t);
+        engine.onAxleTelemetry(singleSensorFrame(0xAA0002U, 58.0f, 1.0f), false, t);
+        auto evt = engine.update(t);
+        TEST_ASSERT_FALSE(evt.triggered && evt.severity >= rules::SEV_YELLOW);
+    }
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, engine.indicator().driverSeverity);
+}
+
+void test_single_sensor_pair_falls_back_to_lone_wheel_when_partner_is_offline(void) {
+    rules::RuleEngine engine;
+    engine.init();
+    engine.assignNodeSlot(0xAA0001U, rules::SLOT_TRACTOR_A1, rules::SIDE_LEFT);
+    engine.assignNodeSlot(0xAA0002U, rules::SLOT_TRACTOR_A1, rules::SIDE_RIGHT);
+
+    // Only the right module is alive, and it is hot in absolute terms (>= 70 C warning)
+    uint32_t t = 5000;
+    bool triggeredYellow = false;
+    for (int i = 0; i < 70; ++i) {
+        t += 1000;
+        engine.onAxleTelemetry(singleSensorFrame(0xAA0002U, 82.0f, 1.0f), false, t);
+        auto evt = engine.update(t);
+        if (evt.triggered && evt.severity == rules::SEV_YELLOW) {
+            triggeredYellow = true;
+            TEST_ASSERT_EQUAL_STRING("T1-R", evt.wheelCode); // Its own side, not the default "L"
+            TEST_ASSERT_EQUAL_UINT32(0xAA0002U, evt.triggerNodeId);
+        }
+    }
+    TEST_ASSERT_TRUE(triggeredYellow);
+    TEST_ASSERT_EQUAL_STRING("T1-R", engine.indicator().wheelCode);
+}
+
+// ---- Rules after the first recorded drives (2026-12-06, healthy car, off-road + potholed road) ----
+
+// Road input shared by both wheels of an axle, in the units the nodes report (0.3 .. ~2.6)
+static float roadLevel(int i) {
+    const float wave = 0.45f + 0.35f * static_cast<float>((i * 37) % 11) / 10.0f;
+    return wave + ((i % 9 == 0) ? 1.6f : 0.0f) + ((i % 23 == 0) ? 0.9f : 0.0f);
+}
+
+static can2::AxleTelemetry wheelFrame(uint32_t nodeId, float vib, float kurtosis, float hf) {
+    can2::AxleTelemetry t = singleSensorFrame(nodeId, 30.0f, vib);
+    t.crestLeft = t.crestRight = 7.0f;
+    t.kurtosisLeft = t.kurtosisRight = kurtosis;
+    t.hfEnergyLeft = t.hfEnergyRight = hf;
+    return t;
+}
+
+void test_norm_is_not_learned_while_parked_and_a_healthy_drive_stays_green(void) {
+    rules::RuleEngine engine;
+    engine.init();
+    engine.assignNodeSlot(0xAA0001U, rules::SLOT_TRACTOR_A1, rules::SIDE_LEFT);
+    engine.assignNodeSlot(0xAA0002U, rules::SLOT_TRACTOR_A1, rules::SIDE_RIGHT);
+
+    // 5 minutes parked with the engine idling: quiet sensors, noisy kurtosis / HF as measured
+    uint32_t t = 5000;
+    for (int i = 0; i < 300; ++i) {
+        t += 1000;
+        const float idle = 0.27f + 0.02f * static_cast<float>(i % 3);
+        engine.onAxleTelemetry(wheelFrame(0xAA0001U, idle, 9.5f, 0.88f), false, t);
+        engine.onAxleTelemetry(wheelFrame(0xAA0002U, idle + 0.01f, 8.0f, 0.82f), false, t);
+        auto evt = engine.update(t);
+        TEST_ASSERT_FALSE(evt.triggered);
+    }
+    for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+        if (!engine.nodes()[i].used) continue;
+        TEST_ASSERT_FALSE(engine.nodes()[i].baseLeft.ready);     // Nothing learned at standstill
+        TEST_ASSERT_FALSE(engine.nodes()[i].baseLeft.moving);
+    }
+
+    // 10 minutes on a rough road: both wheels shake together, far above the parked level
+    for (int i = 0; i < 600; ++i) {
+        t += 1000;
+        const float road = roadLevel(i);
+        engine.onAxleTelemetry(wheelFrame(0xAA0001U, road * 1.05f, 4.5f, 0.75f), false, t);
+        engine.onAxleTelemetry(wheelFrame(0xAA0002U, road * 0.95f, 4.8f, 0.72f), false, t);
+        auto evt = engine.update(t);
+        TEST_ASSERT_FALSE(evt.triggered && evt.severity >= rules::SEV_YELLOW);
+        TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, engine.indicator().driverSeverity);
+    }
+    bool anyReady = false;
+    for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+        if (engine.nodes()[i].used && engine.nodes()[i].baseLeft.ready) anyReady = true;
+        if (engine.nodes()[i].used) TEST_ASSERT_FALSE(engine.nodes()[i].baseLeft.silent);
+    }
+    TEST_ASSERT_TRUE(anyReady);                                  // The norm was learned on the move
+}
+
+void test_uncoupled_sensor_is_reported_once_and_never_raises_a_wheel_alarm(void) {
+    rules::RuleEngine engine;
+    engine.init();
+    engine.assignNodeSlot(0xAA0001U, rules::SLOT_TRACTOR_A1, rules::SIDE_LEFT);
+    engine.assignNodeSlot(0xAA0002U, rules::SLOT_TRACTOR_A1, rules::SIDE_RIGHT);
+
+    uint32_t t = 5000;
+    int sensorEvents = 0;
+    for (int i = 0; i < 900; ++i) {
+        t += 1000;
+        const bool driving = (i >= 120);
+        const float left  = driving ? roadLevel(i) : 0.28f;                           // Working sensor
+        const float right = 0.23f + 0.02f * static_cast<float>(i % 2);                // Never reacts
+        engine.onAxleTelemetry(wheelFrame(0xAA0001U, left, driving ? 4.5f : 8.0f, 0.75f), false, t);
+        engine.onAxleTelemetry(wheelFrame(0xAA0002U, right, 6.0f, 0.90f), false, t);
+        auto evt = engine.update(t);
+        TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, engine.indicator().driverSeverity);
+        if (evt.triggered) {
+            TEST_ASSERT_EQUAL_UINT8(rules::SEV_SHADOW, evt.severity);
+            if (std::strcmp(evt.reason, "SENSOR_WEAK_SIGNAL") == 0) {
+                ++sensorEvents;
+                TEST_ASSERT_EQUAL_STRING("T1-R", evt.wheelCode);
+                TEST_ASSERT_EQUAL_UINT32(0xAA0002U, evt.triggerNodeId);
+            }
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(1, sensorEvents);
+    for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+        const auto& nd = engine.nodes()[i];
+        if (!nd.used) continue;
+        TEST_ASSERT_EQUAL(nd.telemetry.nodeId == 0xAA0002U, nd.baseLeft.silent);
+    }
+}
+
+void test_fault_on_one_wheel_of_a_pair_is_still_caught_after_the_norm_is_learned_on_the_move(void) {
+    rules::RuleEngine engine;
+    engine.init();
+    engine.config().yellowConfirmMs = 20000U;
+    engine.assignNodeSlot(0xAA0001U, rules::SLOT_TRACTOR_A1, rules::SIDE_LEFT);
+    engine.assignNodeSlot(0xAA0002U, rules::SLOT_TRACTOR_A1, rules::SIDE_RIGHT);
+
+    uint32_t t = 5000;
+    for (int i = 0; i < 60; ++i) {                       // Parked
+        t += 1000;
+        engine.onAxleTelemetry(wheelFrame(0xAA0001U, 0.27f, 8.0f, 0.85f), false, t);
+        engine.onAxleTelemetry(wheelFrame(0xAA0002U, 0.28f, 8.0f, 0.85f), false, t);
+        TEST_ASSERT_FALSE(engine.update(t).triggered);
+    }
+    for (int i = 0; i < 360; ++i) {                      // Healthy driving: the norm is learned
+        t += 1000;
+        const float road = roadLevel(i);
+        engine.onAxleTelemetry(wheelFrame(0xAA0001U, road, 4.2f, 0.70f), false, t);
+        engine.onAxleTelemetry(wheelFrame(0xAA0002U, road * 1.04f, 4.4f, 0.70f), false, t);
+        auto evt = engine.update(t);
+        TEST_ASSERT_FALSE(evt.triggered && evt.severity >= rules::SEV_YELLOW);
+    }
+
+    // Right wheel bearing starts to fail: 4x its partner on the same road, impulsive, sustained
+    bool yellow = false;
+    bool red = false;
+    for (int i = 0; i < 120; ++i) {
+        t += 1000;
+        const float road = roadLevel(i);
+        engine.onAxleTelemetry(wheelFrame(0xAA0001U, road, 4.2f, 0.70f), false, t);
+        engine.onAxleTelemetry(wheelFrame(0xAA0002U, road * 4.0f + 2.0f, 8.5f, 0.80f), false, t);
+        auto evt = engine.update(t);
+        if (evt.triggered && evt.severity == rules::SEV_YELLOW) {
+            yellow = true;
+            TEST_ASSERT_EQUAL_STRING("T1-R", evt.wheelCode);
+        }
+        if (evt.triggered && evt.severity == rules::SEV_RED) {
+            red = true;
+            TEST_ASSERT_EQUAL_STRING("T1-R", evt.wheelCode);
+            TEST_ASSERT_EQUAL_UINT32(0xAA0002U, evt.triggerNodeId);
+        }
+    }
+    TEST_ASSERT_TRUE(yellow || red);
+    TEST_ASSERT_TRUE(engine.indicator().driverSeverity >= rules::SEV_YELLOW);
+    TEST_ASSERT_EQUAL_STRING("T1-R", engine.indicator().wheelCode);
+}
+
 void test_can_v2_ml_features_roundtrip(void) {
     can2::AxleTelemetry tx{};
     tx.nodeId        = 0xAABBCCU;
@@ -299,6 +549,23 @@ void test_crossover_auto_baseline_zscore_and_kurtosis_detects_low_rms_bearing_fa
     engine.assignNodeSlot(0x110011U, rules::SLOT_TRACTOR_A1);
 
     uint32_t t = 1000;
+    // Phase 0: 8 seconds parked. The engine learns each sensor's idle level here; the norm itself is
+    // learned only from seconds in which the wheel rolls, so nothing may be "ready" yet.
+    for (int i = 0; i < 8; ++i) {
+        t += 1000;
+        can2::AxleTelemetry ax{};
+        ax.nodeId      = 0x110011U;
+        ax.tempLeftC   = 30.0f;
+        ax.tempRightC  = 30.0f;
+        ax.vibRmsLeft  = 0.15f;
+        ax.vibRmsRight = 0.16f;
+        ax.crestLeft   = 2.6f;
+        ax.crestRight  = 2.6f;
+        engine.onAxleTelemetry(ax, false, t);
+        TEST_ASSERT_FALSE(engine.update(t).triggered);
+    }
+    TEST_ASSERT_FALSE(engine.nodes()[0].baseLeft.ready);
+
     // Phase 1: 25 seconds of healthy quiet Santa Fe driving (~0.45 mm/s, kurtosis ~3.0, HF ~0.24)
     for (int i = 0; i < 25; ++i) {
         t += 1000;
@@ -399,5 +666,11 @@ int main(int argc, char** argv) {
     RUN_TEST(test_black_box_ring_buffer_and_ingest_json_contract);
     RUN_TEST(test_can_v2_ml_features_roundtrip);
     RUN_TEST(test_crossover_auto_baseline_zscore_and_kurtosis_detects_low_rms_bearing_fault);
+    RUN_TEST(test_single_sensor_left_right_pair_delta_temp_names_the_hot_wheel);
+    RUN_TEST(test_single_sensor_nodes_without_pairing_never_see_delta_temp);
+    RUN_TEST(test_single_sensor_pair_falls_back_to_lone_wheel_when_partner_is_offline);
+    RUN_TEST(test_norm_is_not_learned_while_parked_and_a_healthy_drive_stays_green);
+    RUN_TEST(test_uncoupled_sensor_is_reported_once_and_never_raises_a_wheel_alarm);
+    RUN_TEST(test_fault_on_one_wheel_of_a_pair_is_still_caught_after_the_norm_is_learned_on_the_move);
     return UNITY_END();
 }

@@ -15,12 +15,29 @@
 namespace techbit {
 
 static constexpr size_t kDmaReadChunkBytes = 1024;
+// DMA ring size. 4096 B held only 25.6 ms of the old 4-channel scan, so any short stall in loop()
+// overflowed it; 16 KB gives ~100 ms even with all four channels (~410 ms with the piezo alone).
+static constexpr size_t kDmaStoreBufBytes  = 16384;
+
+// Channels wired on this board build. On ESP32-C3 the ADC1 channel number equals the GPIO number.
+static constexpr int kScanPins[] = {
+    PIN_VIB_LEFT_ADC,
+#if TECHBIT_NODE_HAS_RIGHT_VIB
+    PIN_VIB_RIGHT_ADC,
+#endif
+#if TECHBIT_NODE_HAS_NTC
+    PIN_TEMP_LEFT_ADC,
+    PIN_TEMP_RIGHT_ADC,
+#endif
+};
+static constexpr int kScanPinCount = static_cast<int>(sizeof(kScanPins) / sizeof(kScanPins[0]));
 
 MultiAdcDmaSampler::MultiAdcDmaSampler()
     : initialized_(false),
       mvPerCount_(kAdcFullScaleMv / static_cast<float>(kAdcMaxCounts)),
       tempLeftRaw_(2048),
       tempRightRaw_(2048),
+      overflowCount_(0),
       handle_(nullptr) {}
 
 MultiAdcDmaSampler::~MultiAdcDmaSampler() {
@@ -32,11 +49,12 @@ bool MultiAdcDmaSampler::begin(uint32_t perChannelRateHz) {
         end();
     }
 
-    const uint32_t totalScanFreq = perChannelRateHz * 4U; // 4 interleaved ADC1 channels
+    // Interleaved scan: every enabled channel is sampled at perChannelRateHz
+    const uint32_t totalScanFreq = perChannelRateHz * static_cast<uint32_t>(kScanPinCount);
 
 #if ESP_IDF_VERSION_MAJOR >= 5
     adc_continuous_handle_cfg_t handleCfg = {};
-    handleCfg.max_store_buf_size = 4096;
+    handleCfg.max_store_buf_size = kDmaStoreBufBytes;
     handleCfg.conv_frame_size    = kDmaReadChunkBytes;
 
     adc_continuous_handle_t handle = nullptr;
@@ -46,11 +64,10 @@ bool MultiAdcDmaSampler::begin(uint32_t perChannelRateHz) {
 
     // In ESP-IDF 4.4 (Arduino-ESP32 2.x), ADC_UNIT_1 enum is 1, but
     // adc_digi_pattern_config_t.unit uses a 0-based index (0 = ADC1, 1 = ADC2).
-    const int pins[4] = { PIN_VIB_LEFT_ADC, PIN_VIB_RIGHT_ADC, PIN_TEMP_LEFT_ADC, PIN_TEMP_RIGHT_ADC };
-    adc_digi_pattern_config_t patterns[4] = {};
-    for (int i = 0; i < 4; ++i) {
+    adc_digi_pattern_config_t patterns[kScanPinCount] = {};
+    for (int i = 0; i < kScanPinCount; ++i) {
         patterns[i].atten     = ADC_ATTEN_DB_12;
-        patterns[i].channel   = static_cast<uint8_t>(pins[i]);
+        patterns[i].channel   = static_cast<uint8_t>(kScanPins[i]);
         patterns[i].unit      = 0;
         patterns[i].bit_width = SOC_ADC_DIGI_MAX_BITWIDTH;
     }
@@ -59,7 +76,7 @@ bool MultiAdcDmaSampler::begin(uint32_t perChannelRateHz) {
     digCfg.sample_freq_hz = totalScanFreq;
     digCfg.conv_mode      = ADC_CONV_SINGLE_UNIT_1;
     digCfg.format         = ADC_DIGI_OUTPUT_FORMAT_TYPE2;
-    digCfg.pattern_num    = 4;
+    digCfg.pattern_num    = kScanPinCount;
     digCfg.adc_pattern    = patterns;
 
     if (adc_continuous_config(handle, &digCfg) != ESP_OK) {
@@ -77,10 +94,13 @@ bool MultiAdcDmaSampler::begin(uint32_t perChannelRateHz) {
     return true;
 #else
     adc_digi_init_config_t initCfg = {};
-    initCfg.max_store_buf_size = 4096;
+    initCfg.max_store_buf_size = kDmaStoreBufBytes;
     initCfg.conv_num_each_intr = kDmaReadChunkBytes;
-    initCfg.adc1_chan_mask     = BIT(PIN_VIB_LEFT_ADC) | BIT(PIN_VIB_RIGHT_ADC) |
-                                 BIT(PIN_TEMP_LEFT_ADC) | BIT(PIN_TEMP_RIGHT_ADC);
+    uint32_t chanMask = 0;
+    for (int i = 0; i < kScanPinCount; ++i) {
+        chanMask |= BIT(kScanPins[i]);
+    }
+    initCfg.adc1_chan_mask     = chanMask;
     initCfg.adc2_chan_mask     = 0;
 
     if (adc_digi_initialize(&initCfg) != ESP_OK) {
@@ -89,11 +109,10 @@ bool MultiAdcDmaSampler::begin(uint32_t perChannelRateHz) {
 
     // In ESP-IDF 4.4 (Arduino-ESP32 2.x), ADC_UNIT_1 enum is 1, but
     // adc_digi_pattern_config_t.unit uses a 0-based index (0 = ADC1, 1 = ADC2).
-    const int pins[4] = { PIN_VIB_LEFT_ADC, PIN_VIB_RIGHT_ADC, PIN_TEMP_LEFT_ADC, PIN_TEMP_RIGHT_ADC };
-    adc_digi_pattern_config_t patterns[4] = {};
-    for (int i = 0; i < 4; ++i) {
+    adc_digi_pattern_config_t patterns[kScanPinCount] = {};
+    for (int i = 0; i < kScanPinCount; ++i) {
         patterns[i].atten     = ADC_ATTEN_DB_12;
-        patterns[i].channel   = static_cast<uint8_t>(pins[i]);
+        patterns[i].channel   = static_cast<uint8_t>(kScanPins[i]);
         patterns[i].unit      = 0;
         patterns[i].bit_width = SOC_ADC_DIGI_MAX_BITWIDTH;
     }
@@ -101,7 +120,7 @@ bool MultiAdcDmaSampler::begin(uint32_t perChannelRateHz) {
     adc_digi_configuration_t digCfg = {};
     digCfg.conv_limit_en  = false;
     digCfg.conv_limit_num = 250;
-    digCfg.pattern_num    = 4;
+    digCfg.pattern_num    = kScanPinCount;
     digCfg.adc_pattern    = patterns;
     digCfg.sample_freq_hz = totalScanFreq;
     digCfg.conv_mode      = ADC_CONV_SINGLE_UNIT_1;
@@ -158,7 +177,11 @@ bool MultiAdcDmaSampler::readAxleFrame(uint16_t* outVibLeft,
     }
 
     uint16_t countL = 0;
+#if TECHBIT_NODE_HAS_RIGHT_VIB
     uint16_t countR = 0;
+#else
+    const uint16_t countR = sampleCount; // No right piezo on this board: nothing to wait for
+#endif
     const uint32_t startMs = millis();
     uint8_t dmaBuf[kDmaReadChunkBytes];
 
@@ -178,6 +201,22 @@ bool MultiAdcDmaSampler::readAxleFrame(uint16_t* outVibLeft,
         esp_err_t err = adc_digi_read_bytes(dmaBuf, sizeof(dmaBuf), &bytesRead,
                                             pdMS_TO_TICKS(waitLeft > 25 ? 25 : waitLeft));
 #endif
+#if ESP_IDF_VERSION_MAJOR < 5
+        if (err == ESP_ERR_INVALID_STATE) {
+            // IDF 4.4 latches the ring-buffer overflow flag until the next adc_digi_start(), and
+            // adc_digi_read_bytes() keeps returning INVALID_STATE while it is set. Without this
+            // restart a single overflow silenced the node's telemetry until power-cycle.
+            adc_digi_stop();
+            for (int i = 0; i < 64; ++i) { // Drop the stale samples still queued in the ring
+                uint32_t dropped = 0;
+                adc_digi_read_bytes(dmaBuf, sizeof(dmaBuf), &dropped, 0);
+                if (dropped == 0U) break;
+            }
+            adc_digi_start();
+            ++overflowCount_;
+            return false;
+        }
+#endif
         if (err != ESP_OK && err != ESP_ERR_TIMEOUT) {
             return false;
         }
@@ -189,15 +228,21 @@ bool MultiAdcDmaSampler::readAxleFrame(uint16_t* outVibLeft,
             const uint8_t ch   = item->type2.channel;
             const uint16_t val = static_cast<uint16_t>(item->type2.data & 0x0FFFU);
 
-            if (ch == static_cast<uint8_t>(PIN_VIB_LEFT_ADC) && countL < sampleCount) {
-                outVibLeft[countL++] = val;
-            } else if (ch == static_cast<uint8_t>(PIN_VIB_RIGHT_ADC) && countR < sampleCount) {
-                outVibRight[countR++] = val;
-            } else if (ch == static_cast<uint8_t>(PIN_TEMP_LEFT_ADC)) {
+            if (ch == static_cast<uint8_t>(PIN_VIB_LEFT_ADC)) {
+                if (countL < sampleCount) outVibLeft[countL++] = val;
+            }
+#if TECHBIT_NODE_HAS_RIGHT_VIB
+            else if (ch == static_cast<uint8_t>(PIN_VIB_RIGHT_ADC)) {
+                if (countR < sampleCount) outVibRight[countR++] = val;
+            }
+#endif
+#if TECHBIT_NODE_HAS_NTC
+            else if (ch == static_cast<uint8_t>(PIN_TEMP_LEFT_ADC)) {
                 tempLeftRaw_ = static_cast<uint16_t>((tempLeftRaw_ * 7U + val) / 8U);
             } else if (ch == static_cast<uint8_t>(PIN_TEMP_RIGHT_ADC)) {
                 tempRightRaw_ = static_cast<uint16_t>((tempRightRaw_ * 7U + val) / 8U);
             }
+#endif
         }
     }
 

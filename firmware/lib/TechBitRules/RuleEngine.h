@@ -25,6 +25,17 @@ enum WheelSlot : uint8_t {
     SLOT_TRAILER_A3 = 5  // Codes: P3-L / P3-R
 };
 
+// Which wheel(s) of its axle a node measures.
+// SIDE_BOTH  : classic axle node with a left and a right sensor channel.
+// SIDE_LEFT / SIDE_RIGHT : single-sensor node (one piezo + one SHT40, reported on its "left" channel)
+//   mounted at that wheel. A LEFT and a RIGHT node mapped to the same slot are evaluated together
+//   as one axle, so the L-vs-R rules (temperature delta, vibration ratio) work across two modules.
+enum WheelSide : uint8_t {
+    SIDE_BOTH  = 0,
+    SIDE_LEFT  = 1,
+    SIDE_RIGHT = 2
+};
+
 inline void formatWheelCode(WheelSlot slot, bool isRightWheel, char out[8]) {
     const char side = isRightWheel ? 'R' : 'L';
     switch (slot) {
@@ -46,6 +57,17 @@ struct WheelBaseline {
     float    stdRms;
     float    lastZScore;
     bool     ready;
+
+    // Is this sensor feeling the road at all? (added after the first recorded drives, 2026-12-06:
+    // the norm had been learned while parked, and one sensor never reacted to the road)
+    float    idleFloor;      // Level the sensor shows when the wheel is not rolling (adapts by itself)
+    bool     floorInit;
+    bool     moving;         // This second is clearly above the idle floor
+    float    winMin;         // Lowest / highest RMS in the current activity window
+    float    winMax;
+    uint8_t  silentWindows;  // Consecutive windows without any reaction while the partner swung
+    bool     silent;         // Sensor is not coupled to the wheel: its channel cannot be trusted
+    bool     silentReported;
 };
 
 struct TrackedAxleNode {
@@ -55,6 +77,8 @@ struct TrackedAxleNode {
     uint32_t          lastRxMs;
     uint32_t          uptimeSec;
     WheelSlot         slot;
+    WheelSide         side;      // SIDE_BOTH unless mapped as a single-wheel node
+    bool              pairedNow; // Single-wheel node currently evaluated together with its axle partner
     can2::AxleTelemetry telemetry;
 
     // Online Auto-Baseline per wheel (L & R)
@@ -69,6 +93,7 @@ struct TrackedAxleNode {
     bool              shadowTriggered;
     bool              rightIsHotSide;
     char              lastReason[32];
+    uint32_t          activityWindowMs; // Time accumulated in the current activity window
 };
 
 struct BurstTriggerEvent {
@@ -101,7 +126,7 @@ public:
     RuleConfig& config() { return cfg_; }
     const RuleConfig& config() const { return cfg_; }
 
-    bool assignNodeSlot(uint32_t nodeId, WheelSlot slot);
+    bool assignNodeSlot(uint32_t nodeId, WheelSlot slot, WheelSide side = SIDE_BOTH);
 
     void onAxleTelemetry(const can2::AxleTelemetry& t, bool fromTrailer, uint32_t nowMs);
     void onNodeHeartbeat(const can2::NodeHeartbeat& hb, bool fromTrailer, uint32_t nowMs);
@@ -115,7 +140,10 @@ public:
 
 private:
     int  findOrCreateNode(uint32_t nodeId);
+    int  findAxlePartner(int leftIdx) const;
+    can2::AxleTelemetry axleView(int primaryIdx, int partnerIdx) const;
     void updateWheelBaseline(WheelBaseline& b, float rms, bool allowLearn);
+    void updateWheelActivity(WheelBaseline& b, float rms) const;
 
     RuleConfig          cfg_;
     char                tractorId_[16];

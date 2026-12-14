@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="uk" data-connection="connected" data-vehicle="truck" data-has-trailer data-has-ble data-has-lte data-has-sd>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Події · TechBIT</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="demo.js"></script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-wheel" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v6M12 15v6M3 12h6M15 12h6"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M3.5 18a9 9 0 1 1 17 0"/><path d="M12 14l4-4"/><circle cx="12" cy="14" r="1.2"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0V7zM12 17v5"/></symbol>
+  <symbol id="i-unplug" viewBox="0 0 24 24"><path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0V7zM12 17v5M3 3l18 18"/></symbol>
+  <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 3.9 2.4 17.5A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16 10"/></symbol>
+  <symbol id="i-can" viewBox="0 0 24 24"><path d="M2 12h20"/><path d="M6 12V7M12 12V5M18 12V7M6 12v5M18 12v5"/><circle cx="6" cy="7" r="1.5"/><circle cx="12" cy="5" r="1.5"/><circle cx="18" cy="7" r="1.5"/></symbol>
+  <symbol id="i-ble" viewBox="0 0 24 24"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></symbol>
+  <symbol id="i-lte" viewBox="0 0 24 24"><path d="M5 20v-4M10 20v-8M15 20v-12M20 20V4"/></symbol>
+  <symbol id="i-sd" viewBox="0 0 24 24"><path d="M7 3h8l4 4v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M10 7v3M13 7v3M16 8v2"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
+</svg>
+
+<header class="topbar">
+  <a class="brand" href="index.html">
+    <span class="brand-mark"><svg class="icon"><use href="#i-wheel"/></svg></span>
+    <span><span class="brand-name">TechBIT</span> <span class="brand-sub">панель стенду</span></span>
+  </a>
+  <nav class="nav" aria-label="Розділи">
+    <a href="index.html"><svg class="icon"><use href="#i-gauge"/></svg>Датчики</a>
+    <a href="incidents.html" aria-current="page"><svg class="icon"><use href="#i-list"/></svg>Події <span class="nav-count" data-needs="connection" aria-label="3 відкриті">3</span></a>
+    <a href="settings.html"><svg class="icon"><use href="#i-sliders"/></svg>Налаштування</a>
+  </nav>
+  <div class="topbar-end">
+    <span class="port">
+      <span class="port-dot"></span>
+      <span class="port-text" data-needs="connection"><span class="mono">COM3</span> · 115200</span>
+      <span class="port-text" data-show="disconnected">Порт не підключено</span>
+    </span>
+    <button class="btn btn-sm" type="button" data-needs="connection serial" data-action="disconnect"><svg class="icon"><use href="#i-unplug"/></svg>Відключити</button>
+    <button class="btn btn-sm btn-primary" type="button" data-show="disconnected" data-needs="serial" data-action="connect"><svg class="icon"><use href="#i-plug"/></svg>Підключити порт</button>
+    <button class="btn btn-sm btn-quiet btn-icon" type="button" data-action="theme" aria-label="Змінити тему"><svg class="icon"><use href="#i-theme"/></svg></button>
+  </div>
+</header>
+
+<main class="page">
+  <div class="page-head">
+    <div>
+      <h1>Події</h1>
+      <p>Відхилення, які система тримала довше за час підтвердження. Закрийте подію, коли знайшли причину: так система вчиться відрізняти справжню несправність від хибної тривоги.</p>
+    </div>
+    <a class="btn btn-sm" href="/api/export.csv" download><svg class="icon"><use href="#i-download"/></svg>Завантажити CSV</a>
+  </div>
+
+  <p class="notice" data-show="disconnected" role="note" style="margin-bottom: 24px"><svg class="icon"><use href="#i-alert"/></svg><span>Блок не підключено. Показано події, збережені раніше. Нові з'являться після підключення порту.</span></p>
+
+  <section class="panel" aria-labelledby="events-title">
+    <h2 id="events-title" class="visually-hidden">Список подій</h2>
+    <div class="toolbar">
+      <p class="summary num"><b>5</b> подій за добу · <b>3</b> відкриті<span data-needs="sd"> · на карті пам'яті <b>148</b></span></p>
+      <nav class="seg" aria-label="Фільтр подій">
+        <a href="?filter=all" aria-current="true">Усі</a>
+        <a href="?filter=open">Відкриті</a>
+        <a href="?filter=closed">Закриті</a>
+      </nav>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <caption class="visually-hidden">Події: час, колесо, причина, рівень, показники й стан</caption>
+        <thead>
+          <tr>
+            <th scope="col">Час, UTC</th>
+            <th scope="col">Колесо</th>
+            <th scope="col">Що сталося</th>
+            <th scope="col">Рівень</th>
+            <th scope="col" class="r">Темп. / Δ Л/П, °C</th>
+            <th scope="col" class="r">Вібрація, мм/с</th>
+            <th scope="col" class="r">Причина за перевіркою</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr data-needs="trailer">
+            <td><time datetime="2026-12-08T14:31:02Z">08.12 14:31:02</time></td>
+            <th scope="row" class="mono">P2-R</th>
+            <td>Різниця лівого й правого понад поріг</td>
+            <td><span class="tag" data-sev="warn">Жовтий</span></td>
+            <td class="r">61,4 / 18,3</td>
+            <td class="r">1,31</td>
+            <td>
+              <form class="row-actions" action="/api/command" method="post">
+                <label class="visually-hidden" for="res-1">Причина для події P2-R о 14:31</label>
+                <select class="select" id="res-1" name="resolution">
+                  <option value="">Вибрати…</option>
+                  <option value="BRAKE_STUCK">Гальмо</option>
+                  <option value="BEARING_FAULT">Підшипник</option>
+                  <option value="TIRE_ISSUE">Шина</option>
+                  <option value="SENSOR_FAULT">Датчик</option>
+                  <option value="FALSE_POSITIVE">Хибна тривога</option>
+                </select>
+                <button class="btn btn-sm" type="submit">Закрити</button>
+              </form>
+            </td>
+          </tr>
+          <tr data-needs="trailer">
+            <td><time datetime="2026-12-08T13:58:40Z">08.12 13:58:40</time></td>
+            <th scope="row" class="mono">P2-R</th>
+            <td>Відхилення від норми колеса, 3,7σ</td>
+            <td><span class="tag" data-sev="warn">Жовтий</span></td>
+            <td class="r">55,0 / 12,6</td>
+            <td class="r">1,22</td>
+            <td>
+              <form class="row-actions" action="/api/command" method="post">
+                <label class="visually-hidden" for="res-2">Причина для події P2-R о 13:58</label>
+                <select class="select" id="res-2" name="resolution">
+                  <option value="">Вибрати…</option>
+                  <option value="BRAKE_STUCK">Гальмо</option>
+                  <option value="BEARING_FAULT">Підшипник</option>
+                  <option value="TIRE_ISSUE">Шина</option>
+                  <option value="SENSOR_FAULT">Датчик</option>
+                  <option value="FALSE_POSITIVE">Хибна тривога</option>
+                </select>
+                <button class="btn btn-sm" type="submit">Закрити</button>
+              </form>
+            </td>
+          </tr>
+          <tr>
+            <td><time datetime="2026-12-08T11:12:15Z">08.12 11:12:15</time></td>
+            <th scope="row" class="mono">T1-L</th>
+            <td>Вібрація одного колеса</td>
+            <td><span class="tag" data-sev="warn">Жовтий</span></td>
+            <td class="r">40,2 / 1,1</td>
+            <td class="r">3,92</td>
+            <td>
+              <form class="row-actions" action="/api/command" method="post">
+                <label class="visually-hidden" for="res-3">Причина для події T1-L о 11:12</label>
+                <select class="select" id="res-3" name="resolution">
+                  <option value="">Вибрати…</option>
+                  <option value="BRAKE_STUCK">Гальмо</option>
+                  <option value="BEARING_FAULT">Підшипник</option>
+                  <option value="TIRE_ISSUE">Шина</option>
+                  <option value="SENSOR_FAULT">Датчик</option>
+                  <option value="FALSE_POSITIVE">Хибна тривога</option>
+                </select>
+                <button class="btn btn-sm" type="submit">Закрити</button>
+              </form>
+            </td>
+          </tr>
+          <tr>
+            <td><time datetime="2026-12-07T17:20:05Z">07.12 17:20:05</time></td>
+            <th scope="row" class="mono">T1-R</th>
+            <td>Критичний перегрів гальма</td>
+            <td><span class="tag" data-sev="crit">Червоний</span></td>
+            <td class="r">97,2 / 41,0</td>
+            <td class="r">1,40</td>
+            <td class="r"><span class="tag">Гальмо</span></td>
+          </tr>
+          <tr data-needs="truck">
+            <td><time datetime="2026-12-07T09:47:33Z">07.12 09:47:33</time></td>
+            <th scope="row" class="mono">T2-L</th>
+            <td>Вібрація одного колеса</td>
+            <td><span class="tag" data-sev="warn">Жовтий</span></td>
+            <td class="r">45,8 / 2,0</td>
+            <td class="r">3,71</td>
+            <td class="r"><span class="tag">Хибна тривога</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Порожній стан: бекенд показує замість таблиці, коли подій немає. -->
+    <div class="empty" hidden>
+      <b>Подій ще немає</b>
+      <p>Подія з'являється, коли колесо тримає відхилення довше за час підтвердження: 60 с для жовтого рівня, 5 с для червоного.</p>
+    </div>
+  </section>
+</main>
+
+<div class="demo" role="group" aria-label="Демо-стан сторінки">
+  <span>Демо-стан</span>
+  <div class="seg">
+    <label><input type="radio" name="demo-state" value="none">Не підключено</label>
+    <label><input type="radio" name="demo-state" value="mvp">Легковик MVP</label>
+    <label><input type="radio" name="demo-state" value="truck" checked>Фура, 5 осей</label>
+  </div>
+</div>
+</body>
+</html>

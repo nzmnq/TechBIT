@@ -11,7 +11,6 @@
 #include "BlackBoxBuffer.h"
 #include "CanBusManager.h"
 #include "InstallerBleService.h"
-#include "LteOfflineQueue.h"
 #include "OtaManager.h"
 #include "RoundDisplayGc9a01.h"
 #include "RuleConfig.h"
@@ -22,6 +21,10 @@
 #include "esp_now_protocol.h"
 #include "techbit_config.h"
 
+#if TECHBIT_ENABLE_LTE
+#include "LteOfflineQueue.h"
+#endif
+
 using namespace techbit;
 
 namespace {
@@ -29,7 +32,9 @@ namespace {
 CanBusManager           g_can;
 rules::RuleEngine       g_rules;
 rules::BlackBoxBuffer   g_blackBox;
+#if TECHBIT_ENABLE_LTE
 LteOfflineQueue         g_lte;
+#endif
 InstallerBleService     g_ble;
 RoundDisplayGc9a01      g_display;
 SdCardLogger            g_sd;
@@ -39,10 +44,18 @@ QueueHandle_t           g_canRxQueue    = nullptr;
 QueueHandle_t           g_espNowQueue   = nullptr;
 
 char                    g_deviceId[16]  = "S3_000000";
+uint32_t                g_bootId        = 0;   // Power-cycle counter (NVS); orders the SD log sessions
 uint32_t                g_eventSeq      = 0;
 uint32_t                g_lastEvalMs    = 0;
 uint32_t                g_lastDispMs    = 0;
+#if TECHBIT_ENABLE_LTE
 uint32_t                g_lastLteHbMs   = 0;
+#endif
+uint32_t                g_lastSdRetryMs = 0;
+uint32_t                g_lineSeq       = 0;   // Counter "n" on every Serial JSON line: a gap is a loss on USB
+bool                    g_clockSet      = false; // Wall clock received from the host ("time <epoch>")
+uint32_t                g_clockBaseEpoch = 0;
+uint32_t                g_clockBaseMs   = 0;
 uint32_t                g_lastBtnMs     = 0;
 uint32_t                g_ledTestEndMs  = 0;
 char                    g_cmdBuf[256];
@@ -58,14 +71,127 @@ struct EspNowRxItem {
 // Reassembly cache for incoming Tractor CAN extended frames (two frames per node)
 can2::AxleTelemetry     g_tractorNodes[kMaxTrackedNodes];
 
+// Per-node link accounting, done where the frames are received, so that a gap on CAN can be told
+// apart from a gap on USB (Serial lines carry their own counter "n"). Same index as g_tractorNodes.
+struct NodeLinkDiag {
+    uint32_t rxFrames;      // All CAN frames accepted from this node
+    uint32_t lostTelemetry; // Telemetry sets missing by the node's own sequence number
+    uint32_t resyncs;       // Sequence restarted, i.e. the node rebooted
+    uint32_t lastSeqRxMs;
+    uint8_t  lastSeq;
+    bool     haveSeq;
+};
+NodeLinkDiag            g_nodeDiag[kMaxTrackedNodes];
+
+void noteTelemetrySeq(NodeLinkDiag& d, uint8_t seq, uint32_t nowMs) {
+    if (d.haveSeq) {
+        const uint8_t gap = static_cast<uint8_t>(seq - d.lastSeq - 1U);
+        if (gap != 0U) {
+            // A node sends one telemetry set per second. More missing numbers than seconds elapsed
+            // means its counter restarted (reboot), not that this many frames were lost.
+            const uint32_t elapsedS = (nowMs - d.lastSeqRxMs + 500U) / 1000U;
+            if (gap <= elapsedS + 1U) {
+                d.lostTelemetry += gap;
+            } else {
+                ++d.resyncs;
+            }
+        }
+    }
+    d.lastSeq     = seq;
+    d.lastSeqRxMs = nowMs;
+    d.haveSeq     = true;
+}
+
+const NodeLinkDiag* findNodeDiag(uint32_t nodeId) {
+    for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+        if (g_tractorNodes[i].nodeId == nodeId && nodeId != 0U) return &g_nodeDiag[i];
+    }
+    return nullptr;
+}
+
+// Re-apply the axle slot saved for this node (BLE "MAP:" or CLI "map") the first time it is seen
+// after power-up. Without this the saved mapping was never read back, and front / rear depended on
+// which node happened to transmit first.
+void restoreNodeSlotFromNvs(uint32_t nodeId) {
+    char key[16];
+    std::snprintf(key, sizeof(key), "n_%06X", static_cast<unsigned>(nodeId));
+    g_prefs.begin("tb_s3", true);
+    const uint8_t packed = g_prefs.getUChar(key, 0);
+    g_prefs.end();
+    // Low nibble = slot (1..5), bits 4..5 = wheel side (0 both, 1 left, 2 right). Values written by
+    // older firmware are plain slots, i.e. side "both".
+    const uint8_t slot = packed & 0x0FU;
+    const uint8_t side = (packed >> 4) & 0x03U;
+    if (slot >= rules::SLOT_TRACTOR_A1 && slot <= rules::SLOT_TRAILER_A3 && side <= rules::SIDE_RIGHT) {
+        g_rules.assignNodeSlot(nodeId, static_cast<rules::WheelSlot>(slot),
+                               static_cast<rules::WheelSide>(side));
+    }
+}
+
 can2::AxleTelemetry* getOrCreateCanNode(uint32_t nodeId) {
     for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
-        if (g_tractorNodes[i].nodeId == nodeId || g_tractorNodes[i].nodeId == 0U) {
+        if (g_tractorNodes[i].nodeId == nodeId) {
+            return &g_tractorNodes[i];
+        }
+        if (g_tractorNodes[i].nodeId == 0U) {
             g_tractorNodes[i].nodeId = nodeId;
+            restoreNodeSlotFromNvs(nodeId);
             return &g_tractorNodes[i];
         }
     }
     return nullptr;
+}
+
+// Wall clock. Without a modem the unit has no time source at all, so the epoch restarts at
+// 1970-01-01T00:00:00Z on every power-up: the timestamps are plainly "time since boot", and
+// g_bootId (also in the SD file names) is what orders the sessions. A host on USB can supply the real
+// time with the "time <epoch>" command; from then on events and SD files carry real dates.
+uint32_t currentUtcEpoch(uint32_t nowMs) {
+    if (g_clockSet) {
+        return g_clockBaseEpoch + (nowMs - g_clockBaseMs) / 1000U;
+    }
+#if TECHBIT_ENABLE_LTE
+    return g_lte.currentUtcEpoch(nowMs);
+#else
+    return nowMs / 1000U;
+#endif
+}
+
+bool lteModemOnline() {
+#if TECHBIT_ENABLE_LTE
+    return g_lte.isModemOnline();
+#else
+    return false;
+#endif
+}
+
+unsigned ltePendingCount() {
+#if TECHBIT_ENABLE_LTE
+    return static_cast<unsigned>(g_lte.pendingCount());
+#else
+    return 0U;
+#endif
+}
+
+// Cabin LEDs / buzzer: no-ops when the hardware is not fitted (TECHBIT_ENABLE_* = 0).
+void setStatusLeds(bool green, bool yellow, bool red) {
+#if TECHBIT_ENABLE_STATUS_LEDS
+    digitalWrite(PIN_LED_GREEN, green ? HIGH : LOW);
+    digitalWrite(PIN_LED_YELLOW, yellow ? HIGH : LOW);
+    digitalWrite(PIN_LED_RED, red ? HIGH : LOW);
+#else
+    (void)green;
+    (void)yellow;
+    (void)red;
+#endif
+}
+
+void setBuzzer(bool on) {
+#if TECHBIT_ENABLE_BUZZER
+    digitalWrite(PIN_BUZZER, on ? HIGH : LOW);
+#else
+    (void)on;
+#endif
 }
 
 void deriveS3DeviceId() {
@@ -80,10 +206,14 @@ void saveMappingAndIdsToNvs() {
     g_prefs.putString("trailer_id", g_rules.trailerId());
     const auto* nodes = g_rules.nodes();
     for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
-        if (nodes[i].used && nodes[i].slot != rules::SLOT_UNASSIGNED) {
-            char key[16];
-            std::snprintf(key, sizeof(key), "n_%06X", static_cast<unsigned>(nodes[i].telemetry.nodeId));
-            g_prefs.putUChar(key, static_cast<uint8_t>(nodes[i].slot));
+        if (!nodes[i].used) continue;
+        char key[16];
+        std::snprintf(key, sizeof(key), "n_%06X", static_cast<unsigned>(nodes[i].telemetry.nodeId));
+        if (nodes[i].slot != rules::SLOT_UNASSIGNED) {
+            g_prefs.putUChar(key, static_cast<uint8_t>(static_cast<uint8_t>(nodes[i].slot) |
+                                                       (static_cast<uint8_t>(nodes[i].side) << 4)));
+        } else if (g_prefs.isKey(key)) {
+            g_prefs.remove(key); // Node lost its slot to another one: do not restore the stale mapping
         }
     }
     g_prefs.end();
@@ -105,6 +235,9 @@ void loadStateFromNvs() {
     cfg.yellowConfirmMs    = g_prefs.getUInt("y_ms", cfg.yellowConfirmMs);
     cfg.shadowModeEnabled  = g_prefs.getBool("shadow", cfg.shadowModeEnabled);
     cfg.configVersion      = g_prefs.getUInt("cfg_ver", 1);
+
+    g_bootId = g_prefs.getUInt("boot_n", 0) + 1U;
+    g_prefs.putUInt("boot_n", g_bootId);
     g_prefs.end();
 }
 
@@ -167,44 +300,39 @@ void canRxTask(void* /*param*/) {
 
 void updateCabinMiniLedIndicator(const rules::CabinIndicatorState& ind, uint32_t nowMs) {
     if (nowMs < g_ledTestEndMs) {
-        bool blink = ((nowMs / 150U) % 2U) == 0U;
-        digitalWrite(PIN_LED_GREEN, LOW);
-        digitalWrite(PIN_LED_YELLOW, blink ? HIGH : LOW);
-        digitalWrite(PIN_LED_RED, blink ? LOW : HIGH);
-        digitalWrite(PIN_BUZZER, LOW);
+        const bool blink = ((nowMs / 150U) % 2U) == 0U;
+        setStatusLeds(false, blink, !blink);
+        setBuzzer(false);
         return;
     }
 
     switch (ind.driverSeverity) {
         case rules::SEV_RED:
-            digitalWrite(PIN_LED_GREEN, LOW);
-            digitalWrite(PIN_LED_YELLOW, LOW);
-            digitalWrite(PIN_LED_RED, HIGH);
-            digitalWrite(PIN_BUZZER, ((nowMs % 600U) < 250U) ? HIGH : LOW);
+            setStatusLeds(false, false, true);
+            setBuzzer((nowMs % 600U) < 250U);
             break;
         case rules::SEV_YELLOW:
-            digitalWrite(PIN_LED_GREEN, LOW);
-            digitalWrite(PIN_LED_YELLOW, HIGH);
-            digitalWrite(PIN_LED_RED, LOW);
-            digitalWrite(PIN_BUZZER, LOW);
+            setStatusLeds(false, true, false);
+            setBuzzer(false);
             break;
         case rules::SEV_GREEN:
         case rules::SEV_SHADOW: // Strictly hidden from driver!
         default:
-            digitalWrite(PIN_LED_GREEN, (ind.activeNodeCount > 0 || ((nowMs / 700U) % 2U) == 0U) ? HIGH : LOW);
-            digitalWrite(PIN_LED_YELLOW, LOW);
-            digitalWrite(PIN_LED_RED, LOW);
-            digitalWrite(PIN_BUZZER, LOW);
+            setStatusLeds(ind.activeNodeCount > 0 || ((nowMs / 700U) % 2U) == 0U, false, false);
+            setBuzzer(false);
             break;
     }
 }
 
 void triggerBlackBoxUpload(const rules::BurstTriggerEvent& trig, uint32_t nowMs) {
-    const uint32_t epochSec = g_lte.currentUtcEpoch(nowMs);
+    const uint32_t epochSec = currentUtcEpoch(nowMs);
     char tsUtc[24];
     char uuid[40];
     rules::BlackBoxBuffer::formatIsoUtc(epochSec, tsUtc);
-    rules::BlackBoxBuffer::makeEventUuid(epochSec, trig.triggerNodeId, ++g_eventSeq, uuid);
+    // Without a real clock epochSec and the per-boot sequence both repeat after every power-up,
+    // so the boot counter is mixed in to keep event UUIDs unique across ignition cycles.
+    ++g_eventSeq;
+    rules::BlackBoxBuffer::makeEventUuid(epochSec, trig.triggerNodeId, (g_bootId << 16) ^ g_eventSeq, uuid);
 
     can2::AxleTelemetry summaries[kMaxTrackedNodes];
     const uint8_t sumCount = g_rules.collectSummaries(summaries, kMaxTrackedNodes);
@@ -227,7 +355,9 @@ void triggerBlackBoxUpload(const rules::BurstTriggerEvent& trig, uint32_t nowMs)
         summaries,
         sumCount);
 
+#if TECHBIT_ENABLE_LTE
     g_lte.enqueuePayload(jsonBuf);
+#endif
     g_sd.saveAnomalyBurst(g_eventSeq, trig.wheelCode, sevStr, jsonBuf);
 
     // Ask trigger C3 Node for raw detail chunk burst as well
@@ -241,7 +371,7 @@ void triggerBlackBoxUpload(const rules::BurstTriggerEvent& trig, uint32_t nowMs)
 
 bool                    g_serialJson    = true;
 
-void publishS3WorkbenchJson() {
+void publishS3WorkbenchJson(uint32_t nowMs) {
     const auto& ind = g_rules.indicator();
     const char* sev = (ind.driverSeverity == rules::SEV_RED)
                           ? "RED"
@@ -250,11 +380,18 @@ void publishS3WorkbenchJson() {
     static char buf[1900]; // main's SD/CAN fields + esp-code's vehicle class and per-node ML fields
     size_t pos = static_cast<size_t>(std::snprintf(
         buf, sizeof(buf),
-        "{\"type\":\"techbit_s3_master\",\"mcu\":\"ESP32-S3\",\"deviceId\":\"%s\","
+        "{\"type\":\"techbit_s3_master\",\"n\":%lu,\"boot\":%lu,\"tMs\":%lu,\"utc\":%lu,\"timeSet\":%s,"
+        "\"fw\":\"%s\",\"mcu\":\"ESP32-S3\",\"deviceId\":\"%s\","
         "\"vehicleClass\":\"%s\",\"tractorId\":\"%s\",\"trailerId\":\"%s\",\"severity\":\"%s\",\"wheelCode\":\"%s\","
         "\"buzzerOn\":%s,\"activeNodes\":%u,\"offlineNodes\":%u,\"blackBoxRecs\":%u,"
         "\"bleActive\":%s,\"lteOnline\":%s,\"pendingQueue\":%u,\"shadow\":%s,"
         "\"sdMounted\":%s,\"sdEvents\":%lu,\"canRx\":%lu,\"nodes\":[",
+        static_cast<unsigned long>(++g_lineSeq),
+        static_cast<unsigned long>(g_bootId),
+        static_cast<unsigned long>(nowMs),
+        static_cast<unsigned long>(currentUtcEpoch(nowMs)),
+        g_clockSet ? "true" : "false",
+        kFirmwareVersion,
         g_deviceId,
         veh,
         g_rules.tractorId(),
@@ -266,8 +403,8 @@ void publishS3WorkbenchJson() {
         static_cast<unsigned>(ind.offlineNodeCount),
         static_cast<unsigned>(g_blackBox.size()),
         g_ble.isActive() ? "true" : "false",
-        g_lte.isModemOnline() ? "true" : "false",
-        static_cast<unsigned>(g_lte.pendingCount()),
+        lteModemOnline() ? "true" : "false",
+        ltePendingCount(),
         g_rules.config().shadowModeEnabled ? "true" : "false",
         g_sd.isMounted() ? "true" : "false",
         static_cast<unsigned long>(g_sd.savedEvents()),
@@ -308,6 +445,66 @@ void publishS3WorkbenchJson() {
     Serial.println(buf);
 }
 
+// One line per tracked node per second with everything the node sent and the state the rules hold
+// for it. The summary line above is kept as it is for the workbench; these lines are what a host
+// logger records, so a drive can be analysed (or replayed through the rules) without loss.
+void publishAxleLines(uint32_t nowMs) {
+    static char buf[800];
+    const auto* nodes = g_rules.nodes();
+    for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+        const rules::TrackedAxleNode& nd = nodes[i];
+        if (!nd.used) continue;
+        const can2::AxleTelemetry& t = nd.telemetry;
+        const NodeLinkDiag* diag = findNodeDiag(t.nodeId);
+        char nid[12];
+        can2::formatNodeIdString(t.nodeId, nid);
+        const char* side = (nd.side == rules::SIDE_LEFT) ? "L" : ((nd.side == rules::SIDE_RIGHT) ? "R" : "B");
+        std::snprintf(
+            buf, sizeof(buf),
+            "{\"type\":\"techbit_axle\",\"n\":%lu,\"boot\":%lu,\"tMs\":%lu,\"id\":\"%s\",\"slot\":%u,\"side\":\"%s\","
+            "\"paired\":%s,\"online\":%s,\"trailer\":%s,\"seq\":%u,\"flags\":%u,\"up\":%lu,"
+            "\"tL\":%.2f,\"tR\":%.2f,\"vL\":%.3f,\"vR\":%.3f,\"pkL\":%.2f,\"pkR\":%.2f,\"crL\":%.2f,\"crR\":%.2f,"
+            "\"fL\":%u,\"fR\":%u,\"kL\":%.2f,\"kR\":%.2f,\"hfL\":%.3f,\"hfR\":%.3f,"
+            "\"tonL\":%.2f,\"tonR\":%.2f,\"lowL\":%.3f,\"lowR\":%.3f,"
+            "\"zL\":%.2f,\"zR\":%.2f,\"bL\":%s,\"bR\":%s,\"mvL\":%s,\"mvR\":%s,\"silL\":%s,\"silR\":%s,\"yMs\":%lu,\"rMs\":%lu,\"yLatch\":%s,\"rLatch\":%s,"
+            "\"hotR\":%s,\"reason\":\"%s\",\"rx\":%lu,\"lost\":%lu,\"resync\":%lu}",
+            static_cast<unsigned long>(++g_lineSeq),
+            static_cast<unsigned long>(g_bootId),
+            static_cast<unsigned long>(nowMs),
+            nid,
+            static_cast<unsigned>(nd.slot),
+            side,
+            nd.pairedNow ? "true" : "false",
+            nd.online ? "true" : "false",
+            nd.fromTrailer ? "true" : "false",
+            static_cast<unsigned>(t.seq),
+            static_cast<unsigned>(t.statusFlags),
+            static_cast<unsigned long>(nd.uptimeSec),
+            t.tempLeftC, t.tempRightC, t.vibRmsLeft, t.vibRmsRight,
+            t.vibPeakLeft, t.vibPeakRight, t.crestLeft, t.crestRight,
+            static_cast<unsigned>(t.domFreqLeftHz), static_cast<unsigned>(t.domFreqRightHz),
+            t.kurtosisLeft, t.kurtosisRight, t.hfEnergyLeft, t.hfEnergyRight,
+            t.tonalityLeft, t.tonalityRight, t.bandLowLeft, t.bandLowRight,
+            nd.baseLeft.lastZScore, nd.baseRight.lastZScore,
+            nd.baseLeft.ready ? "true" : "false",
+            nd.baseRight.ready ? "true" : "false",
+            nd.baseLeft.moving ? "true" : "false",
+            nd.baseRight.moving ? "true" : "false",
+            nd.baseLeft.silent ? "true" : "false",
+            nd.baseRight.silent ? "true" : "false",
+            static_cast<unsigned long>(nd.yellowAccumMs),
+            static_cast<unsigned long>(nd.redAccumMs),
+            nd.yellowLatched ? "true" : "false",
+            nd.redLatched ? "true" : "false",
+            nd.rightIsHotSide ? "true" : "false",
+            nd.lastReason[0] ? nd.lastReason : "NORMAL",
+            static_cast<unsigned long>(diag ? diag->rxFrames : 0U),
+            static_cast<unsigned long>(diag ? diag->lostTelemetry : 0U),
+            static_cast<unsigned long>(diag ? diag->resyncs : 0U));
+        Serial.println(buf);
+    }
+}
+
 void printStatus() {
     const auto& ind = g_rules.indicator();
     const auto& cfg = g_rules.config();
@@ -321,10 +518,11 @@ void printStatus() {
                   ind.offlineNodeCount,
                   g_blackBox.size(),
                   g_ble.isActive() ? "ON(15m)" : "OFF",
-                  g_lte.isModemOnline() ? "ONLINE" : "OFFLINE",
-                  g_lte.pendingCount(),
+                  TECHBIT_ENABLE_LTE ? (lteModemOnline() ? "ONLINE" : "OFFLINE") : "DISABLED",
+                  ltePendingCount(),
                   static_cast<unsigned long>(cfg.configVersion));
-    Serial.printf("TFT=%s(%s) SD=%s(%lu/%luMB rows=%lu events=%lu) CAN_RX=%lu\n",
+    Serial.printf("Boot=%lu TFT=%s(%s) SD=%s(%lu/%luMB rows=%lu events=%lu) CAN_RX=%lu\n",
+                  static_cast<unsigned long>(g_bootId),
                   g_display.isReady() ? "OK" : "ERR",
                   g_display.usingPsram() ? "PSRAM" : "BAND",
                   g_sd.isMounted() ? "MOUNTED" : "ABSENT",
@@ -333,7 +531,20 @@ void printStatus() {
                   static_cast<unsigned long>(g_sd.loggedRows()),
                   static_cast<unsigned long>(g_sd.savedEvents()),
                   static_cast<unsigned long>(g_can.rxCount()));
-    Serial.println("CLI: status | ble on | ble off | cfg <json> | sd | disp | sim | dump\n");
+    const auto* nodes = g_rules.nodes();
+    for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+        if (!nodes[i].used) continue;
+        char nid[12];
+        char code[8];
+        can2::formatNodeIdString(nodes[i].telemetry.nodeId, nid);
+        rules::formatWheelCode(nodes[i].slot, nodes[i].side == rules::SIDE_RIGHT, code);
+        if (nodes[i].side == rules::SIDE_BOTH) code[2] = '\0'; // Two-channel axle node: "T1", not "T1-L"
+        Serial.printf("  node %s slot=%u (%s)%s %s\n",
+                      nid, static_cast<unsigned>(nodes[i].slot), code,
+                      nodes[i].pairedNow ? " paired L+R" : "",
+                      nodes[i].online ? "ONLINE" : "OFFLINE");
+    }
+    Serial.println("CLI: status | time <epoch> | map <nodeId> <1..5> [L|R] | ble on | ble off | cfg <json> | sd | disp | sim | dump\n");
 }
 
 void handleSerialCmd(const char* line) {
@@ -369,11 +580,84 @@ void handleSerialCmd(const char* line) {
     } else if (std::strcmp(line, "log features") == 0 || std::strcmp(line, "log fft") == 0 ||
                std::strcmp(line, "log raw") == 0) {
         Serial.printf("[S3 Master] Log mode acknowledged: %s\n", line + 4);
+    } else if (std::strncmp(line, "map ", 4) == 0) {
+        // map <NODE_ID> <SLOT> [L|R]: e.g. "map C3_A1B2C3 1 L".
+        // Slots: 1=T1 (front), 2=T2 (rear), 3..5=P1..P3 (trailer). L / R marks a single-sensor module
+        // mounted at that wheel; an L and an R module on the same slot are evaluated as one axle.
+        const char* arg = line + 4;
+        if (std::strncmp(arg, "C3_", 3) == 0) arg += 3;
+        char* end = nullptr;
+        const uint32_t nid  = static_cast<uint32_t>(std::strtoul(arg, &end, 16)) & 0xFFFFFFU;
+        char* sideArg = nullptr;
+        const int slot = (end != nullptr) ? static_cast<int>(std::strtol(end, &sideArg, 10)) : 0;
+        rules::WheelSide side = rules::SIDE_BOTH;
+        bool sideOk = true;
+        while (sideArg != nullptr && *sideArg == ' ') ++sideArg;
+        if (sideArg != nullptr && *sideArg != '\0') {
+            if ((*sideArg == 'L' || *sideArg == 'l') && sideArg[1] == '\0') {
+                side = rules::SIDE_LEFT;
+            } else if ((*sideArg == 'R' || *sideArg == 'r') && sideArg[1] == '\0') {
+                side = rules::SIDE_RIGHT;
+            } else {
+                sideOk = false;
+            }
+        }
+        // Only nodes already seen on the bus can be mapped (a mistyped id would otherwise create a
+        // phantom entry), and a slot belongs to one node: whoever held it before becomes unassigned.
+        bool known = false;
+        const auto* tracked = g_rules.nodes();
+        for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+            if (tracked[i].used && tracked[i].telemetry.nodeId == nid) known = true;
+        }
+        if (nid == 0U || slot < 1 || slot > 5 || !sideOk) {
+            Serial.println("[S3 Master] Usage: map <NODE_ID> <1..5> [L|R]  (1=T1 front, 2=T2 rear, 3..5=P1..P3; "
+                           "L/R = single-sensor module at the left/right wheel)");
+        } else if (!known) {
+            Serial.printf("[S3 Master] Node C3_%06X has not been seen on the bus yet (see \"status\")\n",
+                          static_cast<unsigned>(nid));
+        } else {
+            // A slot holds either one two-channel node, or one LEFT plus one RIGHT module
+            for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+                if (!tracked[i].used || tracked[i].telemetry.nodeId == nid ||
+                    static_cast<int>(tracked[i].slot) != slot) {
+                    continue;
+                }
+                if (side == rules::SIDE_BOTH || tracked[i].side == rules::SIDE_BOTH || tracked[i].side == side) {
+                    g_rules.assignNodeSlot(tracked[i].telemetry.nodeId, rules::SLOT_UNASSIGNED);
+                }
+            }
+            g_rules.assignNodeSlot(nid, static_cast<rules::WheelSlot>(slot), side);
+            saveMappingAndIdsToNvs();
+            Serial.printf("[S3 Master] Node C3_%06X mapped to slot %d%s and saved\n",
+                          static_cast<unsigned>(nid), slot,
+                          side == rules::SIDE_LEFT ? " (left wheel)" : (side == rules::SIDE_RIGHT ? " (right wheel)" : ""));
+        }
     } else if (std::strncmp(line, "cfg ", 4) == 0) {
         if (rules::applyJsonConfigUpdate(line + 4, g_rules.config())) {
             saveConfigToNvs();
             Serial.printf("[S3 Master] Updated remote config to v%lu\n",
                           static_cast<unsigned long>(g_rules.config().configVersion));
+        }
+    } else if (std::strncmp(line, "time ", 5) == 0) {
+        // time <UNIX_EPOCH_SECONDS>: the unit has no clock of its own, the host logger sets it on connect
+        const uint32_t epoch = static_cast<uint32_t>(std::strtoul(line + 5, nullptr, 10));
+        if (epoch >= 1700000000UL) {
+            const uint32_t nowMs = millis();
+            g_clockSet       = true;
+            g_clockBaseEpoch = epoch;
+            g_clockBaseMs    = nowMs;
+            char iso[24];
+            rules::BlackBoxBuffer::formatIsoUtc(epoch, iso);
+            Serial.printf("{\"type\":\"techbit_time\",\"n\":%lu,\"boot\":%lu,\"tMs\":%lu,\"utc\":%lu,\"iso\":\"%s\"}\n",
+                          static_cast<unsigned long>(++g_lineSeq),
+                          static_cast<unsigned long>(g_bootId),
+                          static_cast<unsigned long>(nowMs),
+                          static_cast<unsigned long>(epoch), iso);
+            char msg[48];
+            std::snprintf(msg, sizeof(msg), "TIME_SET %s", iso);
+            g_sd.logSystemEvent(nowMs, msg);
+        } else {
+            Serial.println("[S3 Master] Usage: time <unix_epoch_seconds>");
         }
     } else if (std::strcmp(line, "sd") == 0) {
         if (!g_sd.isMounted()) {
@@ -429,10 +713,14 @@ void setup() {
 
     OtaManager::confirmAppValidAfterSelfTest();
 
+#if TECHBIT_ENABLE_STATUS_LEDS
     pinMode(PIN_LED_GREEN, OUTPUT);
     pinMode(PIN_LED_YELLOW, OUTPUT);
     pinMode(PIN_LED_RED, OUTPUT);
+#endif
+#if TECHBIT_ENABLE_BUZZER
     pinMode(PIN_BUZZER, OUTPUT);
+#endif
     pinMode(PIN_BTN_SERVICE, INPUT_PULLUP);
 
     Serial.begin(115200);
@@ -457,10 +745,22 @@ void setup() {
         esp_now_register_recv_cb(onEspNowRecvCb);
     }
 
-    g_can.begin(PIN_CAN_TX, PIN_CAN_RX);
+    if (!g_can.begin(PIN_CAN_TX, PIN_CAN_RX)) {
+        Serial.println("[S3 Master] ERROR: Failed to initialize TWAI CAN @ 500 kbps!");
+    }
+#if TECHBIT_ENABLE_LTE
     g_lte.begin(PIN_LTE_RX, PIN_LTE_TX, PIN_LTE_PWRKEY, "https://api.techbit.ua/api/ingest");
+#endif
     g_display.begin();
-    g_sd.begin();
+    g_sd.begin(g_bootId);
+    {
+        char bootMsg[96];
+        std::snprintf(bootMsg, sizeof(bootMsg), "BOOT device=%s fw=%s can=%s tft=%s",
+                      g_deviceId, kFirmwareVersion,
+                      g_can.isReady() ? "OK" : "ERR",
+                      g_display.isReady() ? "OK" : "ERR");
+        g_sd.logSystemEvent(millis(), bootMsg);
+    }
 
     g_canRxQueue  = xQueueCreate(48, sizeof(CanFrame));
     g_espNowQueue = xQueueCreate(16, sizeof(EspNowRxItem));
@@ -484,17 +784,24 @@ void loop() {
             hb.nodeId = nodeId;
             can2::unpackHeartbeatFrame(canRx.data, hb);
             g_rules.onNodeHeartbeat(hb, false, nowMs);
+            const can2::AxleTelemetry* slotEntry = getOrCreateCanNode(nodeId);
+            if (slotEntry) {
+                ++g_nodeDiag[slotEntry - g_tractorNodes].rxFrames;
+            }
         } else if (type == can2::MSG_AXLE_VIB ||
                    type == can2::MSG_AXLE_ML_FEATURES ||
                    type == can2::MSG_AXLE_TEMP_META) {
             can2::AxleTelemetry* t = getOrCreateCanNode(nodeId);
             if (t) {
+                NodeLinkDiag& diag = g_nodeDiag[t - g_tractorNodes];
+                ++diag.rxFrames;
                 if (type == can2::MSG_AXLE_VIB) {
                     can2::unpackAxleVibFrame(canRx.data, *t);
                 } else if (type == can2::MSG_AXLE_ML_FEATURES) {
                     can2::unpackAxleMlFeaturesFrame(canRx.data, *t);
                 } else {
                     can2::unpackAxleTempFrame(canRx.data, *t);
+                    noteTelemetrySeq(diag, t->seq, nowMs);
                     g_rules.onAxleTelemetry(*t, false, nowMs);
                 }
             }
@@ -541,7 +848,7 @@ void loop() {
     if (nowMs - g_lastEvalMs >= 1000U) {
         g_lastEvalMs = nowMs;
 
-        const uint32_t utcSec = g_lte.currentUtcEpoch(nowMs);
+        const uint32_t utcSec = currentUtcEpoch(nowMs);
         can2::AxleTelemetry sums[kMaxTrackedNodes];
         const uint8_t sCnt = g_rules.collectSummaries(sums, kMaxTrackedNodes);
         for (uint8_t i = 0; i < sCnt; ++i) {
@@ -558,7 +865,16 @@ void loop() {
             g_sd.logTelemetrySnapshot(tsUtc, nowMs, g_rules.indicator(), g_rules.nodes(), kMaxTrackedNodes);
         }
         if (g_serialJson) {
-            publishS3WorkbenchJson();
+            publishS3WorkbenchJson(nowMs);
+            publishAxleLines(nowMs);
+        }
+
+        // A card that dropped out (vibration, re-insert) used to stay unmounted until the CLI "sd" command
+        if (!g_sd.isMounted() && (nowMs - g_lastSdRetryMs >= 30000U)) {
+            g_lastSdRetryMs = nowMs;
+            if (g_sd.remount()) {
+                g_sd.logSystemEvent(nowMs, "SD_REMOUNTED");
+            }
         }
     }
 
@@ -579,6 +895,7 @@ void loop() {
 
     updateCabinMiniLedIndicator(g_rules.indicator(), nowMs);
 
+#if TECHBIT_ENABLE_LTE
     // 5. Lightweight LTE Periodic Heartbeat (1-5 min) + Offline Queue Flush
     if (nowMs - g_lastLteHbMs >= kLteHeartbeatPeriodMs) {
         g_lastLteHbMs = nowMs;
@@ -595,6 +912,7 @@ void loop() {
         }
     }
     g_lte.service(nowMs);
+#endif
 
     delay(5);
 }

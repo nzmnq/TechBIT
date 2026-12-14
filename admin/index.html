@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="uk" data-connection="connected" data-vehicle="truck" data-has-trailer data-has-ble data-has-lte data-has-sd>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Датчики · TechBIT</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="demo.js"></script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-wheel" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v6M12 15v6M3 12h6M15 12h6"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M3.5 18a9 9 0 1 1 17 0"/><path d="M12 14l4-4"/><circle cx="12" cy="14" r="1.2"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0V7zM12 17v5"/></symbol>
+  <symbol id="i-unplug" viewBox="0 0 24 24"><path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0V7zM12 17v5M3 3l18 18"/></symbol>
+  <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 3.9 2.4 17.5A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16 10"/></symbol>
+  <symbol id="i-can" viewBox="0 0 24 24"><path d="M2 12h20"/><path d="M6 12V7M12 12V5M18 12V7M6 12v5M18 12v5"/><circle cx="6" cy="7" r="1.5"/><circle cx="12" cy="5" r="1.5"/><circle cx="18" cy="7" r="1.5"/></symbol>
+  <symbol id="i-ble" viewBox="0 0 24 24"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></symbol>
+  <symbol id="i-lte" viewBox="0 0 24 24"><path d="M5 20v-4M10 20v-8M15 20v-12M20 20V4"/></symbol>
+  <symbol id="i-sd" viewBox="0 0 24 24"><path d="M7 3h8l4 4v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M10 7v3M13 7v3M16 8v2"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
+</svg>
+
+<header class="topbar">
+  <a class="brand" href="index.html">
+    <span class="brand-mark"><svg class="icon"><use href="#i-wheel"/></svg></span>
+    <span><span class="brand-name">TechBIT</span> <span class="brand-sub">панель стенду</span></span>
+  </a>
+  <nav class="nav" aria-label="Розділи">
+    <a href="index.html" aria-current="page"><svg class="icon"><use href="#i-gauge"/></svg>Датчики</a>
+    <a href="incidents.html"><svg class="icon"><use href="#i-list"/></svg>Події <span class="nav-count" data-needs="connection" aria-label="3 відкриті">3</span></a>
+    <a href="settings.html"><svg class="icon"><use href="#i-sliders"/></svg>Налаштування</a>
+  </nav>
+  <div class="topbar-end">
+    <span class="port">
+      <span class="port-dot"></span>
+      <span class="port-text" data-needs="connection"><span class="mono">COM3</span> · 115200</span>
+      <span class="port-text" data-show="disconnected">Порт не підключено</span>
+    </span>
+    <button class="btn btn-sm" type="button" data-needs="connection serial" data-action="disconnect"><svg class="icon"><use href="#i-unplug"/></svg>Відключити</button>
+    <button class="btn btn-sm btn-primary" type="button" data-show="disconnected" data-needs="serial" data-action="connect"><svg class="icon"><use href="#i-plug"/></svg>Підключити порт</button>
+    <button class="btn btn-sm btn-quiet btn-icon" type="button" data-action="theme" aria-label="Змінити тему"><svg class="icon"><use href="#i-theme"/></svg></button>
+  </div>
+</header>
+
+<main class="page">
+  <div class="page-head">
+    <div>
+      <h1>Датчики</h1>
+      <p data-needs="connection">Стан головного блоку й кожного колеса. Оновлюється щосекунди.</p>
+      <p data-show="disconnected">Підключіть головний блок, і панель сама визначить машину й доступні модулі.</p>
+    </div>
+    <p class="small muted num" data-needs="connection">Останній пакет <time datetime="2026-12-08T14:32:08Z">14:32:08 UTC</time> · №18 402</p>
+  </div>
+
+  <!-- ===== Порт не підключено ===== -->
+  <section class="panel connect" data-show="disconnected" aria-labelledby="connect-title">
+    <div>
+      <h2 id="connect-title">Підключіть головний блок</h2>
+      <p>Після підключення панель прочитає з блоку тип машини, кількість осей і модулі, а потім покаже лише те, що є на цій машині.</p>
+      <ol class="steps">
+        <li><div><b>З'єднайте блок із комп'ютером кабелем USB-C</b><span>Порт на платі головного блоку, поруч із роз'ємом CAN.</span></div></li>
+        <li><div><b>Натисніть «Підключити порт» і виберіть пристрій</b><span>У списку він називається USB JTAG/serial або CP210x. Швидкість 115200.</span></div></li>
+        <li><div><b>Зачекайте кілька секунд</b><span>Блок надсилає стан раз на секунду. Перший пакет приходить одразу.</span></div></li>
+      </ol>
+    </div>
+    <div class="connect-side">
+      <button class="btn btn-primary" type="button" data-needs="serial" data-action="connect"><svg class="icon"><use href="#i-plug"/></svg>Підключити порт</button>
+      <p class="notice" data-show="no-serial" role="note"><svg class="icon"><use href="#i-alert"/></svg><span>Цей браузер не працює з COM-портом. Відкрийте панель у Chrome або Edge на комп'ютері.</span></p>
+      <dl>
+        <dt>Швидкість</dt><dd class="num">115200</dd>
+        <dt>Формат</dt><dd>JSON, рядок на пакет</dd>
+        <dt>Браузер</dt><dd>Chrome, Edge</dd>
+      </dl>
+    </div>
+  </section>
+
+  <!-- ===== Підключено ===== -->
+  <div class="stack" data-needs="connection">
+
+    <section class="alert" data-sev="warn" data-needs="trailer" role="status">
+      <span class="alert-icon"><svg class="icon"><use href="#i-alert"/></svg></span>
+      <div class="alert-text">
+        <strong>Увага: гріється колесо P2-R</strong>
+        <span>Різниця з лівим колесом цієї осі 18,3 °C, тримається понад 60 с. Водій бачить жовтий сигнал.</span>
+      </div>
+      <span class="tag" data-sev="warn">Жовтий</span>
+    </section>
+    <section class="alert" data-sev="ok" data-needs="crossover" role="status">
+      <span class="alert-icon"><svg class="icon"><use href="#i-check"/></svg></span>
+      <div class="alert-text">
+        <strong>Усі колеса в нормі</strong>
+        <span>Датчик на зв'язку, різниця між лівим і правим колесом у межах порогу.</span>
+      </div>
+      <span class="tag" data-sev="ok">Зелений</span>
+    </section>
+
+    <div class="overview">
+      <section class="panel" aria-labelledby="rig-title">
+        <div class="panel-head">
+          <h2 id="rig-title">Осі й колеса</h2>
+          <span class="small muted" data-needs="truck">5 осей · 10 коліс</span>
+          <span class="small muted" data-needs="crossover">1 вісь · 2 колеса</span>
+        </div>
+        <div class="panel-body rig">
+          <div class="rig-unit">
+            <h3><span data-needs="truck">Тягач</span><span data-needs="crossover">Автомобіль</span> <span class="mono" data-needs="truck">TR_001</span></h3>
+            <div class="rig-body">
+              <div class="axle" data-slot="1">
+                <div class="wheel" data-sev="ok">
+                  <div class="wheel-top"><span class="wheel-code">T1-L</span><span class="wheel-state" title="Норма"></span></div>
+                  <span class="wheel-temp">38,4<small>°C</small></span>
+                  <span class="wheel-vib">0,84 мм/с</span>
+                </div>
+                <div class="axle-link"><span class="axle-name">вісь 1</span><span class="axle-delta">Δ 0,7°</span></div>
+                <div class="wheel" data-sev="ok">
+                  <div class="wheel-top"><span class="wheel-code">T1-R</span><span class="wheel-state" title="Норма"></span></div>
+                  <span class="wheel-temp">39,1<small>°C</small></span>
+                  <span class="wheel-vib">0,91 мм/с</span>
+                </div>
+              </div>
+              <div class="axle" data-slot="2" data-needs="truck">
+                <div class="wheel" data-sev="ok">
+                  <div class="wheel-top"><span class="wheel-code">T2-L</span><span class="wheel-state" title="Норма"></span></div>
+                  <span class="wheel-temp">44,0<small>°C</small></span>
+                  <span class="wheel-vib">1,12 мм/с</span>
+                </div>
+                <div class="axle-link"><span class="axle-name">вісь 2</span><span class="axle-delta">Δ 1,2°</span></div>
+                <div class="wheel" data-sev="ok">
+                  <div class="wheel-top"><span class="wheel-code">T2-R</span><span class="wheel-state" title="Норма"></span></div>
+                  <span class="wheel-temp">45,2<small>°C</small></span>
+                  <span class="wheel-vib">1,08 мм/с</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="rig-unit" data-needs="trailer">
+            <h3>Причіп <span class="mono">TL_014</span></h3>
+            <div class="rig-body">
+              <div class="axle" data-slot="3">
+                <div class="wheel" data-sev="ok">
+                  <div class="wheel-top"><span class="wheel-code">P1-L</span><span class="wheel-state" title="Норма"></span></div>
+                  <span class="wheel-temp">41,6<small>°C</small></span>
+                  <span class="wheel-vib">0,97 мм/с</span>
+                </div>
+                <div class="axle-link"><span class="axle-name">вісь 3</span><span class="axle-delta">Δ 0,7°</span></div>
+                <div class="wheel" data-sev="ok">
+                  <div class="wheel-top"><span class="wheel-code">P1-R</span><span class="wheel-state" title="Норма"></span></div>
+                  <span class="wheel-temp">42,3<small>°C</small></span>
+                  <span class="wheel-vib">1,01 мм/с</span>
+                </div>
+              </div>
+              <div class="axle" data-slot="4" data-sev="warn">
+                <div class="wheel" data-sev="ok">
+                  <div class="wheel-top"><span class="wheel-code">P2-L</span><span class="wheel-state" title="Норма"></span></div>
+                  <span class="wheel-temp">43,1<small>°C</small></span>
+                  <span class="wheel-vib">1,05 мм/с</span>
+                </div>
+                <div class="axle-link"><span class="axle-name">вісь 4</span><span class="axle-delta">Δ 18,3°</span></div>
+                <div class="wheel" data-sev="warn">
+                  <div class="wheel-top"><span class="wheel-code">P2-R</span><span class="wheel-state" title="Увага"></span></div>
+                  <span class="wheel-temp">61,4<small>°C</small></span>
+                  <span class="wheel-vib">1,31 мм/с</span>
+                </div>
+              </div>
+              <div class="axle" data-slot="5">
+                <div class="wheel" data-sev="ok">
+                  <div class="wheel-top"><span class="wheel-code">P3-L</span><span class="wheel-state" title="Норма"></span></div>
+                  <span class="wheel-temp">40,8<small>°C</small></span>
+                  <span class="wheel-vib">0,93 мм/с</span>
+                </div>
+                <div class="axle-link"><span class="axle-name">вісь 5</span><span class="axle-delta">Δ 0,7°</span></div>
+                <div class="wheel" data-sev="ok">
+                  <div class="wheel-top"><span class="wheel-code">P3-R</span><span class="wheel-state" title="Норма"></span></div>
+                  <span class="wheel-temp">41,5<small>°C</small></span>
+                  <span class="wheel-vib">0,95 мм/с</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="device-title">
+        <div class="panel-head">
+          <h2 id="device-title">Головний блок</h2>
+          <span class="tag" data-sev="ok">На зв'язку</span>
+        </div>
+        <div class="panel-body">
+          <dl class="facts">
+            <div><dt>Машина</dt><dd><span data-needs="truck">Фура, 40 т</span><span data-needs="crossover">Легковик (MVP)</span></dd></div>
+            <div><dt>Датчиків на зв'язку</dt><dd class="num"><span data-needs="truck">5 з 5</span><span data-needs="crossover">1 з 1</span></dd></div>
+            <div><dt>ID блоку</dt><dd class="mono">S3_7F3A21</dd></div>
+            <div><dt>Прошивка</dt><dd class="mono">2.0.0-mvp</dd></div>
+            <div><dt>Тягач</dt><dd class="mono">TR_001</dd></div>
+            <div data-needs="trailer"><dt>Причіп</dt><dd class="mono">TL_014</dd></div>
+            <div><dt>Час блоку</dt><dd>Синхронізовано</dd></div>
+            <div><dt>Налаштування</dt><dd class="num">Версія 7</dd></div>
+            <div><dt>Чорна скринька</dt><dd class="num">180 з 180 записів</dd></div>
+          </dl>
+
+          <ul class="modules" aria-label="Модулі блоку">
+            <li data-module="can">
+              <svg class="icon"><use href="#i-can"/></svg>
+              <div><b>Шина CAN</b><span class="num">18 402 кадри прийнято</span></div>
+              <span class="tag" data-sev="ok">Працює</span>
+            </li>
+            <li data-module="ble">
+              <svg class="icon"><use href="#i-ble"/></svg>
+              <div><b>Bluetooth</b><span class="found">Сервісний режим, вимкнеться через 15 хв</span><span class="missing">Не виявлено на цьому блоці</span></div>
+              <span class="tag found" data-sev="info">Увімкнено</span><span class="tag missing" data-sev="off">Немає</span>
+            </li>
+            <li data-module="lte">
+              <svg class="icon"><use href="#i-lte"/></svg>
+              <div><b>Мобільний зв'язок LTE</b><span class="found num">На зв'язку, у черзі 0 пакетів</span><span class="missing">Модем не відповів. Дані лишаються на блоці</span></div>
+              <span class="tag found" data-sev="ok">Працює</span><span class="tag missing" data-sev="off">Немає</span>
+            </li>
+            <li data-module="sd">
+              <svg class="icon"><use href="#i-sd"/></svg>
+              <div><b>Карта пам'яті</b><span class="found num">Записано 148 подій</span><span class="missing">Карту не вставлено</span></div>
+              <span class="tag found" data-sev="ok">Працює</span><span class="tag missing" data-sev="off">Немає</span>
+            </li>
+          </ul>
+        </div>
+      </section>
+    </div>
+
+    <section class="panel" aria-labelledby="table-title">
+      <div class="panel-head">
+        <h2 id="table-title">Показники по колесах</h2>
+        <a class="btn btn-sm" href="/api/export.csv" download>Завантажити CSV</a>
+      </div>
+      <div class="table-wrap" style="margin-top: 12px">
+        <table class="grouped">
+          <caption class="visually-hidden">Температура, вібрація й ознаки для кожного колеса</caption>
+          <thead>
+            <tr>
+              <th scope="col">Колесо</th>
+              <th scope="col" class="r">Темп., °C</th>
+              <th scope="col" class="r">Δ Л/П, °C</th>
+              <th scope="col" class="r">Вібрація, мм/с</th>
+              <th scope="col" class="r">Частота, Гц</th>
+              <th scope="col" class="r">Куртозис</th>
+              <th scope="col" class="r">Відхил. від норми, σ</th>
+              <th scope="col">Причина</th>
+              <th scope="col" class="r">Пакети / втрати</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="group"><th colspan="9" scope="colgroup">Вісь 1 · датчик <span class="mono">C3_4A1F2C</span></th></tr>
+            <tr><th scope="row" class="mono">T1-L</th><td class="r">38,4</td><td class="r" rowspan="2">0,7</td><td class="r">0,84</td><td class="r">142</td><td class="r">3,1</td><td class="r">0,4</td><td>Норма</td><td class="r" rowspan="2">3 412 / 2</td></tr>
+            <tr><th scope="row" class="mono">T1-R</th><td class="r">39,1</td><td class="r">0,91</td><td class="r">138</td><td class="r">3,0</td><td class="r">0,6</td><td>Норма</td></tr>
+
+            <tr class="group" data-needs="truck"><th colspan="9" scope="colgroup">Вісь 2 · датчик <span class="mono">C3_51B7E0</span></th></tr>
+            <tr data-needs="truck"><th scope="row" class="mono">T2-L</th><td class="r">44,0</td><td class="r" rowspan="2">1,2</td><td class="r">1,12</td><td class="r">151</td><td class="r">3,2</td><td class="r">0,8</td><td>Норма</td><td class="r" rowspan="2">3 409 / 5</td></tr>
+            <tr data-needs="truck"><th scope="row" class="mono">T2-R</th><td class="r">45,2</td><td class="r">1,08</td><td class="r">149</td><td class="r">3,3</td><td class="r">0,9</td><td>Норма</td></tr>
+
+            <tr class="group" data-needs="trailer"><th colspan="9" scope="colgroup">Вісь 3 · причіп · датчик <span class="mono">C3_6C0D93</span></th></tr>
+            <tr data-needs="trailer"><th scope="row" class="mono">P1-L</th><td class="r">41,6</td><td class="r" rowspan="2">0,7</td><td class="r">0,97</td><td class="r">133</td><td class="r">2,9</td><td class="r">0,3</td><td>Норма</td><td class="r" rowspan="2">3 398 / 11</td></tr>
+            <tr data-needs="trailer"><th scope="row" class="mono">P1-R</th><td class="r">42,3</td><td class="r">1,01</td><td class="r">136</td><td class="r">3,0</td><td class="r">0,5</td><td>Норма</td></tr>
+
+            <tr class="group" data-needs="trailer"><th colspan="9" scope="colgroup">Вісь 4 · причіп · датчик <span class="mono">C3_7E22A1</span></th></tr>
+            <tr data-needs="trailer"><th scope="row" class="mono">P2-L</th><td class="r">43,1</td><td class="r hot" rowspan="2">18,3</td><td class="r">1,05</td><td class="r">140</td><td class="r">3,1</td><td class="r">0,7</td><td>Норма</td><td class="r" rowspan="2">3 401 / 7</td></tr>
+            <tr data-needs="trailer"><th scope="row" class="mono">P2-R</th><td class="r hot">61,4</td><td class="r">1,31</td><td class="r">144</td><td class="r">3,4</td><td class="r">2,9</td><td><span class="tag" data-sev="warn">Різниця Л/П понад поріг</span></td></tr>
+
+            <tr class="group" data-needs="trailer"><th colspan="9" scope="colgroup">Вісь 5 · причіп · датчик <span class="mono">C3_8F3B44</span></th></tr>
+            <tr data-needs="trailer"><th scope="row" class="mono">P3-L</th><td class="r">40,8</td><td class="r" rowspan="2">0,7</td><td class="r">0,93</td><td class="r">131</td><td class="r">3,0</td><td class="r">0,4</td><td>Норма</td><td class="r" rowspan="2">3 395 / 9</td></tr>
+            <tr data-needs="trailer"><th scope="row" class="mono">P3-R</th><td class="r">41,5</td><td class="r">0,95</td><td class="r">134</td><td class="r">2,9</td><td class="r">0,5</td><td>Норма</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</main>
+
+<div class="demo" role="group" aria-label="Демо-стан сторінки">
+  <span>Демо-стан</span>
+  <div class="seg">
+    <label><input type="radio" name="demo-state" value="none">Не підключено</label>
+    <label><input type="radio" name="demo-state" value="mvp">Легковик MVP</label>
+    <label><input type="radio" name="demo-state" value="truck" checked>Фура, 5 осей</label>
+  </div>
+</div>
+</body>
+</html>

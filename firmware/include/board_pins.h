@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstdint>
+#include "techbit_config.h" // TECHBIT_ENABLE_* / TECHBIT_NODE_HAS_* hardware switches
+
 // ============================================================================
 // TechBIT Hardware Architecture Pinout (v2.0 — Aligned with KiCad PCB & S3 Cab)
 // ============================================================================
@@ -7,12 +10,18 @@
 #if defined(TECHBIT_ROLE_C3_NODE)
 
 // ---- ESP32-C3 Unified Axle Sensor Node ----
-// Matched to Wheel_Sensor_Amplifier KiCad PCB (GPIO2 primary piezo + GPIO8/9 SHT40 + GPIO21/20 CAN):
-// All 4 analog channels sit strictly on ADC1 (GPIO0..GPIO4).
+// Wheel_Sensor_Amplifier rev 1.0 (KiCad PCB) routes exactly: GPIO2 piezo, GPIO8/9 SHT40, GPIO21/20 CAN.
+// GPIO3 / GPIO0 / GPIO4 are NOT routed on that board. The MVP build sets TECHBIT_NODE_HAS_RIGHT_VIB=0
+// and TECHBIT_NODE_HAS_NTC=0 so the node never samples those floating pins.
+// All analog channels sit on ADC1 (GPIO0..GPIO4); on ESP32-C3 the ADC1 channel number equals the GPIO number.
 static constexpr int PIN_VIB_LEFT_ADC    = 2;   // GPIO2 (ADC1_CH2) <- Left piezo MCP6002 output (KiCad PCB)
-static constexpr int PIN_VIB_RIGHT_ADC   = 3;   // GPIO3 (ADC1_CH3) <- Right wheel piezo AFE (2nd wheel on axle)
-static constexpr int PIN_TEMP_LEFT_ADC   = 0;   // GPIO0 (ADC1_CH0) <- Optional NTC L fallback
-static constexpr int PIN_TEMP_RIGHT_ADC  = 4;   // GPIO4 (ADC1_CH4) <- Optional NTC R fallback
+#if TECHBIT_NODE_HAS_RIGHT_VIB
+static constexpr int PIN_VIB_RIGHT_ADC   = 3;   // GPIO3 (ADC1_CH3) <- Right wheel piezo AFE (not on rev 1.0 PCB)
+#endif
+#if TECHBIT_NODE_HAS_NTC
+static constexpr int PIN_TEMP_LEFT_ADC   = 0;   // GPIO0 (ADC1_CH0) <- Optional NTC L (not on rev 1.0 PCB)
+static constexpr int PIN_TEMP_RIGHT_ADC  = 4;   // GPIO4 (ADC1_CH4) <- Optional NTC R (not on rev 1.0 PCB)
+#endif
 
 // Temperature & Humidity I2C Sensor GY-SHT40 (J3 connector on PCB, 0x44 / 0x45)
 static constexpr int PIN_I2C_SDA         = 8;   // GPIO8 (shared with SuperMini blue LED!)
@@ -42,21 +51,34 @@ static constexpr bool STATUS_LED_ACTIVE_LOW = true;
 // Avoids GPIO26..37 (Octal Flash / PSRAM), GPIO19..20 (USB D-/D+), GPIO43..44 (UART0),
 // GPIO38/48 (RGB LED), and strapping pins GPIO3/45/46.
 
-// Tractor CAN bus (receives Tractor Front + Rear C3 Nodes)
-static constexpr int PIN_CAN_TX          = 4;   // GPIO4 -> CAN TXD
-static constexpr int PIN_CAN_RX          = 5;   // GPIO5 <- CAN RXD
+// S3_Master_Hub rev 1.0 (KiCad PCB) routes exactly: CAN (GPIO4/5), TFT (GPIO6/7/15/16/17/18) and
+// microSD (GPIO9/10/11/12). The LTE modem, cabin LEDs and buzzer below have NO traces on that board;
+// their pins exist only when the matching TECHBIT_ENABLE_* switch is 1, so a build for the bare
+// board cannot drive them by accident.
 
-// LTE Cat-1 / Cat-M1 Modem UART (SIMCom / Quectel)
+// Tractor CAN bus (receives Tractor Front + Rear C3 Nodes)
+static constexpr int PIN_CAN_TX          = 4;   // GPIO4 -> CAN TXD (U1.L4 -> MOD2.3)
+static constexpr int PIN_CAN_RX          = 5;   // GPIO5 <- CAN RXD (U1.L5 <- MOD2.4)
+
+#if TECHBIT_ENABLE_LTE
+// LTE Cat-1 / Cat-M1 Modem UART (SIMCom / Quectel) -- not on rev 1.0 PCB (header R7/R8/R9/R18)
 static constexpr int PIN_LTE_TX          = 41;
 static constexpr int PIN_LTE_RX          = 40;
 static constexpr int PIN_LTE_PWRKEY      = 39;
 static constexpr int PIN_LTE_RESET       = 21;
+#endif
 
-// Cabin Mini LED Indicator & Critical Buzzer
+#if TECHBIT_ENABLE_STATUS_LEDS
+// Cabin Mini LED Indicator -- not on rev 1.0 PCB (header R4/R5/R6)
 static constexpr int PIN_LED_GREEN       = 1;   // Normal system indicator
 static constexpr int PIN_LED_YELLOW      = 2;   // Yellow pre-warning (> 60s)
 static constexpr int PIN_LED_RED         = 42;  // Critical Red hazard
-static constexpr int PIN_BUZZER          = 8;   // Optional critical buzzer (RED state)
+#endif
+
+#if TECHBIT_ENABLE_BUZZER
+// Critical buzzer (RED state) -- not on rev 1.0 PCB (header L12)
+static constexpr int PIN_BUZZER          = 8;
+#endif
 
 // 1.28" Round GC9A01 240x240 SPI TFT Display (SPI2 / FSPI) -> J2A (pins 1..4) + J2B (pins 1..4)
 static constexpr int PIN_TFT_CS          = 6;   // J2A.3 Display Chip Select (GPIO6 / L6)

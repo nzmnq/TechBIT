@@ -16,7 +16,7 @@ namespace {
 
 static constexpr const char* kRootDir       = "/techbit";
 static constexpr const char* kEventsDir     = "/techbit/events";
-static constexpr const char* kTelemetryPath = "/techbit/telemetry.csv";
+static constexpr const char* kSystemLogPath = "/techbit/system.log";
 static constexpr uint32_t    kSdSpiFreqHz   = 4000000UL;
 
 const char* severityLabel(rules::AlertSeverity sev) {
@@ -55,6 +55,8 @@ SdCardLogger::SdCardLogger()
     : spi_(nullptr),
       spiStarted_(false),
       mounted_(false),
+      telemetryPrepared_(false),
+      bootId_(0),
       totalMb_(0),
       usedMb_(0),
       loggedRows_(0),
@@ -69,7 +71,8 @@ SdCardLogger::~SdCardLogger() {
     spi_ = nullptr;
 }
 
-bool SdCardLogger::begin() {
+bool SdCardLogger::begin(uint32_t bootId) {
+    bootId_ = bootId;
     return mountInternal();
 }
 
@@ -82,6 +85,7 @@ bool SdCardLogger::remount() {
 }
 
 bool SdCardLogger::mountInternal() {
+    telemetryPrepared_ = false;
     pinMode(PIN_SD_CS, OUTPUT);
     digitalWrite(PIN_SD_CS, HIGH);
 
@@ -139,6 +143,21 @@ void SdCardLogger::refreshUsageStats() {
     usedMb_  = static_cast<uint32_t>(SD.usedBytes() / (1024ULL * 1024ULL));
 }
 
+void SdCardLogger::logSystemEvent(uint32_t uptimeMs, const char* message) {
+    if (!mounted_ || !message) return;
+    File f = SD.open(kSystemLogPath, FILE_APPEND);
+    if (!f) {
+        mounted_ = false;
+        return;
+    }
+    f.printf("%lu,%lu,%s\n",
+             static_cast<unsigned long>(bootId_),
+             static_cast<unsigned long>(uptimeMs),
+             message);
+    f.flush();
+    f.close();
+}
+
 void SdCardLogger::logTelemetrySnapshot(const char* utcIso,
                                         uint32_t uptimeMs,
                                         const rules::CabinIndicatorState& ind,
@@ -146,14 +165,35 @@ void SdCardLogger::logTelemetrySnapshot(const char* utcIso,
                                         uint8_t maxNodes) {
     if (!mounted_ || !nodes || maxNodes == 0U) return;
 
-    const bool needHeader = !SD.exists(kTelemetryPath);
-    File f = SD.open(kTelemetryPath, needHeader ? FILE_WRITE : FILE_APPEND);
+    // One file per boot, 100 boots per folder so the per-second open never scans a long directory.
+    // Always append: opening with FILE_WRITE truncates, and the old "exists? append : write" check
+    // could wipe the whole history on one transient SPI error.
+    char dir[32];
+    char path[64];
+    std::snprintf(dir, sizeof(dir), "%s/log_%03lu",
+                  kRootDir, static_cast<unsigned long>(bootId_ / 100UL));
+    std::snprintf(path, sizeof(path), "%s/telemetry_b%05lu.csv",
+                  dir, static_cast<unsigned long>(bootId_));
+
+    // File::size() is not valid on a file that append-mode has just created, so "is it new" has to
+    // be asked before opening. Once per mount is enough.
+    bool writeHeader = false;
+    if (!telemetryPrepared_) {
+        if (!SD.exists(dir) && !SD.mkdir(dir)) {
+            mounted_ = false;
+            return;
+        }
+        writeHeader = !SD.exists(path);
+    }
+
+    File f = SD.open(path, FILE_APPEND);
     if (!f) {
         mounted_ = false;
         return;
     }
+    telemetryPrepared_ = true;
 
-    if (needHeader || f.size() == 0U) {
+    if (writeHeader) {
         f.println("utc_iso,uptime_ms,severity,wheel_code,node_id,slot,from_trailer,"
                   "temp_l_c,temp_r_c,vib_l_mms,vib_r_mms,freq_l_hz,freq_r_hz,flags");
     }
@@ -217,8 +257,10 @@ bool SdCardLogger::saveAnomalyBurst(uint32_t seq,
     sanitizeFilenameToken(wheelCode, safeWheel, sizeof(safeWheel));
 
     char path[64];
-    std::snprintf(path, sizeof(path), "%s/evt_%lu_%s.json",
+    // The boot id keeps events of different ignition cycles apart (seq restarts at 1 every boot)
+    std::snprintf(path, sizeof(path), "%s/evt_b%05lu_%lu_%s.json",
                   kEventsDir,
+                  static_cast<unsigned long>(bootId_),
                   static_cast<unsigned long>(seq),
                   safeWheel);
 

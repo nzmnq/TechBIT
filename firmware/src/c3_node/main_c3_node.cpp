@@ -92,7 +92,11 @@ C3BurstEntry g_burstRing[kC3BurstRingFrames];
 uint8_t      g_burstHead  = 0;
 uint8_t      g_burstCount = 0;
 
+// This board build has no right-side sensor of any kind (single piezo + single SHT40)
+constexpr bool kRightSideAbsent = !TECHBIT_NODE_HAS_RIGHT_VIB && !TECHBIT_NODE_HAS_NTC;
+
 uint8_t  g_txSeq        = 0;
+uint32_t g_lastAdcFrameMs = 0;
 uint32_t g_lastReportMs = 0;
 uint32_t g_lastJsonMs   = 0;
 uint32_t g_lastHbMs     = 0;
@@ -163,6 +167,7 @@ uint32_t deriveMacNodeId24() {
            static_cast<uint32_t>(mac[5]);
 }
 
+#if TECHBIT_NODE_HAS_NTC
 float ntcRawToCelsius(uint16_t rawAdc, bool& sensorOk) {
     if (rawAdc < 35 || rawAdc > 4060) {
         sensorOk = false;
@@ -178,6 +183,7 @@ float ntcRawToCelsius(uint16_t rawAdc, bool& sensorOk) {
     float invT  = (1.0f / kT0) + (1.0f / kBeta) * std::log(rNtc / kNomR);
     return (1.0f / invT) - 273.15f;
 }
+#endif
 
 void sendBurstChunksOverCan() {
     if (g_burstCount == 0) return;
@@ -247,7 +253,8 @@ void handleSerialCmd(const char* line) {
         Serial.printf("{\"type\":\"techbit_log_mode\",\"nodeId\":\"%s\",\"logMode\":\"%s\"}\n",
                       g_nodeName, logModeName(g_logMode));
     } else if (std::strcmp(line, "status") == 0) {
-        Serial.printf("{\"type\":\"techbit_status\",\"nodeId\":\"%s\",\"slot\":%u,\"logMode\":\"%s\",\"sampleRateHz\":%lu,\"sht40Ok\":%s,\"sda\":%d,\"scl\":%d,\"addr\":\"0x%02X\",\"err\":%u}\n",
+        Serial.printf("{\"type\":\"techbit_status\",\"nodeId\":\"%s\",\"slot\":%u,\"logMode\":\"%s\",\"sampleRateHz\":%lu,\"sht40Ok\":%s,\"sda\":%d,\"scl\":%d,\"addr\":\"0x%02X\",\"err\":%u,"
+                      "\"rightVib\":%s,\"ntc\":%s,\"adcOverflows\":%lu}\n",
                       g_nodeName,
                       static_cast<unsigned>(g_savedSlot),
                       logModeName(g_logMode),
@@ -256,7 +263,10 @@ void handleSerialCmd(const char* line) {
                       g_sht40.activeSdaPin(),
                       g_sht40.activeSclPin(),
                       static_cast<unsigned>(g_sht40.activeAddress()),
-                      static_cast<unsigned>(g_sht40.lastError()));
+                      static_cast<unsigned>(g_sht40.lastError()),
+                      TECHBIT_NODE_HAS_RIGHT_VIB ? "true" : "false",
+                      TECHBIT_NODE_HAS_NTC ? "true" : "false",
+                      static_cast<unsigned long>(g_adc.overflowCount()));
     }
 }
 
@@ -393,7 +403,7 @@ void setup() {
 #endif
 
     if (!g_adc.begin(kAdcPerChannelVibHz)) {
-        Serial.println("[C3 Node] ERROR: Failed to initialize 4-ch DMA ADC1!");
+        Serial.println("[C3 Node] ERROR: Failed to initialize DMA ADC1!");
     }
     g_dsp.begin(static_cast<float>(kAdcPerChannelVibHz), g_adc.mvPerCount());
 
@@ -402,6 +412,7 @@ void setup() {
     }
 
     g_lastReportMs = millis();
+    g_lastAdcFrameMs = millis();
     g_lastJsonMs   = millis();
     g_lastHbMs     = millis();
 }
@@ -413,14 +424,34 @@ void loop() {
     g_sht40.update(nowMs);
 #endif
 
+    // Last line of defence: if the sampler has delivered nothing for a second, rebuild the ADC
+    // driver. Telemetry (temperature included) is only sent while vibration windows arrive.
+    if (nowMs - g_lastAdcFrameMs >= 1000U) {
+        g_lastAdcFrameMs = nowMs;
+        g_adc.end();
+        if (!g_adc.begin(kAdcPerChannelVibHz)) {
+            Serial.println("[C3 Node] ERROR: ADC restart failed, retrying in 1 s");
+        }
+    }
+
     if (g_adc.readAxleFrame(g_rawLeft, g_rawRight, kDspFftSize, 80)) {
+        g_lastAdcFrameMs = nowMs;
         const dsp::VibrationFeatures featL = g_dsp.processRawFrame(g_rawLeft);
         downsampleSpectrum32(g_dsp.spectrumMagnitudesMv(), dsp::kDspHalfSize,
                              static_cast<float>(kAdcPerChannelVibHz), g_spec32L);
 
+#if TECHBIT_NODE_HAS_RIGHT_VIB
         const dsp::VibrationFeatures featR = g_dsp.processRawFrame(g_rawRight);
         downsampleSpectrum32(g_dsp.spectrumMagnitudesMv(), dsp::kDspHalfSize,
                              static_cast<float>(kAdcPerChannelVibHz), g_spec32R);
+#else
+        // Single-piezo board: there is no right channel. The master's rules still compare L vs R, so
+        // the right side repeats the left one (ratio 1.0, never an L/R alarm) and FLAG_RIGHT_OPEN
+        // below marks it as "not measured". Sampling the unrouted GPIO3 instead fed noise into them.
+        const dsp::VibrationFeatures featR = featL;
+        std::memcpy(g_rawRight, g_rawLeft, sizeof(g_rawRight)); // Keeps the serial "raw" / "fft" log modes consistent
+        std::memcpy(g_spec32R, g_spec32L, sizeof(g_spec32R));
+#endif
 
         constexpr float kMvToMmPerSec = 0.045f;
         const float vL = featL.rmsMv * kMvToMmPerSec;
@@ -465,8 +496,13 @@ void loop() {
 
         bool tempOkL = false;
         bool tempOkR = false;
+#if TECHBIT_NODE_HAS_NTC
         float tL = ntcRawToCelsius(g_adc.tempLeftRaw(), tempOkL);
         float tR = ntcRawToCelsius(g_adc.tempRightRaw(), tempOkR);
+#else
+        float tL = 25.0f; // No NTC inputs on this board: temperature comes from the SHT40 only
+        float tR = 25.0f;
+#endif
         float rhPct = 0.0f;
         bool shtOk  = false;
 
@@ -508,7 +544,7 @@ void loop() {
 
         uint8_t flags = 0;
         if (tempOkL) flags |= can2::FLAG_LEFT_OK; else flags |= can2::FLAG_LEFT_OPEN;
-        if (tempOkR) flags |= can2::FLAG_RIGHT_OK; else flags |= can2::FLAG_RIGHT_OPEN;
+        if (tempOkR && !kRightSideAbsent) flags |= can2::FLAG_RIGHT_OK; else flags |= can2::FLAG_RIGHT_OPEN;
         if (g_clipL) flags |= can2::FLAG_LEFT_CLIP;
         if (g_clipR) flags |= can2::FLAG_RIGHT_CLIP;
         pkt.statusFlags = flags;
@@ -555,7 +591,7 @@ void loop() {
         hb.fwMinor     = 0;
         hb.fwPatch     = 0;
         hb.uptimeSec   = nowMs / 1000U;
-        hb.healthFlags = can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OK;
+        hb.healthFlags = can2::FLAG_LEFT_OK | (kRightSideAbsent ? can2::FLAG_RIGHT_OPEN : can2::FLAG_RIGHT_OK);
 
         uint8_t fHb[8];
         can2::packHeartbeatFrame(hb, fHb);

@@ -155,6 +155,28 @@ uint8_t nextGlyph(const char*& p) {
     return 0; // Space fallback
 }
 
+// Right-wheel module evaluated together with the given left-wheel module, or nullptr.
+const rules::TrackedAxleNode* findPairPartner(const rules::TrackedAxleNode* nodes, uint8_t maxNodes,
+                                              const rules::TrackedAxleNode& left) {
+    if (nodes == nullptr || !left.pairedNow || left.side != rules::SIDE_LEFT) return nullptr;
+    for (uint8_t j = 0; j < maxNodes; ++j) {
+        const rules::TrackedAxleNode& r = nodes[j];
+        if (r.used && r.online && r.pairedNow && r.side == rules::SIDE_RIGHT &&
+            r.slot == left.slot && r.fromTrailer == left.fromTrailer) {
+            return &r;
+        }
+    }
+    return nullptr;
+}
+
+// A single-sensor module reports its one sensor on the left channel and marks the right one as
+// "not measured" (FLAG_RIGHT_OPEN without FLAG_RIGHT_OK); that channel is only a copy.
+bool rightChannelIsMirror(const rules::TrackedAxleNode& n) {
+    const uint8_t f = n.telemetry.statusFlags;
+    return n.side != rules::SIDE_BOTH ||
+           ((f & can2::FLAG_RIGHT_OPEN) != 0U && (f & can2::FLAG_RIGHT_OK) == 0U);
+}
+
 const char* slotShortLabel(rules::WheelSlot slot) {
     switch (slot) {
         case rules::SLOT_TRACTOR_A1: return "T1";
@@ -662,16 +684,40 @@ void RoundDisplayGc9a01::drawNodeCard(int16_t x,
                                       int16_t w,
                                       int16_t h,
                                       const rules::TrackedAxleNode& node,
+                                      const rules::TrackedAxleNode* partner,
                                       const char* pageBadge,
                                       uint32_t nowMs) {
     (void)nowMs;
     fillRoundRect(x, y, w, h, 6, kColCardBg);
     drawRoundRect(x, y, w, h, 6, kColCardBorder);
 
+    // One card is one axle. Which module feeds which row:
+    //  - L+R pair of single-sensor modules: L row = left module, R row = right module
+    //  - lone single-sensor module: only the row of the wheel it sits at, the other row shows "--"
+    //  - classic two-channel axle node: both rows from the same node
+    const bool mirror = rightChannelIsMirror(node);
+    const rules::TrackedAxleNode* leftSrc  = &node;
+    const rules::TrackedAxleNode* rightSrc = &node;
+    bool rightFromLeftChannel = false;
+    if (partner != nullptr) {
+        rightSrc = partner;
+        rightFromLeftChannel = true;
+    } else if (mirror && node.side == rules::SIDE_RIGHT) {
+        leftSrc = nullptr;
+        rightFromLeftChannel = true;
+    } else if (mirror) {
+        rightSrc = nullptr;
+    }
+
     const char* slotStr = slotShortLabel(node.slot);
     const uint32_t id16 = node.telemetry.nodeId & 0xFFFFU;
     char hdrBuf[24];
-    std::snprintf(hdrBuf, sizeof(hdrBuf), "%s C3_%04X", slotStr, static_cast<unsigned>(id16));
+    if (partner != nullptr) {
+        std::snprintf(hdrBuf, sizeof(hdrBuf), "%s  L+R PAIR", slotStr);
+    } else {
+        const char* sideStr = (node.side == rules::SIDE_LEFT) ? "-L" : ((node.side == rules::SIDE_RIGHT) ? "-R" : "");
+        std::snprintf(hdrBuf, sizeof(hdrBuf), "%s%s C3_%04X", slotStr, sideStr, static_cast<unsigned>(id16));
+    }
 
     // Header row inside card
     fillCircle(x + 9, y + 9, 3, node.online ? kColGreen : kColRed);
@@ -684,24 +730,30 @@ void RoundDisplayGc9a01::drawNodeCard(int16_t x,
     drawText(x + w - textWidthPx(linkTag, 1) - 6, y + 6, linkTag, tagCol, 1);
 
     // Left wheel row
-    char lStr[24];
-    std::snprintf(lStr, sizeof(lStr), "L %4.1f°C %4.2fm/s",
-                  node.telemetry.tempLeftC,
-                  node.telemetry.vibRmsLeft);
-    drawText(x + 6, y + 21, lStr, kColMuted, 1);
-
-    const float lRatio = std::max(node.telemetry.tempLeftC / 70.0f, node.telemetry.vibRmsLeft / 3.5f);
-    drawHBar(x + w - 44, y + 21, 38, 7, lRatio, metricColor(lRatio), kColBg, kColDivider);
+    if (leftSrc != nullptr) {
+        const float tC  = leftSrc->telemetry.tempLeftC;
+        const float vib = leftSrc->telemetry.vibRmsLeft;
+        char lStr[24];
+        std::snprintf(lStr, sizeof(lStr), "L %4.1f°C %4.2fm/s", tC, vib);
+        drawText(x + 6, y + 21, lStr, kColMuted, 1);
+        const float lRatio = std::max(tC / 70.0f, vib / 3.5f);
+        drawHBar(x + w - 44, y + 21, 38, 7, lRatio, metricColor(lRatio), kColBg, kColDivider);
+    } else {
+        drawText(x + 6, y + 21, "L  --   no module", kColDim, 1);
+    }
 
     // Right wheel row
-    char rStr[24];
-    std::snprintf(rStr, sizeof(rStr), "R %4.1f°C %4.2fm/s",
-                  node.telemetry.tempRightC,
-                  node.telemetry.vibRmsRight);
-    drawText(x + 6, y + 37, rStr, kColMuted, 1);
-
-    const float rRatio = std::max(node.telemetry.tempRightC / 70.0f, node.telemetry.vibRmsRight / 3.5f);
-    drawHBar(x + w - 44, y + 37, 38, 7, rRatio, metricColor(rRatio), kColBg, kColDivider);
+    if (rightSrc != nullptr) {
+        const float tC  = rightFromLeftChannel ? rightSrc->telemetry.tempLeftC : rightSrc->telemetry.tempRightC;
+        const float vib = rightFromLeftChannel ? rightSrc->telemetry.vibRmsLeft : rightSrc->telemetry.vibRmsRight;
+        char rStr[24];
+        std::snprintf(rStr, sizeof(rStr), "R %4.1f°C %4.2fm/s", tC, vib);
+        drawText(x + 6, y + 37, rStr, kColMuted, 1);
+        const float rRatio = std::max(tC / 70.0f, vib / 3.5f);
+        drawHBar(x + w - 44, y + 37, 38, 7, rRatio, metricColor(rRatio), kColBg, kColDivider);
+    } else {
+        drawText(x + 6, y + 37, "R  --   no module", kColDim, 1);
+    }
 }
 
 void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& ind,
@@ -801,8 +853,20 @@ void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& in
                           culprit->lastReason[0] ? culprit->lastReason : "ANOMALY");
             drawTextCentered(kCenterX, 118, reasonBuf, kColMuted, 1);
 
-            const float worstT = std::max(culprit->telemetry.tempLeftC, culprit->telemetry.tempRightC);
-            const float worstV = std::max(culprit->telemetry.vibRmsLeft, culprit->telemetry.vibRmsRight);
+            float worstT = std::max(culprit->telemetry.tempLeftC, culprit->telemetry.tempRightC);
+            float worstV = std::max(culprit->telemetry.vibRmsLeft, culprit->telemetry.vibRmsRight);
+            // An L+R pair alarms as one axle: show the worse of the two modules, whichever was found
+            if (culprit->pairedNow) {
+                for (uint8_t i = 0; i < maxNodes; ++i) {
+                    const rules::TrackedAxleNode& o = nodes[i];
+                    if (&o == culprit || !o.used || !o.online || !o.pairedNow ||
+                        o.slot != culprit->slot || o.fromTrailer != culprit->fromTrailer) {
+                        continue;
+                    }
+                    worstT = std::max(worstT, o.telemetry.tempLeftC);
+                    worstV = std::max(worstV, o.telemetry.vibRmsLeft);
+                }
+            }
 
             fillRoundRect(38, 134, 78, 42, 5, kColCardBg);
             drawRoundRect(38, 134, 78, 42, 5, sevCol);
@@ -827,14 +891,20 @@ void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& in
         uint8_t activeIdx[12];
         uint8_t activeCnt = 0;
         for (uint8_t i = 0; i < maxNodes && activeCnt < 12U; ++i) {
-            if (nodes[i].used && nodes[i].online) {
-                activeIdx[activeCnt++] = i;
-            }
+            if (!nodes[i].used || !nodes[i].online) continue;
+            // The right-wheel module of an L+R pair is drawn on its partner's card
+            if (nodes[i].pairedNow && nodes[i].side == rules::SIDE_RIGHT) continue;
+            activeIdx[activeCnt++] = i;
         }
 
         if (activeCnt == 1U) {
-            drawNodeCard(38, 66, 164, 56, nodes[activeIdx[0]], nullptr, nowMs);
-            drawTextCentered(kCenterX, 138, "1 MODULE ONLINE", kColGreen, 1);
+            drawNodeCard(38, 66, 164, 56, nodes[activeIdx[0]],
+                         findPairPartner(nodes, maxNodes, nodes[activeIdx[0]]), nullptr, nowMs);
+            char onlineStr[24];
+            std::snprintf(onlineStr, sizeof(onlineStr), "%u MODULE%s ONLINE",
+                          static_cast<unsigned>(ind.activeNodeCount),
+                          (ind.activeNodeCount == 1U) ? "" : "S");
+            drawTextCentered(kCenterX, 138, onlineStr, kColGreen, 1);
             drawTextCentered(kCenterX, 154, "ALL WHEELS NORMAL", kColMuted, 1);
         } else if (activeCnt >= 2U) {
             const uint8_t numPages = static_cast<uint8_t>((activeCnt + 1U) / 2U);
@@ -847,10 +917,12 @@ void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& in
                               static_cast<unsigned>(page + 1U),
                               static_cast<unsigned>(numPages));
             }
-            drawNodeCard(38, 58, 164, 56, nodes[activeIdx[first]], pageStr, nowMs);
+            drawNodeCard(38, 58, 164, 56, nodes[activeIdx[first]],
+                         findPairPartner(nodes, maxNodes, nodes[activeIdx[first]]), pageStr, nowMs);
 
             if (first + 1U < activeCnt) {
-                drawNodeCard(38, 119, 164, 56, nodes[activeIdx[first + 1U]], nullptr, nowMs);
+                drawNodeCard(38, 119, 164, 56, nodes[activeIdx[first + 1U]],
+                             findPairPartner(nodes, maxNodes, nodes[activeIdx[first + 1U]]), nullptr, nowMs);
             } else {
                 drawTextCentered(kCenterX, 142, "ALL WHEELS NORMAL", kColGreen, 1);
             }

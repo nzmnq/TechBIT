@@ -65,6 +65,7 @@ private:
                       int16_t w,
                       int16_t h,
                       const rules::TrackedAxleNode& node,
+                      const rules::TrackedAxleNode* partner, // Right-wheel module of an L+R pair, or nullptr
                       const char* pageBadge,
                       uint32_t nowMs);
 
