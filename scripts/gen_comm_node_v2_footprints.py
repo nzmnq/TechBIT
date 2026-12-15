@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Посадкові місця зв'язкового вузла, яких немає в бібліотеці KiCad.
 
-Пише три файли в v2/kicad/comm_node_v2/TechBIT_v2.pretty/:
+Пише два файли в kicad/comm_node_v2/TechBIT_v2.pretty/:
   SIMCom_A7670_LCC-124     - модем A7670E-FASE
-  Ai-Thinker_Ra-01SH       - модуль LoRa
   Infineon_PG-TDSO-14_EP   - ключ BTT6050-1ERA
 
 Розміри взято з документів виробників (вказані біля кожного посадкового місця).
-Запуск:  python3 v2/scripts/gen_comm_node_v2_footprints.py
+Посадкове місце модуля LoRa Ra-01SH прибрано в ревізії B.
+Запуск:  python3 scripts/gen_comm_node_v2_footprints.py
 """
 import os
 
@@ -114,34 +114,6 @@ def a7670():
           -14.6, 14.6, b)
 
 
-# ----------------------------------------------------------------- Ra-01SH
-def ra01sh():
-    """Ra-01SH Specification V1.1, розділ 6.2: корпус 16,06 x 17,0 мм; по 8 площадок на бік,
-    крок 2,0 мм, площадка 1,54 x 1,0 мм; між внутрішніми краями рядів 13,83 мм;
-    перша площадка за 1,0 мм від верхнього краю; площадка 1 (ANT) збільшена: 2,26 x 1,27 мм."""
-    inner, plen, pw = 13.8284 / 2, 1.5358, 1.0
-    cx = inner + plen / 2
-    outer = inner + plen
-    b = []
-    for i in range(8):
-        y = -7.0 + 2.0 * i
-        if i == 0:
-            b.append(pad(1, "rect", -(outer - 2.262 / 2), y, 2.262, 1.27))
-        else:
-            b.append(pad(1 + i, "rect", -cx, y, plen, pw))
-        b.append(pad(16 - i, "rect", cx, y, plen, pw))
-    hw, hh = 16.0625 / 2, 8.5
-    b.append(rect(-hw, -hh, hw, hh, "F.Fab", 0.1))
-    b.append(rect(-(outer + 0.25), -(hh + 0.25), outer + 0.25, hh + 0.25, "F.CrtYd", 0.05))
-    for sy in (-1, 1):
-        b.append(line(-hw, sy * (hh + 0.12), hw, sy * (hh + 0.12)))
-    b.append(circle(-(outer + 0.5), -7.0, 0.2))
-    write("Ai-Thinker_Ra-01SH",
-          "Ai-Thinker Ra-01SH LoRa module (SX1262), 16 castellated pads, pitch 2.0 mm. "
-          "Land pattern from Ra-01SH Specification V1.1, section 6.2. Antenna via the IPEX socket on the module",
-          -9.8, 9.8, b)
-
-
 # ------------------------------------------------------------- PG-TDSO-14
 def tdso14():
     """Infineon BTT6050-1ERA, даташит, рис. 53 (PG-TDSO-14): корпус 8,65 x 3,9 мм, розмах виводів
@@ -167,5 +139,4 @@ def tdso14():
 
 if __name__ == "__main__":
     a7670()
-    ra01sh()
     tdso14()

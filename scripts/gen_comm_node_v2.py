@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Генератор схеми зв'язкового вузла TechBIT v2 (KiCad 10).
 
-Зв'язковий вузол = осьовий вузол + ESP32-S3 + модем LTE + LoRa + microSD.
-Специфікація: v2/docs/comm-node-v2-spec.md.
+Зв'язковий вузол = осьовий вузол + ESP32-S3 + модем LTE + microSD.
+Ревізія B: без LoRa (тягач <-> причіп - Bluetooth Long Range на радіо самого ESP32-S3).
+Специфікація: docs/comm-node-v2-spec.md, п. 17.
 
 Скрипт бере з генератора осьового вузла (gen_axle_node_v2.py) клас аркуша, власні
 символи й аркуші `afe` і `temp` без змін номіналів, а решту аркушів малює сам:
-  power / bus_can / mcu / modem / lora_sd.
+  power / bus_can / mcu / modem / sd.
 
 Після генерації скрипт перевіряє себе: експортує нетлист через kicad-cli
 і порівнює його з таблицею EXPECTED (кожен вивід -> очікуване коло).
 
-Запуск:  python3 v2/scripts/gen_comm_node_v2.py
+Запуск:  python3 scripts/gen_comm_node_v2.py
+Поза macOS шляхи до KiCad задають змінні KICAD_CLI і KICAD_SYMBOL_DIR.
 """
 import copy
 import json
@@ -31,8 +33,8 @@ Q, q, parse, child, mm = g.Q, g.q, g.parse, g.child, g.mm
 # --- переналаштовуємо модуль осьового вузла під цей проєкт
 g.OUT = OUT
 g.PROJECT = PROJECT
-g.DATE = "2026-12-10"
-g.REV = "A"
+g.DATE = "2026-12-14"
+g.REV = "B"
 g.NS = uuid.UUID("3d0f6a52-8f0b-4a53-9c1d-5b7c1b0a77e1")
 g.ROOT_UUID = g.uid("root")
 g._pwr_n[0] = 0
@@ -43,7 +45,7 @@ g.RAILS.clear()
 g.RAILS.update(RAILS)
 RAIL_ALIAS = {"3V3_P": "3V3"}          # в осьовому вузлі периферійна шина звалась 3V3_P
 
-TITLE_NOTE = "Зв'язковий вузол v2: осьовий вузол + ESP32-S3 + LTE + LoRa + microSD"
+TITLE_NOTE = "Зв'язковий вузол v2: осьовий вузол + ESP32-S3 + LTE + microSD"
 
 
 class Sheet(g.Sheet):
@@ -125,10 +127,9 @@ NPN, NMOS_S, NMOS_P = "Transistor_BJT:MMBT3904", "Transistor_FET:2N7002", "Trans
 # у kicad/comm_node_v2/TechBIT_v2.pretty.
 FP_TODO = {
     f"{LIB}:SIMCom_A7670_LCC-124": "модем A7670E (124 контакти, креслення в A7672X/A7670X Hardware Design)",
-    f"{LIB}:Ai-Thinker_Ra-01SH": "модуль Ra-01SH (посадкове місце з розділу 6.2 специфікації Ai-Thinker)",
     f"{LIB}:Infineon_PG-TDSO-14_EP": "ключ BTT6050-1ERA: корпус 8,65 x 3,9 мм, крок 1,27 мм, термопад 6,4 x 2,65 мм = VS",
 }
-FP_MODEM, FP_LORA, FP_PROFET = FP_TODO.keys()
+FP_MODEM, FP_PROFET = FP_TODO.keys()
 # Слот microSD з відкидною кришкою Molex 47219-2001: посадкове місце є в бібліотеці KiCad.
 FP_SD = "Connector_Card:microSD_HC_Molex_47219-2001"
 
@@ -169,7 +170,6 @@ g.PARTS.update({
     "LED red": ("C2286", "KT-0603R"),
     "LED green": ("C2986059", "19-217/GHC-YR1S2/6T"),
     "LED yellow-green": ("C2289", "KT-0603YG"),
-    "Ra-01SH": ("C2764087", "Ra-01SH"),
     "47219-2001": ("C164170", "47219-2001"),
     "A7670E-FASE": ("C7435296", "A7670E-FASE"),
     "TXU0204": ("C4363888", "TXU0204PWR"),
@@ -317,19 +317,6 @@ def build_custom():
         descr="4-bit fixed-direction level translator: A1, A2 -> B; B3, B4 -> A. TSSOP-14",
         datasheet="https://www.ti.com/lit/ds/symlink/txu0204.pdf")
 
-    g.CUSTOM["Ra-01SH"] = box_ic(
-        "Ra-01SH",
-        left=[("15", "NSS", "input"), ("12", "SCK", "input"), ("14", "MOSI", "input"),
-              ("13", "MISO", "output"), None, ("4", "RESET", "input"), ("10", "BUSY", "output"),
-              ("6", "DIO1", "bidirectional")],
-        right=[("1", "ANT", "passive"), None, ("5", "TXEN", "passive"), ("11", "RXEN", "passive"),
-               ("7", "DIO2", "bidirectional"), ("8", "DIO3", "bidirectional")],
-        top=[("3", "3V3", "power_in", 0)], bottom=[("2", "GND", "power_in", 0)],
-        stacked=[("9", "2"), ("16", "2")],
-        half_w=10.16, fp=FP_LORA,
-        descr="Ai-Thinker Ra-01SH LoRa module, SX1262, 803-930 MHz, +22 dBm, IPEX socket on module",
-        datasheet="https://docs.ai-thinker.com/en/Ra-01SH/")
-
 
 # =================================================================== POWER
 def buck(s, X, Y, U_, vin_from, r):
@@ -410,7 +397,7 @@ def sheet_power():
            "KL15_N = 0, коли запалення ввімкнене.", (20, 98))
 
     # ------------------------------------------------ понижувач 1
-    s.text("ПОНИЖУВАЧ 1: 5V_MOD (датчики, контролер, карта, LoRa, CAN)", (120, 30), 2.2, True)
+    s.text("ПОНИЖУВАЧ 1: 5V_MOD (датчики, контролер, карта, CAN)", (120, 30), 2.2, True)
     s.text("TPS54360B, 600 кГц (RT = 162 кОм). Vout = 0,8 В * (1 + 51/10) = 4,88 В.\n"
            "Компенсацію (6,8 кОм, 10 нФ, 100 пФ) пораховано за формулами даташита під ~30 мкФ на виході,\n"
            "частота зрізу ~25 кГц. Перевірити осцилографом на першій платі.", (120, 42))
@@ -483,7 +470,7 @@ def sheet_power():
     # ------------------------------------------------ V_SYS і 3V3
     s.text("V_SYS І 3V3", (222, 100), 2.2, True)
     s.text("V_SYS = 5V_MOD або USB VBUS (через діоди). Від самого USB\n"
-           "працюють контролер, карта, LoRa, MCP9600.\n"
+           "працюють контролер, карта, MCP9600.\n"
            "U2 - TLV1117LV33 у корпусі SOT-223 (TLV75733P у SOT-23-5 перегрівався б).\n"
            "C58, R53, D12 - місце під іоністор, не запаюємо.", (222, 114))
     s.pwr("5V_MOD", (222, 130))
@@ -723,10 +710,10 @@ S3_NETS = {
     "IO1": ("VIN_SENSE", "input"), "IO2": ("BUS_IS", "input"), "IO3": None,
     "IO4": ("CAN_TX", "output"), "IO5": ("CAN_RX", "input"), "IO6": ("DIAG_1K", "output"),
     "IO7": ("PFAIL_N", "input"), "IO8": ("I2C_SDA", "bidirectional"), "IO9": ("I2C_SCL", "output"),
-    "IO10": ("LORA_NSS", "output"), "IO11": ("LORA_MOSI", "output"), "IO12": ("LORA_SCK", "output"),
-    "IO13": ("LORA_MISO", "input"), "IO14": ("LORA_BUSY", "input"),
+    # IO10-IO14 і IO21 вільні: у ревізії A тут сидів модуль LoRa
+    "IO10": None, "IO11": None, "IO12": None, "IO13": None, "IO14": None,
     "IO15": ("I2S_MCLK", "output"), "IO16": ("I2S_BCK", "output"), "IO17": ("I2S_LRCK", "output"),
-    "IO18": ("I2S_DIN", "input"), "IO21": ("LORA_DIO1", "input"),
+    "IO18": ("I2S_DIN", "input"), "IO21": None,
     "IO35": None, "IO36": None, "IO37": None,
     "IO38": ("SD_CLK", "output"), "IO39": ("SD_CMD", "bidirectional"), "IO40": ("SD_D0", "bidirectional"),
     "IO41": ("MDM_TXD_3V3", "input"), "IO42": ("MDM_RXD_3V3", "output"),
@@ -749,7 +736,8 @@ def pin_by_name(lib_id):
 def sheet_mcu():
     s = Sheet("mcu", "Контролер ESP32-S3, USB, розширювач виводів", 6)
     s.text("КОНТРОЛЕР ESP32-S3-WROOM-1U-N16R8", (112, 30), 2.2, True)
-    s.text("Антена 2,4 ГГц (BLE) - через роз'єм u.FL на самому модулі.", (112, 36))
+    s.text("Антена 2,4 ГГц (BLE і Long Range до другої машини) - через роз'єм u.FL на самому модулі.",
+           (112, 36))
     s.sym(S3, "U7", "ESP32-S3-WROOM-1U-N16R8", (160, 100), fp="RF_Module:ESP32-S3-WROOM-1U")
     num = pin_by_name(S3)
 
@@ -779,7 +767,8 @@ def sheet_mcu():
     s.text("GPIO35-37 зайняті пам'яттю PSRAM модуля, GPIO3/45/46 - виводи конфігурації під час старту: не підключаємо.\n"
            "GPIO47 (MODEM_PWR_EN) напряму вмикає понижувач модема, без I2C.\n"
            "GPIO44 (RXD0) - вхід запалення KL15_N. GPIO43 (TXD0) - консоль на тест-паді TP15.\n"
-           "VIN_SENSE і BUS_IS сидять на АЦП1 (АЦП2 не працює, поки ввімкнене радіо).", (112, 152))
+           "VIN_SENSE і BUS_IS сидять на АЦП1 (АЦП2 не працює, поки ввімкнене радіо).\n"
+           "GPIO10-14 і GPIO21 вільні (ревізія B: модуль LoRa прибрано).", (112, 152))
 
     # ---------------- EN і BOOT
     s.text("СКИДАННЯ І РЕЖИМ ПРОШИВКИ", (20, 30), 2.2, True)
@@ -834,7 +823,7 @@ def sheet_mcu():
     s.sym("Interface_Expansion:TCA9534", "U13", "TCA9534", (262, 66), fp=TSSOP16)
     s.stub("U13", 14, "L", n=6, glob="I2C_SCL", shape="input")
     s.stub("U13", 15, "L", n=6, glob="I2C_SDA", shape="bidirectional")
-    s.ncp("U13", 13, 11, 12)
+    s.ncp("U13", 13, 11, 12, 9)
     for pin in (1, 2, 3):
         x, y = s.P("U13", pin)
         s.wire((x, y), (x - 4, y))
@@ -849,11 +838,11 @@ def sheet_mcu():
     s.hang(C, "C65", "100n", C0603, (x + 14, y - 8))
     for pin, net, shape in ((4, "MODEM_PWRKEY", "output"), (5, "MODEM_RESET", "output"),
                             (6, "BUS_EN", "output"), (7, "BUS_DEN", "output"),
-                            (9, "LORA_NRST", "output"), (10, "MODEM_STATUS", "input")):
+                            (10, "MODEM_STATUS", "input")):
         s.stub("U13", pin, "R", n=6, glob=net, shape=shape)
     s.text("Після ввімкнення всі виводи TCA9534 - входи. Стан за замовчуванням задають\n"
-           "резистори біля споживачів: модем і ключ шини вимкнені, LoRa не в скиданні.\n"
-           "P5 - вхід: модем увімкнувся (STATUS). P6, P7 - запас.", (224, 88))
+           "резистори біля споживачів: модем і ключ шини вимкнені.\n"
+           "P5 - вхід: модем увімкнувся (STATUS). P4, P6, P7 - запас.", (224, 88))
 
     # ---------------- світлодіоди
     s.text("СВІТЛОДІОДИ", (224, 104), 2.2, True)
@@ -889,35 +878,11 @@ def sheet_mcu():
     return s
 
 
-# ================================================================ LORA + SD
-def sheet_lora_sd():
-    s = Sheet("lora_sd", "Радіо LoRa 868 МГц (Ra-01SH) і карта microSD", 8)
-    s.text("РАДІО LoRa: Ra-01SH (SX1262, 868 МГц, до +22 дБм)", (20, 30), 2.2, True)
-    s.sym(f"{LIB}:Ra-01SH", "U16", "Ra-01SH", (90, 90))
-    for pin, net, shape in ((15, "LORA_NSS", "input"), (12, "LORA_SCK", "input"),
-                            (14, "LORA_MOSI", "input"), (13, "LORA_MISO", "output"),
-                            (10, "LORA_BUSY", "output"), (6, "LORA_DIO1", "output")):
-        s.stub("U16", pin, "L", n=6, glob=net, shape=shape)
-    x, y = s.P("U16", 4)
-    s.wire((x, y), (x - 34, y))
-    s.glab("LORA_NRST", (x - 34, y), 180, "input")
-    s.pull_up("R85", "10k", (x - 28, y))
-    s.ncp("U16", 1, 5, 11, 7, 8)
-    x, y = s.P("U16", 3)
-    s.wire((x, y), (x, y - 12))
-    s.pwr("3V3", (x, y - 12))
-    s.wire((x, y - 8), (x + 30, y - 8))
-    s.hang(C, "C66", "10u/10V", C0805, (x + 20, y - 8))
-    s.hang(C, "C67", "100n", C0603, (x + 30, y - 8))
-    s.pwr("GND", s.P("U16", 2))
-    s.text("Антена - через роз'єм IPEX (u.FL) на самому модулі, вивід ANT (1) лишаємо вільним.\n"
-           "Перемикач прийом/передача всередині модуля керується виводом DIO2 мікросхеми SX1262:\n"
-           "у прошивці ввімкнути SetDIO2AsRfSwitchCtrl. TXEN, RXEN, DIO2, DIO3 не підключаємо.\n"
-           "У модулі звичайний кварц, не TCXO: SetDIO3AsTcxoCtrl не викликати.\n"
-           "Скидання (LORA_NRST) - з розширювача TCA9534, R85 тримає модуль поза скиданням.\n"
-           "SPI: NSS = GPIO10, MOSI = 11, SCK = 12, MISO = 13. BUSY = GPIO14, DIO1 = GPIO21.\n"
-           "Частота 869,525 МГц (піддіапазон 869,4-869,65 МГц: до 10 % часу в ефірі).", (20, 124))
-
+# ====================================================================== SD
+def sheet_sd():
+    """Аркуш карти. У ревізії A він звався lora_sd і містив ще модуль LoRa Ra-01SH
+    (U16, R85, C66, C67): у ревізії B його прибрано, ці позначення більше не використовуються."""
+    s = Sheet("sd", "Карта microSD", 8)
     s.text("КАРТА microSD: SDMMC, 1 біт", (170, 30), 2.2, True)
     s.sym("Connector:Micro_SD_Card", "J12", "47219-2001", (250, 80), fp=FP_SD)
     for pin, net in ((1, "SD_D2"), (2, "SD_D3"), (5, "SD_CLK_R"), (8, "SD_D1")):
@@ -957,7 +922,8 @@ def sheet_lora_sd():
     s.lab("SD_CLK_R", (276, 132), 180)
     s.text("Слот Molex 47219-2001 з відкидною кришкою: карта не вискочить від вібрації.\n"
            "Підтяжки 10 кОм на CMD і на всіх лініях даних, також на невикористаних D1-D3.\n"
-           "Режим SDMMC 1 біт: CLK = GPIO38, CMD = GPIO39, D0 = GPIO40. R68 ставимо біля контролера.",
+           "Режим SDMMC 1 біт: CLK = GPIO38, CMD = GPIO39, D0 = GPIO40. R68 ставимо біля контролера.\n"
+           "Ревізія B: слот стоїть на верхньому боці плати, C68 і C69 - поруч із ним.",
            (170, 166))
     return s
 
@@ -1133,8 +1099,8 @@ def write_root(sheets):
     g.ALL_SHEETS.remove(root)
     root.text("TechBIT - ЗВ'ЯЗКОВИЙ ВУЗОЛ v2 (плата з ESP32-S3)", (20, 28), 4, True)
     root.text("Стоїть на задній осі тягача і на першій осі причепа. Робить усе, що й осьовий вузол\n"
-              "(вібрація і температура двох коліс), і додатково: LTE-модем із SIM, радіо LoRa 868 МГц\n"
-              "між тягачем і причепом, запис на карту microSD, BLE до дисплея водія.\n"
+              "(вібрація і температура двох коліс), і додатково: LTE-модем із SIM, запис на карту microSD,\n"
+              "Bluetooth Long Range між тягачем і причепом та BLE до дисплея водія (радіо самого ESP32-S3).\n"
               "По CAN-кабелю живить і слухає осьовий вузол на ESP32-C3.", (20, 48), 1.8)
     pos = [(20, 60), (120, 60), (220, 60), (20, 116), (120, 116), (220, 116), (20, 172)]
     descr = {
@@ -1144,7 +1110,7 @@ def write_root(sheets):
         "temp": "TC_L / TC_R,\nMCP9600 x2 (I2C),\nфільтр і зміщення",
         "mcu": "ESP32-S3-WROOM-1U,\nUSB-C, TCA9534,\nкнопки, світлодіоди",
         "modem": "A7670E-FASE (LTE Cat-1),\nnano-SIM, антена u.FL,\nTXU0204 1,8 <-> 3,3 В",
-        "lora_sd": "Ra-01SH (SX1262),\nкарта microSD (SDMMC)",
+        "sd": "карта microSD (SDMMC, 1 біт),\nслот із кришкою",
     }
     boxes = []
     for sh, (x, y) in zip(sheets, pos):
@@ -1162,14 +1128,14 @@ def write_root(sheets):
     root.text("Кола між аркушами (глобальні мітки):\n"
               "живлення: VIN_PROT, 5V_MOD, MODEM_3V8, 3V3, AVDD, VREF, +24V_BUS, VBUS, GND\n"
               "контроль: PFAIL_N, VIN_SENSE, KL15_N, MODEM_PWR_EN, BUS_IS\n"
-              "шина: CANH, CANL, CAN_TX, CAN_RX; розширювач: BUS_EN, BUS_DEN, LORA_NRST,\n"
+              "шина: CANH, CANL, CAN_TX, CAN_RX; розширювач: BUS_EN, BUS_DEN,\n"
               "      MODEM_PWRKEY, MODEM_RESET, MODEM_STATUS\n"
               "АЦП: I2S_MCLK, I2S_BCK, I2S_LRCK, I2S_DIN, DIAG_1K; термопари і розширювач: I2C_SDA, I2C_SCL\n"
-              "модем: MDM_TXD_3V3, MDM_RXD_3V3; LoRa: LORA_NSS/SCK/MOSI/MISO/BUSY/DIO1; карта: SD_CLK, SD_CMD, SD_D0",
+              "модем: MDM_TXD_3V3, MDM_RXD_3V3; карта: SD_CLK, SD_CMD, SD_D0",
               (104, 196), 1.6)
-    root.text("Специфікація: v2/docs/comm-node-v2-spec.md. Генератор: v2/scripts/gen_comm_node_v2.py.\n"
+    root.text("Специфікація: docs/comm-node-v2-spec.md. Генератор: scripts/gen_comm_node_v2.py.\n"
               "Схему не правити руками: зміни вносити в генератор і запускати його знову.\n"
-              "Плату ще не розведено.", (104, 216), 1.6)
+              "Ревізія B: без модуля LoRa, слот microSD на верхньому боці плати.", (104, 216), 1.6)
     root.write(extra_items=boxes, root=True)
 
 
@@ -1200,7 +1166,7 @@ MODEM_3V8: L3.2 R47.1 C53.1 C54.1 TP16.1 R50.1 R52.1 FB8.1
 DISCHG_R: R50.2 R52.2 Q5.3
 DISCHG_G: Q5.1 R51.2 Q9.3
 V_SYS: D4.1 D11.1 C55.1 C56.1 U2.3
-3V3: U2.2 C9.1 C57.1 TP4.1 R53.1 D12.1 R51.1 U10.5 C60.1 R56.1 R84.1 U3.5 C11.1 D17.2 U5.4 C30.1 C31.1 U6.8 C34.1 C36.1 U8.8 U8.16 C35.1 C37.1 R30.1 R31.1 R32.1 R35.1 U7.2 C62.1 C63.1 R61.1 R62.1 U13.16 C65.1 R66.1 U16.3 C66.1 C67.1 R85.1 J12.4 C68.1 C69.1 R69.1 R70.1 R71.1 R72.1 R73.1 U15.14 C77.1 R81.1
+3V3: U2.2 C9.1 C57.1 TP4.1 R53.1 D12.1 R51.1 U10.5 C60.1 R56.1 R84.1 U3.5 C11.1 D17.2 U5.4 C30.1 C31.1 U6.8 C34.1 C36.1 U8.8 U8.16 C35.1 C37.1 R30.1 R31.1 R32.1 R35.1 U7.2 C62.1 C63.1 R61.1 R62.1 U13.16 C65.1 R66.1 J12.4 C68.1 C69.1 R69.1 R70.1 R71.1 R72.1 R73.1 U15.14 C77.1 R81.1
 SCAP: R53.2 D12.2 C58.1
 AVDD: FB2.2 C13.1 C14.1 R9.1 TP2.1 D8.2 D9.2 U4.8 C17.1 C18.1 U5.3 C28.1 C29.1
 VREF: R9.2 R10.1 C15.1 C16.1 TP3.1 R13.2 R19.2
@@ -1210,7 +1176,7 @@ VIN_SENSE: R57.2 R58.1 C61.1 U7.39
 KL15: J10.3 R59.1
 KL15_B: R59.2 R67.1 C86.1 Q4.1
 KL15_N: Q4.3 R84.2 U7.36
-GND: J10.2 D2.2 C40.2 C42.2 C41.2 C1.2 C2.2 R40.2 U1.7 U1.9 D3.2 C47.2 C48.2 R42.2 C4.2 C5.2 C49.2 C43.2 C44.2 R46.2 U9.7 U9.9 D10.2 C51.2 C52.2 R48.2 C53.2 C54.2 R44.2 Q5.2 Q9.2 C55.2 C56.2 U2.1 C9.2 C57.2 C58.2 C13.2 C14.2 R10.2 C15.2 C16.2 TP5.1 R55.2 C59.2 U10.2 U10.4 C60.2 R58.2 C61.2 R67.2 C86.2 Q4.2 J6.2 R60.2 U3.2 C10.2 C11.2 R4.2 D5.3 C12.2 R79.2 C87.2 R76.2 R83.2 R77.2 C83.2 D17.1 C84.2 D18.2 C85.2 J1.2 J1.3 J3.2 J3.3 D6.2 D7.2 D8.1 D9.1 U4.4 C17.2 C18.2 C21.2 C26.2 U5.2 U5.5 U5.10 U5.11 U5.12 C28.2 C29.2 C30.2 C31.2 C32.2 C33.2 U6.1 U6.3 U6.5 U6.13 U6.17 U6.6 U6.7 U6.9 U6.10 U6.18 U6.21 U6.16 C34.2 C36.2 R33.2 R34.2 U8.1 U8.3 U8.5 U8.13 U8.17 U8.6 U8.7 U8.9 U8.10 U8.18 U8.21 C35.2 C37.2 R36.2 R37.2 U7.1 U7.40 U7.41 C62.2 C63.2 SW1.2 SW2.2 C64.2 J11.A1 J11.A12 J11.B1 J11.B12 J11.SH R63.2 R64.2 U12.2 U13.1 U13.2 U13.3 U13.8 C65.2 D13.1 D14.1 U16.2 U16.9 U16.16 C66.2 C67.2 J12.6 J12.SH C68.2 C69.2 {A7670_GND_PINS} C70.2 C71.2 C72.2 C73.2 C74.2 C75.2 D15.2 Q6.2 R87.2 Q7.2 R89.2 Q8.2 R91.2 U15.7 U15.10 C76.2 C77.2 R82.2 J13.5 J13.SH C78.2 U17.2 C81.2 C82.2 J14.2 TP23.1 C79.2
+GND: J10.2 D2.2 C40.2 C42.2 C41.2 C1.2 C2.2 R40.2 U1.7 U1.9 D3.2 C47.2 C48.2 R42.2 C4.2 C5.2 C49.2 C43.2 C44.2 R46.2 U9.7 U9.9 D10.2 C51.2 C52.2 R48.2 C53.2 C54.2 R44.2 Q5.2 Q9.2 C55.2 C56.2 U2.1 C9.2 C57.2 C58.2 C13.2 C14.2 R10.2 C15.2 C16.2 TP5.1 R55.2 C59.2 U10.2 U10.4 C60.2 R58.2 C61.2 R67.2 C86.2 Q4.2 J6.2 R60.2 U3.2 C10.2 C11.2 R4.2 D5.3 C12.2 R79.2 C87.2 R76.2 R83.2 R77.2 C83.2 D17.1 C84.2 D18.2 C85.2 J1.2 J1.3 J3.2 J3.3 D6.2 D7.2 D8.1 D9.1 U4.4 C17.2 C18.2 C21.2 C26.2 U5.2 U5.5 U5.10 U5.11 U5.12 C28.2 C29.2 C30.2 C31.2 C32.2 C33.2 U6.1 U6.3 U6.5 U6.13 U6.17 U6.6 U6.7 U6.9 U6.10 U6.18 U6.21 U6.16 C34.2 C36.2 R33.2 R34.2 U8.1 U8.3 U8.5 U8.13 U8.17 U8.6 U8.7 U8.9 U8.10 U8.18 U8.21 C35.2 C37.2 R36.2 R37.2 U7.1 U7.40 U7.41 C62.2 C63.2 SW1.2 SW2.2 C64.2 J11.A1 J11.A12 J11.B1 J11.B12 J11.SH R63.2 R64.2 U12.2 U13.1 U13.2 U13.3 U13.8 C65.2 D13.1 D14.1 J12.6 J12.SH C68.2 C69.2 {A7670_GND_PINS} C70.2 C71.2 C72.2 C73.2 C74.2 C75.2 D15.2 Q6.2 R87.2 Q7.2 R89.2 Q8.2 R91.2 U15.7 U15.10 C76.2 C77.2 R82.2 J13.5 J13.SH C78.2 U17.2 C81.2 C82.2 J14.2 TP23.1 C79.2
 +24V_BUS: J6.1 F2.2 D18.1 C85.1 TP25.1
 BUS_SW: U11.10 U11.11 U11.12 C84.1 F2.1
 BUS_EN: U13.6 R74.1 R76.1
@@ -1284,14 +1250,7 @@ LED_STAT_A: R65.2 D13.2
 LED_PWR_A: R66.2 D14.2
 MODEM_PWRKEY: U13.4 R86.1
 MODEM_RESET: U13.5 R88.1
-LORA_NRST: U13.9 R85.2 U16.4
 MODEM_STATUS: U13.10 U15.12 R82.1
-LORA_NSS: U7.18 U16.15
-LORA_MOSI: U7.19 U16.14
-LORA_SCK: U7.20 U16.12
-LORA_MISO: U7.21 U16.13
-LORA_BUSY: U7.22 U16.10
-LORA_DIO1: U7.23 U16.6
 SD_CLK: U7.31 R68.1
 SD_CLK_R: R68.2 J12.5
 SD_CMD: U7.32 J12.3 R69.2
@@ -1332,8 +1291,9 @@ RF_B: R80.2 C82.1 J14.1
 """
 EXPECTED_NC = ("U1.3 U6.11 U6.12 U6.14 U6.15 U8.11 U8.12 U8.14 U8.15 "
                "U7.15 U7.16 U7.26 U7.28 U7.29 U7.30 U13.13 U13.11 U13.12 U10.6 "
+               "U7.18 U7.19 U7.20 U7.21 U7.22 U7.23 U13.9 "      # вільні після LoRa (ревізія B)
                "U11.1 U11.2 U11.7 U11.8 U11.9 U11.13 U11.14 U15.5 U15.6 U15.9 "
-               "U16.1 U16.5 U16.11 U16.7 U16.8 U17.6 J11.A8 J11.B8 J13.6 "
+               "U17.6 J11.A8 J11.B8 J13.6 "
                "U14.22 U14.8 U14.7 U14.3 U14.4 U14.5 U14.34 U14.90 U14.93 "
                + " ".join(f"U14.{n}" for n in (11, 12, 13, 14, 19, 20, 21, 25, 26, 35, 36, 37, 38, 40, 41,
                                                42, 43, 44, 47, 48, 49, 50, 51, 53, 67, 68, *range(95, 125)))
@@ -1375,7 +1335,7 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     build_custom()
     sheets = [sheet_power(), sheet_bus(), retitle(g.sheet_afe()), retitle(g.sheet_temp()), sheet_mcu(),
-              sheet_modem(), sheet_lora_sd()]
+              sheet_modem(), sheet_sd()]
     for sh in sheets:
         sh.write()
     write_root(sheets)

@@ -4,7 +4,7 @@
 	(generator_version "10.0")
 	(uuid "c4de60a5-3a6f-51de-b4c7-1ada80a11332")
 	(paper "A3")
-	(title_block (title "Шина: BUS_OUT, CAN, ключ живлення шини") (date "2026-12-10") (rev "A") (company "TechBIT") (comment 1 "Зв'язковий вузол v2: осьовий вузол + ESP32-S3 + LTE + LoRa + microSD"))
+	(title_block (title "Шина: BUS_OUT, CAN, ключ живлення шини") (date "2026-12-14") (rev "B") (company "TechBIT") (comment 1 "Зв'язковий вузол v2: осьовий вузол + ESP32-S3 + LTE + microSD"))
 	(lib_symbols
 		(symbol "Connector_Generic:Conn_01x05"
 			(pin_names

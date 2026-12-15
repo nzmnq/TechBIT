@@ -4,7 +4,7 @@
 	(generator_version "10.0")
 	(uuid "ac28bff9-046f-5e64-831b-42701880495f")
 	(paper "A3")
-	(title_block (title "Модем LTE A7670E-FASE, SIM, антена") (date "2026-12-10") (rev "A") (company "TechBIT") (comment 1 "Зв'язковий вузол v2: осьовий вузол + ESP32-S3 + LTE + LoRa + microSD"))
+	(title_block (title "Модем LTE A7670E-FASE, SIM, антена") (date "2026-12-14") (rev "B") (company "TechBIT") (comment 1 "Зв'язковий вузол v2: осьовий вузол + ESP32-S3 + LTE + microSD"))
 	(lib_symbols
 		(symbol "TechBIT_v2:A7670E"
 			(exclude_from_sim no)
