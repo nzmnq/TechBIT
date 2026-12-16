@@ -2,14 +2,39 @@
 
 #include <cstdint>
 
+// ============================================================================
+// Optional hardware (compile-time). Override with -D in platformio.ini.
+// Default 1 keeps the full v2 feature set; the first MVP boards set them to 0
+// because the hardware is not fitted (see board_pins.h).
+// ============================================================================
+// Cabin master (S3_Master_Hub rev 1.0 has only CAN + TFT + microSD wired)
+#ifndef TECHBIT_ENABLE_LTE
+#define TECHBIT_ENABLE_LTE 1          // LTE modem on UART1 + LittleFS offline queue
+#endif
+#ifndef TECHBIT_ENABLE_STATUS_LEDS
+#define TECHBIT_ENABLE_STATUS_LEDS 1  // Green / yellow / red cabin LEDs
+#endif
+#ifndef TECHBIT_ENABLE_BUZZER
+#define TECHBIT_ENABLE_BUZZER 1       // Critical (RED) buzzer
+#endif
+// Axle node (Wheel_Sensor_Amplifier rev 1.0 has one piezo on GPIO2 and one SHT40)
+#ifndef TECHBIT_NODE_HAS_RIGHT_VIB
+#define TECHBIT_NODE_HAS_RIGHT_VIB 1  // Second piezo channel (right wheel)
+#endif
+#ifndef TECHBIT_NODE_HAS_NTC
+#define TECHBIT_NODE_HAS_NTC 1        // Analog NTC temperature inputs (left + right)
+#endif
+
 namespace techbit {
 
 // ============================================================================
-// ПАНЕЛЬ НАЛАШТУВАНЬ ПОРОГІВ ТА МНОЖНИКІВ ДЛЯ ТЕСТУВАННЯ (TechBIT v2.3)
+// ПАНЕЛЬ НАЛАШТУВАНЬ ПОРОГІВ ТА МНОЖНИКІВ ДЛЯ ТЕСТУВАННЯ (TechBIT v2.4)
 // ----------------------------------------------------------------------------
 // УСІ тригери спрацювання, множники та фільтри винесені сюди — на самий верх!
 // Змінюй потрібну цифру тут перед тестуванням (або без перепрошивки через CLI
-// `cfg {...}` на S3 Master). Усі величини в метричних одиницях (°C, мм/с, мс).
+// `cfg {...}` на S3 Master — зміни автоматично зберігаються в NVS).
+// Усі величини в метричних одиницях (°C, мм/с, мс).
+// Відкалібровано за реальним дорожнім заїздом Hyundai Santa Fe (06.12.2026).
 // ============================================================================
 
 // --- 1. КЛАС АВТО ЗА ЗАМОВЧУВАННЯМ -----------------------------------------
@@ -39,35 +64,45 @@ static constexpr float    kCrossoverVibFloorMmS        = 0.30f;  // Мініма
 static constexpr float    kTruckVibFloorMmS            = 0.80f;  // Мінімальна «підлога» середньої вібрації 40-тонної фури
 static constexpr float    kCrossoverSideVibFloorMmS    = 0.25f;  // Підлога тихого колеса в парі L/R (кросовер)
 static constexpr float    kTruckSideVibFloorMmS        = 0.60f;  // Підлога тихого колеса в парі L/R (фура)
-static constexpr float    kBaselineMinMovingRmsMmS     = 0.40f;  // Нижче 0.40 мм/с — стоянка / фон АЦП (реальний заїзд Santa Fe: 0.24..0.32 мм/с)
-static constexpr float    kMinActiveVibForMlMmS        = 0.42f;  // Нижче 0.42 мм/с ігноруємо kurtosis/HF/crest (захист від шуму АЦП і відклеєного датчика)
 
-// --- 5. ФОРМА СИГНАЛУ / ML-ОЗНАКИ (НЕ ЗАЛЕЖАТЬ ВІД ВАГИ АВТО) --------------
-static constexpr float    kDefaultKurtosisWarn         = 5.50f;  // Різкість мікроударів підшипника (у русі норма ~2.7..3.0, скол >= 5.5)
-static constexpr float    kKurtosisZDriftSupport       = 4.50f;  // Допоміжний поріг різкості ударів у парі з Z-score
-static constexpr float    kKurtosisHotSideBonusMmS     = 1.50f;  // Пріоритет вибору хворого колеса в парі L/R (лише якщо rms >= kMinActiveVibForMlMmS!)
-static constexpr float    kDefaultHfEnergyWarn         = 0.78f;  // Частка ВЧ 600..4500 Гц (заїзд Santa Fe: здорова їзда ~0.64, писк підшипника >= 78%)
-static constexpr float    kShadowHfEnergyMin           = 0.72f;  // Частка високих частот для раннього тихого Shadow Mode (72%)
+// --- 5. АДАПТИВНИЙ ДЕТЕКТОР РУХУ ТА СЛАБКОГО/ВІДКЛЕЄНОГО ДАТЧИКА -----------
+// Автоматично вивчає рівень шуму датчика на стоянці (idleFloor) і перевіряє,
+// чи колесо реально котиться, а також чи не "глухий" один із п'єзодатчиків.
+static constexpr float    kMotionRatio                 = 1.60f;  // Рух: RMS >= 1.6x від власного шуму стоянки (idleFloor)
+static constexpr float    kMotionMarginCrossMmS        = 0.12f;  // Або приріст вище idleFloor на +0.12 мм/с (кросовер)
+static constexpr float    kMotionMarginTruckMmS        = 0.30f;  // Або приріст вище idleFloor на +0.30 мм/с (фура)
+static constexpr uint32_t kActivityWindowMs            = 120000U;// Вікно перевірки активності датчика (120 с)
+static constexpr float    kSilentOwnRangeMax           = 1.50f;  // Якщо свій max/min за вікно <= 1.5x (не реагує на дорогу)
+static constexpr float    kSilentPartnerRangeMin       = 3.00f;  // ...поки партнер розгойдується >= 3.0x -> підозра на слабкий датчик
+static constexpr uint8_t  kSilentWindowsToFlag         = 2U;     // 2 вікна підряд -> ставимо прапор SENSOR_WEAK_SIGNAL
 
-// --- 6. САМОНАВЧАННЯ НОРМІ АВТО (AUTO-BASELINE + Z-SCORE) ------------------
-static constexpr bool     kDefaultAutoBaselineEnabled  = true;   // Автоматично вивчати здорову норму кожного колеса
-static constexpr uint32_t kDefaultBaselineMinSamples   = 25U;    // Скільки спокійних кадрів руху (~25 с) треба, щоб норма вважалася вивченою
-static constexpr uint32_t kBaselineWarmupSamples       = 600U;   // Перші 600 кадрів — точне накопичення (Welford), далі плавна адаптація
-static constexpr float    kBaselineSlowAlpha           = 0.002f; // Швидкість плавного підлаштування після прогріву (0.2% за кадр)
-static constexpr float    kDefaultZScoreWarn           = 3.50f;  // Стрибок на +3.5σ вище власної норми колеса -> ЖОВТИЙ
-static constexpr float    kDefaultZScoreCrit           = 6.00f;  // Критичний стрибок +6.0σ вище власної норми -> ЧЕРВОНИЙ
-static constexpr float    kZScoreBearingSupport        = 2.50f;  // Допоміжний Z-score у парі з ударами/писком та для Shadow Mode
+// --- 6. ML-ОЗНАКИ ПІДШИПНИКА (РІЗКІСТЬ УДАРІВ + ВИСОКОЧАСТОТНИЙ ПИСК) ------
+// На реальній Santa Fe з ВАЗ-датчиком детонації у русі:
+//   kurtosis p50=2.80, p99=4.60; hf_energy p50=0.64, p95=0.78.
+static constexpr float    kDefaultKurtosisWarn         = 5.50f;  // Різкість ударів у русі (норма ~2.8..4.6, раковина підшипника >= 5.5)
+static constexpr float    kKurtosisHotSideBonus        = 1.50f;  // Бонус вибору хворого колеса в русі, якщо kurtosis >= порогу
+static constexpr float    kDefaultHfEnergyWarn         = 0.80f;  // Частка ВЧ писку 600..4500 Гц (вище p95=0.78 здорового ДД)
+static constexpr float    kShadowHfEnergyMin           = 0.74f;  // Поріг ВЧ писку для тихого Shadow Mode (замість старого 0.45)
+
+// --- 7. САМОНАВЧАННЯ НОРМИ КОЛЕСА (AUTO-BASELINE WELFORD Z-SCORE) ----------
+static constexpr bool     kDefaultAutoBaselineEnabled  = true;   // Увімкнути самонавчання норми під конкретне авто
+static constexpr uint32_t kDefaultBaselineMinSamples   = 120U;   // Скільки секунд РУХУ треба, щоб норма колеса стала готовою (2 хв)
+static constexpr float    kBaselineMinSampleRmsMmS     = 0.08f;  // Абсолютний мінімум RMS (додатково до адаптивного прапора moving)
+static constexpr float    kDefaultZScoreWarn           = 3.50f;  // Відхилення +3.5σ вище власної норми (з підтвердженням пари) -> ЖОВТИЙ
+static constexpr float    kDefaultZScoreCrit           = 6.00f;  // Критичний стрибок +6.0σ вище норми -> ЧЕРВОНИЙ
+static constexpr float    kZScoreShadowSupport         = 2.50f;  // Допоміжний Z-score для раннього Shadow Mode
 static constexpr float    kBaselineFreezeZFactor       = 0.75f;  // Якщо Z >= 0.75 * zScoreWarn -> заморозити норму, щоб не звикнути до поломки
 static constexpr float    kCrossoverBaselineStdFloor   = 0.14f;  // Мінімальний коридор норми (σ) для тихого кросовера
 static constexpr float    kTruckBaselineStdFloor       = 0.30f;  // Мінімальний коридор норми (σ) для 40-тонної фури
 
-// --- 7. ФІЛЬТРИ ЯМ ТА СПОКІЙНОЇ ДОРОГИ -------------------------------------
-static constexpr float    kPotholeCrestThreshold       = 8.50f;  // Різкий разовий удар (peak/rms >= 8.5, заїзд Santa Fe: рівна дорога ~5.8, яма >= 8.5)
+// --- 8. ФІЛЬТРИ ЯМ ТА СПОКІЙНОЇ ДОРОГИ -------------------------------------
+// На реальній Santa Fe у русі: crest p50=6.10, p95=8.20, реальні ями >= 8.50.
+static constexpr float    kPotholeCrestThreshold       = 8.50f;  // Різкий разовий удар (peak/rms >= 8.5 -> POTHOLE_GUARD)
 static constexpr float    kPotholeMaxTempDeltaC        = 10.0f;  // Якщо ΔT >= 10°C, удар НЕ списуємо на яму
-static constexpr float    kCalmFrameMaxTempDeltaC      = 12.0f;  // Кадр вважається спокійним для навчання норми, лише якщо ΔT < 12°C
+static constexpr float    kCalmFrameMaxTempDeltaC      = 12.0f;  // Кадр спокійний для навчання норми, лише якщо ΔT < 12°C
 
-// --- 8. ТАЙМЕРИ ПІДТВЕРДЖЕННЯ ТРИВОГ ТА ТИХИЙ РЕЖИМ ------------------------
-static constexpr uint32_t kDefaultYellowConfirmMs      = 60000;  // Тривалість аномалії для ЖОВТОГО (60 с; для швидких тестів можна 5000..10000)
+// --- 9. ТАЙМЕРИ ПІДТВЕРДЖЕННЯ ТРИВОГ ТА ТИХИЙ РЕЖИМ ------------------------
+static constexpr uint32_t kDefaultYellowConfirmMs      = 60000;  // Тривалість аномалії для ЖОВТОГО (60 с; для тестів можна 5000..10000)
 static constexpr uint32_t kDefaultRedConfirmMs         = 5000;   // Тривалість критики для ЧЕРВОНОГО + зумера (5 с)
 static constexpr bool     kDefaultShadowModeEnabled    = true;   // Тихий режим Shadow Mode (пише події у Чорну скриньку без тривоги водію)
 
@@ -75,7 +110,7 @@ static constexpr bool     kDefaultShadowModeEnabled    = true;   // Тихий �
 // Versioning & Protocol Identity (Software Spec Section 6.4)
 // ============================================================================
 static constexpr uint8_t     kProtocolVersion    = 1;
-static constexpr const char* kFirmwareVersion    = "2.3.1-sf-cal";
+static constexpr const char* kFirmwareVersion    = "2.4.0-mvp";
 
 // ============================================================================
 // CAN Bus & ESP-NOW Link Configuration (Hardware Spec Section 2)

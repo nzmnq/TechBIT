@@ -8,40 +8,33 @@
 namespace techbit {
 namespace rules {
 
-// ============================================================================
-// Усі стартові пороги й множники для тестування винесені на самий верх файлу:
-//   include/techbit_config.h
-// Також їх можна змінювати на льоту без перепрошивки через CLI: `cfg {...}`
-// ============================================================================
-
-// Клас авто адаптує шумову «підлогу» підвіски (тихий кросовер vs шумна фура),
-// але доменно-інваріантні ознаки (kurtosis, HF energy, Z-score, L/R ratio, ΔT) універсальні.
+// Vehicle class adapts baseline noise floor & minimum vibration scale
+// while keeping domain-invariant features (kurtosis, HF energy, Z-score, L/R ratio, ΔT) universal.
 enum VehicleClass : uint8_t {
-    VEHICLE_CROSSOVER = 0, // Hyundai Santa Fe / легковий кросовер MVP
-    VEHICLE_TRUCK     = 1  // 40-тонний тягач + причеп
+    VEHICLE_CROSSOVER = 0, // e.g., Hyundai Santa Fe MVP test vehicle (quieter suspension)
+    VEHICLE_TRUCK     = 1  // 40-ton commercial tractor + trailer (higher road noise floor)
 };
 
-// Динамічний набір порогів (ініціалізується константами з techbit_config.h,
-// може оновлюватись з NVS або по JSON через LTE/USB).
+// Cloud-configurable threshold set (loaded from NVS or updated via JSON over LTE/USB).
 struct RuleConfig {
     VehicleClass vehicleClass    = kDefaultVehicleIsCrossover ? VEHICLE_CROSSOVER : VEHICLE_TRUCK;
-    float    tempWarnC           = kDefaultTempWarnC;           // ЖОВТИЙ по температурі колеса (°C)
-    float    tempCritC           = kDefaultTempCritC;           // ЧЕРВОНИЙ по температурі колеса (°C)
-    float    axleTempDeltaWarnC  = kDefaultAxleTempDeltaWarnC;  // ЖОВТИЙ по ΔT ліве vs праве (°C)
-    float    axleTempDeltaCritC  = kDefaultAxleTempDeltaCritC;  // ЧЕРВОНИЙ по ΔT ліве vs праве (°C)
-    float    vibWarnRmsMmS       = kDefaultVibWarnRmsMmS;       // ЖОВТИЙ по абсолютній вібрації (мм/с)
-    float    vibCritRmsMmS       = kDefaultVibCritRmsMmS;       // ЧЕРВОНИЙ по абсолютній вібрації (мм/с)
-    float    vibDeltaRatioWarn   = kDefaultVibDeltaRatioWarn;   // Перекіс вібрації у разах (L vs R / інші осі)
-    float    shadowVibRatio      = kDefaultShadowVibRatio;      // Чутливість тихого Shadow Mode (у разах)
-    float    kurtosisWarn        = kDefaultKurtosisWarn;        // Поріг різкості ударів підшипника (~3.0 норма)
-    float    hfEnergyWarn        = kDefaultHfEnergyWarn;        // Поріг високого писку 600..4500 Гц (частка)
-    float    zScoreWarn          = kDefaultZScoreWarn;          // ЖОВТИЙ по відхиленню від норми (σ)
-    float    zScoreCrit          = kDefaultZScoreCrit;          // ЧЕРВОНИЙ по відхиленню від норми (σ)
-    uint32_t baselineMinSamples  = kDefaultBaselineMinSamples;  // Мін. спокійних кадрів для вивчення норми
-    bool     autoBaselineEnabled = kDefaultAutoBaselineEnabled; // Самонавчання нормі конкретного авто
-    uint32_t yellowConfirmMs     = kDefaultYellowConfirmMs;     // Таймер підтвердження ЖОВТОГО (мс)
-    uint32_t redConfirmMs        = kDefaultRedConfirmMs;        // Таймер підтвердження ЧЕРВОНОГО (мс)
-    bool     shadowModeEnabled   = kDefaultShadowModeEnabled;   // Тихий режим Shadow Mode
+    float    tempWarnC           = kDefaultTempWarnC;
+    float    tempCritC           = kDefaultTempCritC;
+    float    axleTempDeltaWarnC  = kDefaultAxleTempDeltaWarnC;  // 15..20°C L vs R
+    float    axleTempDeltaCritC  = kDefaultAxleTempDeltaCritC;
+    float    vibWarnRmsMmS       = kDefaultVibWarnRmsMmS;
+    float    vibCritRmsMmS       = kDefaultVibCritRmsMmS;
+    float    vibDeltaRatioWarn   = kDefaultVibDeltaRatioWarn;
+    float    shadowVibRatio      = kDefaultShadowVibRatio;
+    float    kurtosisWarn        = kDefaultKurtosisWarn;        // Impulsive bearing spall threshold (~2.8 normal moving)
+    float    hfEnergyWarn        = kDefaultHfEnergyWarn;        // High-frequency 600..4500 Hz energy fraction
+    float    zScoreWarn          = kDefaultZScoreWarn;          // Auto-Baseline deviation (sigma above own wheel norm)
+    float    zScoreCrit          = kDefaultZScoreCrit;
+    uint32_t baselineMinSamples  = kDefaultBaselineMinSamples;  // Seconds of MOVING data before Auto-Baseline activates
+    bool     autoBaselineEnabled = kDefaultAutoBaselineEnabled;
+    uint32_t yellowConfirmMs     = kDefaultYellowConfirmMs;     // > 60 s ignores potholes
+    uint32_t redConfirmMs        = kDefaultRedConfirmMs;
+    bool     shadowModeEnabled   = kDefaultShadowModeEnabled;
     uint32_t configVersion       = 1;
 };
 
@@ -137,8 +130,16 @@ inline bool applyJsonConfigUpdate(const char* json, RuleConfig& cfg) {
         cfg.vibWarnRmsMmS = fVal;
         changed = true;
     }
+    if (detail::extractFloatField(json, "\"vib_crit_rms\"", fVal) && fVal >= 1.0f && fVal <= 30.0f) {
+        cfg.vibCritRmsMmS = fVal;
+        changed = true;
+    }
     if (detail::extractFloatField(json, "\"vib_warn_ratio\"", fVal) && fVal >= 1.3f && fVal <= 6.0f) {
         cfg.vibDeltaRatioWarn = fVal;
+        changed = true;
+    }
+    if (detail::extractFloatField(json, "\"shadow_vib_ratio\"", fVal) && fVal >= 1.2f && fVal <= 5.0f) {
+        cfg.shadowVibRatio = fVal;
         changed = true;
     }
     if (detail::extractFloatField(json, "\"kurtosis_warn\"", fVal) && fVal >= 3.5f && fVal <= 15.0f) {
@@ -151,6 +152,14 @@ inline bool applyJsonConfigUpdate(const char* json, RuleConfig& cfg) {
     }
     if (detail::extractFloatField(json, "\"z_score_warn\"", fVal) && fVal >= 2.0f && fVal <= 10.0f) {
         cfg.zScoreWarn = fVal;
+        changed = true;
+    }
+    if (detail::extractFloatField(json, "\"z_score_crit\"", fVal) && fVal >= 3.0f && fVal <= 15.0f) {
+        cfg.zScoreCrit = fVal;
+        changed = true;
+    }
+    if (detail::extractU32Field(json, "\"baseline_min_samples\"", uVal) && uVal >= 10U && uVal <= 600U) {
+        cfg.baselineMinSamples = uVal;
         changed = true;
     }
     if (detail::extractBoolField(json, "\"auto_baseline_enabled\"", bVal)) {

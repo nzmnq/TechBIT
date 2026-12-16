@@ -4,6 +4,7 @@
 
 #include <Arduino.h>
 #include <cstring>
+#include "driver/gpio.h"
 #include "driver/twai.h"
 
 namespace techbit {
@@ -35,6 +36,12 @@ bool CanBusManager::begin(int txPin, int rxPin, bool noAckLoopback) {
     if (twai_driver_install(&gCfg, &tCfg, &fCfg) != ESP_OK) {
         return false;
     }
+
+    // The driver leaves RX floating. With the transceiver missing or unpowered the pin then reads
+    // as a permanently dominant bus about half of the time, and the resulting error-interrupt storm
+    // starves the main task on the single-core C3 (the board went silent right after boot).
+    // A weak pull-up keeps an undriven RX recessive; a real transceiver output overrides it easily.
+    gpio_set_pull_mode(static_cast<gpio_num_t>(rxPin), GPIO_PULLUP_ONLY);
 
     if (twai_start() != ESP_OK) {
         twai_driver_uninstall();
