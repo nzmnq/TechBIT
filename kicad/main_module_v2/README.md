@@ -49,11 +49,11 @@ python scripts/gen_main_module_v2.py
 kicad-cli sch erc --severity-all kicad/main_module_v2/main_module_v2.kicad_sch
 ```
 
-Після зміни схеми вивантажити перелік деталей і перерахувати таблицю закупівлі `docs/v2-bom-clean.xlsx`:
+Після зміни схеми вивантажити перелік деталей і перерахувати таблицю закупівлі `docs/v2-bom.xlsx`:
 
 ```bash
 kicad-cli sch export bom --fields 'Reference,Value,Footprint,LCSC,MPN,${QUANTITY},${DNP}' --labels 'Refs,Value,Footprint,LCSC,MPN,Qty,DNP' --group-by 'Value,Footprint,LCSC,MPN,${DNP}' --ref-range-delimiter '-' -o kicad/main_module_v2/output/main_module_v2_bom.csv kicad/main_module_v2/main_module_v2.kicad_sch
-python scripts/make_bom_clean.py
+python scripts/make_bom_clean.py docs/v2-bom.xlsx
 ```
 
 ## Як змінювати плату
@@ -137,7 +137,7 @@ python scripts/make_jlc_files.py main_module_v2
 **З'ясувати до замовлення плат:**
 
 - **Технологічні поля.** На платі їх немає, а деталі стоять за 0,5–1 мм від краю (J12, D2, U7, SW1, SW2). Автоматичній лінії це може завадити. Реперні знаки є: FID1–FID3 у трьох кутах, мідь 1 мм, вікно в масці 2 мм.
-- **Упаковка деталей.** СЕА просить комплектуючі в заводських упаковках. Набори 0603 і поштучні деталі з `docs/v2-bom-clean.xlsx` під це не підходять, закупівлю треба узгодити.
+- **Упаковка деталей.** СЕА просить комплектуючі в заводських упаковках. Набори 0603 і поштучні деталі з `docs/v2-bom.xlsx` під це не підходять, закупівлю треба узгодити.
 
 Після зміни плати — спершу Gerber, тоді пакет (інтерпретатором Python із KiCad, потрібен Edge або Chrome):
 
