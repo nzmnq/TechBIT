@@ -52,12 +52,12 @@ export const SITE_CONFIG = {
       en: 'Hardware lead & fleet inquiries',
     } as Record<Locale, string>,
     /** Основний контактний номер сайту (перевизначається через NEXT_PUBLIC_CONTACT_PHONE_*). */
-    phoneDisplay: process.env.NEXT_PUBLIC_CONTACT_PHONE_DISPLAY || '+380 (99) 604-85-08',
-    phoneHref: process.env.NEXT_PUBLIC_CONTACT_PHONE_HREF || 'tel:+380996048508',
-    viberHref: process.env.NEXT_PUBLIC_CONTACT_VIBER || 'viber://chat?number=%2B380996048508',
-    telegramHref: process.env.NEXT_PUBLIC_CONTACT_TELEGRAM || 'https://t.me/techbit_ua',
-    telegramHandle: process.env.NEXT_PUBLIC_CONTACT_TELEGRAM_HANDLE || '@techbit_ua',
-    email: process.env.NEXT_PUBLIC_CONTACT_EMAIL || 'nazar.doskochynskyi@gmail.com',
+    phoneDisplay: process.env.NEXT_PUBLIC_CONTACT_PHONE_DISPLAY || '+380 (96) 923-04-68',
+    phoneHref: process.env.NEXT_PUBLIC_CONTACT_PHONE_HREF || 'tel:+380969230468',
+    viberHref: process.env.NEXT_PUBLIC_CONTACT_VIBER || 'viber://chat?number=%2B380969230468',
+    telegramHref: process.env.NEXT_PUBLIC_CONTACT_TELEGRAM || 'https://t.me/+380969230468',
+    telegramHandle: process.env.NEXT_PUBLIC_CONTACT_TELEGRAM_HANDLE || '+380969230468',
+    email: process.env.NEXT_PUBLIC_CONTACT_EMAIL || 'techbit.corp@gmail.com',
   },
   social: {
     /** Заповніть після створення YouTube-каналу та сторінки LinkedIn (розділ 13 плану). */
