@@ -739,7 +739,13 @@ void RoundDisplayGc9a01::drawNodeCard(int16_t x,
 
     const char* linkTag = (pageBadge && pageBadge[0] != '\0')
                               ? pageBadge
-                              : (node.fromTrailer ? "ESP" : "CAN");
+                              : (
+#ifdef TECHBIT_CAB_V2_BLE_LR
+                                    node.fromTrailer ? "TRL" : "BLE"
+#else
+                                    node.fromTrailer ? "ESP" : "CAN"
+#endif
+                                );
     const uint16_t tagCol = node.fromTrailer ? kColCyan : kColMuted;
     drawText(x + w - textWidthPx(linkTag, 1) - 6, y + 6, linkTag, tagCol, 1);
 
@@ -833,13 +839,17 @@ void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& in
     drawTextCentered(kCenterX, 22, selfTest ? "SELF TEST" : "TECHBIT",
                      selfTest ? kColCyan : kColWhite, 1);
 
-    // Status pills: [CAN] [SD] [BLE]
+    // Status pills: [CAN/LR] [SD] [BLE]
     const uint16_t canFill = (canRxCount > 0U) ? kColGreenDark : kColDarkPill;
     const uint16_t canBdr  = (canRxCount > 0U) ? kColGreen : kColDim;
     const uint16_t canTxt  = (canRxCount > 0U) ? kColGreen : kColMuted;
     fillRoundRect(63, 35, 36, 13, 3, canFill);
     drawRoundRect(63, 35, 36, 13, 3, canBdr);
+#ifdef TECHBIT_CAB_V2_BLE_LR
+    drawTextCentered(81, 38, "LR", canTxt, 1);
+#else
     drawTextCentered(81, 38, "CAN", canTxt, 1);
+#endif
 
     const uint16_t sdFill = sdMounted ? kColGreenDark : kColDarkPill;
     const uint16_t sdBdr  = sdMounted ? kColGreen : kColDim;
@@ -1008,8 +1018,14 @@ void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& in
         }
     } else {
         // SEV_GREEN with 0 active nodes
+#ifdef TECHBIT_CAB_V2_BLE_LR
+        drawTextCentered(kCenterX, 78, (ind.offlineNodeCount > 0U) ? "NO SIGNAL" : "BLE LR",
+                         (ind.offlineNodeCount > 0U) ? kColAmber : kColGreen, 2);
+        drawTextCentered(kCenterX, 102, "WAITING MODULE", kColMuted, 1);
+#else
         drawTextCentered(kCenterX, 78, "CAN READY", kColGreen, 2);
         drawTextCentered(kCenterX, 102, "WAITING NODES", kColMuted, 1);
+#endif
 
         // Animated orbital dot indicator
         drawCircle(kCenterX, 140, 16, kColDivider);
@@ -1022,7 +1038,11 @@ void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& in
                        lit ? (bleActive ? kColCyan : kColGreen) : kColDim);
         }
 
+#ifdef TECHBIT_CAB_V2_BLE_LR
+        drawTextCentered(kCenterX, 166, "BLE 5 LONG RANGE", kColDim, 1);
+#else
         drawTextCentered(kCenterX, 166, "500K CAN | ESP-NOW", kColDim, 1);
+#endif
     }
 
     // 4. Bottom Footer (y = 182..216)

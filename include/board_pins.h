@@ -45,7 +45,7 @@ static constexpr int PIN_BTN_PAIR        = 9;   // Press to force discovery/pair
 static constexpr int PIN_STATUS_LED      = 8;
 static constexpr bool STATUS_LED_ACTIVE_LOW = true;
 
-#elif defined(TECHBIT_ROLE_S3_MASTER)
+#elif defined(TECHBIT_ROLE_S3_MASTER) || defined(TECHBIT_ROLE_CAB_V2)
 
 // ---- ESP32-S3-DevKitC-1 N16R8 Master & Black Box (Strictly in Cab, NO direct analog sensors!) ----
 // Avoids GPIO26..37 (Octal Flash / PSRAM), GPIO19..20 (USB D-/D+), GPIO43..44 (UART0),

@@ -6,7 +6,9 @@
 #include "BlackBoxBuffer.h"
 #include "RuleConfig.h"
 #include "RuleEngine.h"
+#include "TypeKThermocouple.h"
 #include "VibrationDSP.h"
+#include "ble_lr_protocol_v2.h"
 #include "can_protocol_v2.h"
 #include "esp_now_protocol.h"
 #include "techbit_config.h"
@@ -808,6 +810,142 @@ void test_reset_baselines_clears_activity_window_and_silent_state(void) {
     TEST_ASSERT_EQUAL_UINT32(0U, engine.nodes()[0].yellowAccumMs);
 }
 
+// ---- Hardware v2 (`scheme` rev A): ADS1118 Type-K thermocouples + BLE 5.0 LR + 4-wheel module ----
+
+void test_ads1118_internal_cjc_temp_positive_and_negative(void) {
+    // ADS1118 datasheet SBAS457F Table 4 examples (14-bit left-justified, 0.03125 C/LSB):
+    // +125 C -> 0x3E80 (4000 << 2), +25 C -> 0x0C80 (800 << 2), -25 C -> 0xF380 (-800 << 2)
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, 125.0f, sensors::ads1118InternalTempC(0x3E80U));
+    TEST_ASSERT_FLOAT_WITHIN(0.05f,  25.0f, sensors::ads1118InternalTempC(0x0C80U));
+    TEST_ASSERT_FLOAT_WITHIN(0.05f,   0.0f, sensors::ads1118InternalTempC(0x0000U));
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, -25.0f, sensors::ads1118InternalTempC(0xF380U));
+}
+
+void test_type_k_its90_linearization_cjc_and_open_circuit_detection(void) {
+    // NIST ITS-90 Type-K reference voltages:
+    //   0 C -> 0.0 uV, 25 C -> 1000.3 uV, 100 C -> 4096.2 uV, 250 C -> 10153.0 uV, -20 C -> -778 uV
+    TEST_ASSERT_FLOAT_WITHIN(2.0f,     0.0f, sensors::typeKTempCToMicrovolts(0.0f));
+    TEST_ASSERT_FLOAT_WITHIN(3.0f,  1000.3f, sensors::typeKTempCToMicrovolts(25.0f));
+    TEST_ASSERT_FLOAT_WITHIN(5.0f,  4096.2f, sensors::typeKTempCToMicrovolts(100.0f));
+    TEST_ASSERT_FLOAT_WITHIN(8.0f, 10153.0f, sensors::typeKTempCToMicrovolts(250.0f));
+
+    // Roundtrip inverse polynomial accuracy (< 0.15 C across -30..+350 C)
+    const float testTemps[] = {-30.0f, 0.0f, 25.0f, 70.0f, 95.0f, 180.0f, 350.0f};
+    for (float expectedC : testTemps) {
+        const float uv = sensors::typeKTempCToMicrovolts(expectedC);
+        const float backC = sensors::typeKMicrovoltsToTempC(uv);
+        TEST_ASSERT_FLOAT_WITHIN(0.15f, expectedC, backC);
+    }
+
+    // End-to-end ADS1118 conversion: hub = 95 C, board CJC = 25 C -> differential EMF = 3917 - 1000 = 2917 uV
+    const float diffUv = sensors::typeKTempCToMicrovolts(95.0f) - sensors::typeKTempCToMicrovolts(25.0f);
+    // Simulate -0.28% attenuation from 2x 1 kOhm input filter
+    const int16_t raw = static_cast<int16_t>(
+        (diffUv / (sensors::kAds1118UvPerLsbFs0256 * sensors::kAds1118SeriesRScaleFactor)) + 0.5f);
+    bool openCircuit = true;
+    const float measuredC = sensors::computeTypeKTemperatureC(raw, 25.0f, openCircuit);
+    TEST_ASSERT_FALSE(openCircuit);
+    TEST_ASSERT_FLOAT_WITHIN(0.4f, 95.0f, measuredC);
+
+    // Open thermocouple wire saturates ADS1118 (~+0.46 V > +0.256 V FSR -> raw = 32767)
+    bool isOpen = false;
+    (void)sensors::computeTypeKTemperatureC(32767, 25.0f, isOpen);
+    TEST_ASSERT_TRUE(isOpen);
+}
+
+void test_ble_lr_v2_ext_adv_pack_parse_and_crc_rejection(void) {
+    blelr2::TelemetryPacketV2 tx{};
+    tx.role           = blelr2::ROLE_TRAILER;
+    tx.moduleId24     = 0xAB12CDU;
+    std::snprintf(tx.assetId, sizeof(tx.assetId), "TL_042");
+    tx.seq            = 1234;
+    tx.driverSeverity = rules::SEV_YELLOW;
+    tx.reasonCode     = blelr2::REASON_TEMP_DELTA_HIGH;
+    std::snprintf(tx.wheelCode, sizeof(tx.wheelCode), "P2-R");
+    tx.vinDeciV       = 244; // 24.4 V
+    tx.moduleFlags    = blelr2::MOD_FLAG_SD_MOUNTED | blelr2::MOD_FLAG_KL15_ON | blelr2::MOD_FLAG_TRUCK_CLASS;
+    tx.uptimeSec      = 3600;
+    tx.wheels[0]      = {340, 110, 30, 58, 220, blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_MOVING};
+    tx.wheels[1]      = {350, 115, 31, 59, 230, blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_MOVING};
+    tx.wheels[2]      = {360, 105, 29, 56, 210, blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_MOVING};
+    tx.wheels[3]      = {625, 240, 62, 81, 1450,
+                         blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_MOVING | blelr2::WHL_FLAG_ALARM_HOT};
+    blelr2::finalizePacket(tx);
+
+    uint8_t advBuf[128];
+    const size_t advLen = blelr2::buildExtAdvPayload(tx, advBuf, sizeof(advBuf));
+    TEST_ASSERT_TRUE(advLen > sizeof(blelr2::TelemetryPacketV2));
+    TEST_ASSERT_TRUE(advLen <= 250U);
+
+    blelr2::TelemetryPacketV2 rx{};
+    TEST_ASSERT_TRUE(blelr2::parseExtAdvPayload(advBuf, advLen, rx));
+    TEST_ASSERT_EQUAL_UINT8(blelr2::ROLE_TRAILER, rx.role);
+    TEST_ASSERT_EQUAL_UINT32(0xAB12CDU, rx.moduleId24);
+    TEST_ASSERT_EQUAL_STRING("TL_042", rx.assetId);
+    TEST_ASSERT_EQUAL_UINT16(1234, rx.seq);
+    TEST_ASSERT_EQUAL_STRING("P2-R", rx.wheelCode);
+    TEST_ASSERT_EQUAL_INT16(625, rx.wheels[3].tempDeciC);
+
+    // Populate cab_unit_v2 TrackedAxleNodes from decoded packet
+    rules::TrackedAxleNode ax1{}, ax2{};
+    blelr2::populateTrackedAxlesFromBle(rx, 50000U, ax1, ax2);
+    TEST_ASSERT_EQUAL_UINT8(rules::SLOT_TRAILER_A1, ax1.slot);
+    TEST_ASSERT_EQUAL_UINT8(rules::SLOT_TRAILER_A2, ax2.slot);
+    TEST_ASSERT_FLOAT_WITHIN(0.2f, 62.5f, ax2.telemetry.tempRightC);
+    TEST_ASSERT_TRUE(ax2.yellowLatched);
+    TEST_ASSERT_TRUE(ax2.rightIsHotSide);
+    TEST_ASSERT_FALSE(ax1.yellowLatched);
+
+    // Flip 1 bit -> CRC-16 must reject
+    advBuf[advLen - 5] ^= 0x01U;
+    TEST_ASSERT_FALSE(blelr2::parseExtAdvPayload(advBuf, advLen, rx));
+}
+
+void test_v2_four_wheel_module_thermocouple_alarm_on_axle2_with_open_tc_on_axle1(void) {
+    // Simulates main_module_v2 rev A running 2 axles (4 wheels) in one RuleEngine:
+    //   Axle 1: 1L thermocouple broken (FLAG_LEFT_OPEN), 1R healthy at 46 C -> NO false ΔT alarm on Axle 1!
+    //   Axle 2: 2L healthy at 35 C, 2R sticking brake at 60 C (ΔT = 25 C) -> MUST alarm YELLOW on T2-R!
+    rules::RuleEngine engine;
+    engine.init();
+    engine.config().yellowConfirmMs = 10000U;
+    engine.assignNodeSlot(0x550000U, rules::SLOT_TRACTOR_A1, rules::SIDE_BOTH);
+    engine.assignNodeSlot(0x550001U, rules::SLOT_TRACTOR_A2, rules::SIDE_BOTH);
+
+    uint32_t t = 5000;
+    bool caughtT2R = false;
+    for (int i = 0; i < 15; ++i) {
+        t += 1000;
+        can2::AxleTelemetry ax1{};
+        ax1.nodeId      = 0x550000U;
+        ax1.tempLeftC   = 25.0f; // Open thermocouple dummy
+        ax1.tempRightC  = 46.0f; // Healthy warm hub (delta would be 21 C if unguarded!)
+        ax1.vibRmsLeft  = 1.0f;
+        ax1.vibRmsRight = 1.0f;
+        ax1.crestLeft   = ax1.crestRight = 2.6f;
+        ax1.statusFlags = can2::FLAG_LEFT_OPEN | can2::FLAG_RIGHT_OK;
+
+        can2::AxleTelemetry ax2{};
+        ax2.nodeId      = 0x550001U;
+        ax2.tempLeftC   = 35.0f;
+        ax2.tempRightC  = 60.0f; // Real ΔT = 25 C on Axle 2 Right!
+        ax2.vibRmsLeft  = 1.0f;
+        ax2.vibRmsRight = 1.1f;
+        ax2.crestLeft   = ax2.crestRight = 2.6f;
+        ax2.statusFlags = can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OK;
+
+        engine.onAxleTelemetry(ax1, false, t);
+        engine.onAxleTelemetry(ax2, false, t);
+        auto evt = engine.update(t);
+        if (evt.triggered && evt.severity == rules::SEV_YELLOW) {
+            caughtT2R = true;
+            TEST_ASSERT_EQUAL_STRING("T2-R", evt.wheelCode);
+            TEST_ASSERT_EQUAL_UINT32(0x550001U, evt.triggerNodeId);
+        }
+    }
+    TEST_ASSERT_TRUE(caughtT2R);
+    TEST_ASSERT_EQUAL_STRING("T2-R", engine.indicator().wheelCode);
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_c3_edge_dsp_256pt_fft_1000hz_sine);
@@ -829,5 +967,9 @@ int main(int argc, char** argv) {
     RUN_TEST(test_symmetric_rough_asphalt_never_triggers_ml_bearing_impulse);
     RUN_TEST(test_disconnected_temp_sensor_never_triggers_false_delta_temp_on_pair);
     RUN_TEST(test_reset_baselines_clears_activity_window_and_silent_state);
+    RUN_TEST(test_ads1118_internal_cjc_temp_positive_and_negative);
+    RUN_TEST(test_type_k_its90_linearization_cjc_and_open_circuit_detection);
+    RUN_TEST(test_ble_lr_v2_ext_adv_pack_parse_and_crc_rejection);
+    RUN_TEST(test_v2_four_wheel_module_thermocouple_alarm_on_axle2_with_open_tc_on_axle1);
     return UNITY_END();
 }
