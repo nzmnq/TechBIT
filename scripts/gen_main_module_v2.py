@@ -69,8 +69,9 @@ g.PARTS.update({
     "27k 1%": ("C22967", "0603WAF2702T5E"),
     "AO3401A": ("C15127", "AO3401A"),
     "150R (DNP)": ("C17917", "1206W4F1500T5E"),
+    "2A/63V": ("C3105", "0466002.NRHF"),
 })
-R1206 = c.R1206
+R1206, FUSE1206 = c.R1206, "Fuse:Fuse_1206_3216Metric"
 TVS_BI, PMOS = "Device:D_TVS", "Transistor_FET:AO3401A"
 # Своє посадкове місце модуля: те саме, що в бібліотеці KiCad, але теплові отвори 0,3 мм замість 0,2 мм
 FP_LIB = "TechBIT_main"
@@ -104,21 +105,24 @@ def sheet_power():
     s = Sheet("power", "Живлення: 5V_MOD, 3V3, AVDD, VREF", 2)
     # ------------------------------------------------ вхід
     s.text("ВХІД 9-36 В: ЗАХИСТ І ФІЛЬТР", (20, 30), 2.2, True)
-    s.text("Запобіжник 3 А стоїть у джгуті, біля роз'єму фури.\n"
-           "D2 двонапрямлений і стоїть до D1: обмежує кидки обох полярностей до ~58 В.\n"
+    s.text("Запобіжник F1 (2 А / 63 В, 1206) на платі + 3 А у джгуті біля роз'єму фури.\n"
+           "D2 двонапрямлений і стоїть одразу за F1, до D1: обмежує кидки обох полярностей до ~58 В.\n"
            "D1 - від переполюсовки; на ньому не більше 58 + 28 = 86 В зі 100 В. C40, C42 - на 63 В.", (20, 42))
     s.sym("Connector_Generic:Conn_01x03", "J10", "PWR_IN", (24, 60), mirror="y", fp=PHX(3))
     s.wire((28, 60), (32, 60), (32, 64))
     s.pwr("GND", (32, 64))
-    s.wire((28, 58), (53, 58))
-    s.lab("+24V_IN", (29, 58))
-    s.hang(TVS_BI, "D2", "SMCJ36CA", SMC, (41, 58))
-    p = s.ser(SCH, "D1", "SS310", SMA, (53, 58), pin="2")                 # анод зліва
+    s.wire((28, 58), (35, 58))
+    s.lab("+24V_RAW", (29, 58))
+    p = s.ser("Device:Fuse", "F1", "2A/63V", FUSE1206, (35, 58))
+    s.wire(p, (58, 58))
+    s.lab("+24V_IN", (p[0] + 1, 58))
+    s.hang(TVS_BI, "D2", "SMCJ36CA", SMC, (50, 58))
+    p = s.ser(SCH, "D1", "SS310", SMA, (58, 58), pin="2")                 # анод зліва
     s.wire(p, (108, 58))
-    s.hang(CP, "C40", "100u/63V", ELEC10, (63, 58))
-    s.hang(CP, "C42", "100u/63V", ELEC10, (75, 58))
-    s.hang(C, "C41", "100n/100V", C0805, (86, 58))
-    s.pwr("VIN_PROT", (96, 58))
+    s.hang(CP, "C40", "100u/63V", ELEC10, (68, 58))
+    s.hang(CP, "C42", "100u/63V", ELEC10, (79, 58))
+    s.hang(C, "C41", "100n/100V", C0805, (89, 58))
+    s.pwr("VIN_PROT", (97, 58))
     s.pwr("PWR_FLAG", (104, 58))
     # вхід запалення
     s.wire((28, 62), (36, 62), (36, 84), (40, 84))
@@ -769,7 +773,8 @@ def write_root(sheets):
 # Виводи ESP32-S3-WROOM-1U: GPIO4 = 4, 5 = 5, 6 = 6, 7 = 7, 15...18 = 8...11, 8 = 12, 10...14 = 18...22.
 # ADS1118 (VSSOP-10, даташит SBAS457F, розділ 6): 1 SCLK, 2 CS, 3 GND, 4...7 AIN0...AIN3, 8 VDD, 9 DOUT, 10 DIN.
 EXPECTED = """
-+24V_IN: J10.1 D1.2 D2.1
++24V_RAW: J10.1 F1.1
++24V_IN: F1.2 D1.2 D2.1
 VIN_PROT: D1.1 C40.1 C42.1 C41.1 FB1.1 R54.1 R57.1
 VIN_F: FB1.2 C1.1 C2.1 TP14.1 U1.2
 RT_5V: U1.4 R40.1
@@ -916,8 +921,11 @@ def write_footprints():
         raise SystemExit("ESP32-S3-WROOM-1U у бібліотеці KiCad змінився: перевірити теплові отвори")
     lib = os.path.join(OUT, FP_LIB + ".pretty")
     os.makedirs(lib, exist_ok=True)
+    text = text.replace("(drill 0.2)", "(drill 0.3)")
+    text = text.replace("${KICAD10_3DMODEL_DIR}/RF_Module.3dshapes/ESP32-S3-WROOM-1U.step",
+                        "${KIPRJMOD}/3dmodels/ESP32-S3-WROOM-1U.step")
     with open(os.path.join(lib, name + ".kicad_mod"), "w", encoding="utf-8") as f:
-        f.write(text.replace("(drill 0.2)", "(drill 0.3)"))
+        f.write(text)
     with open(os.path.join(OUT, "fp-lib-table"), "w", encoding="utf-8") as f:
         f.write(f'(fp_lib_table\n  (version 7)\n  (lib (name "{FP_LIB}")(type "KiCad")'
                 f'(uri "${{KIPRJMOD}}/{FP_LIB}.pretty")(options "")(descr "TechBIT main module"))\n)\n')

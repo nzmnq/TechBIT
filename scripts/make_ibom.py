@@ -24,8 +24,8 @@ OPTIONS = [
     "--no-browser",
     "--dest-dir", "output", "--name-format", "%f_ibom",
     "--dnp-field", "kicad_dnp",                 # деталей з позначкою DNP у переліку немає
-    "--blacklist", "TP*,H*",                    # тест-пади й отвори не паяємо
-    "--sort-order", "R,C,FB,D,Q,U,L,SW,~,J",    # від низьких деталей до високих
+    "--blacklist", "TP*,H*,FID*",               # тест-пади, отвори й реперні знаки не паяємо
+    "--sort-order", "R,C,FB,F,D,Q,U,L,SW,~,J",    # від низьких деталей до високих
     "--show-fields", "Value,Footprint,MPN",
     "--group-fields", "Value,Footprint,MPN",
     "--checkboxes", "Є,Запаяно", "--mark-when-checked", "Запаяно",

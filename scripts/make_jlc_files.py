@@ -1,13 +1,21 @@
 #!/usr/bin/env python3
-"""Готує файли осьового вузла TechBIT v2 для замовлення в JLCPCB.
+"""Готує файли плат TechBIT v2 для замовлення в JLCPCB.
 
-  python3 v2/scripts/make_jlc_files.py
+  python scripts/make_jlc_files.py                   осьовий вузол
+  python scripts/make_jlc_files.py main_module_v2    основний модуль на 4 колеса
 
-Створює в kicad/axle_node_v2/output/:
-  gerbers/                           Gerber (розширення Protel, без X2) і свердління Excellon
-  axle_node_v2_revB_gerbers.zip      архів Gerber для завантаження
-  jlcpcb/axle_node_v2_bom_jlc.csv    BOM: Comment, Designator, Footprint, LCSC Part #
-  jlcpcb/axle_node_v2_cpl_jlc.csv    CPL: Designator, Mid X, Mid Y, Layer, Rotation
+Поза macOS потрібна змінна KICAD_CLI: шлях до kicad-cli.
+
+Створює в kicad/<плата>/output/:
+  gerbers/                       Gerber (розширення Protel, без X2) і свердління Excellon
+  <плата>_rev<X>_gerbers.zip     архів для завантаження: плата і трафарет (шар F.Paste)
+  jlcpcb/<плата>_bom_jlc.csv     BOM: Comment, Designator, Footprint, LCSC Part #
+  jlcpcb/<плата>_cpl_jlc.csv     CPL: Designator, Mid X, Mid Y, Layer, Rotation
+
+BOM і CPL потрібні лише для монтажу на заводі. Основний модуль паяємо самі (JLCPCB не доставляє
+змонтовані плати в Україну), тому для нього їх немає: див. таблицю BOARDS.
+
+Перед експортом скрипт проганяє DRC зі звіркою схеми; якщо є зауваження, файлів не створює.
 
 У BOM і CPL потрапляють лише деталі, які монтує завод: SMD з номером LCSC у схемі
 (поле LCSC задає таблиця PARTS у gen_axle_node_v2.py). Клемники, J7, модуль U7 і L2 (DNP)
@@ -21,11 +29,21 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PRJ = os.path.normpath(os.path.join(HERE, "..", "kicad", "axle_node_v2"))
-NAME = "axle_node_v2"
+
+# плата -> (ревізія, чи монтує завод)
+BOARDS = {
+    "axle_node_v2": ("B", True),
+    "main_module_v2": ("A", False),
+}
+NAME = sys.argv[1] if len(sys.argv) > 1 else "axle_node_v2"
+if NAME not in BOARDS:
+    raise SystemExit(f"невідома плата {NAME}; є: " + ", ".join(BOARDS))
+REV, ASSEMBLY = BOARDS[NAME]
+PRJ = os.path.normpath(os.path.join(HERE, "..", "kicad", NAME))
 CLI = os.environ.get("KICAD_CLI", "/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli")
 OUT = os.path.join(PRJ, "output")
 SCH = os.path.join(PRJ, NAME + ".kicad_sch")
@@ -46,6 +64,15 @@ def run(*args):
     subprocess.run([CLI, *args], check=True, capture_output=True)
 
 
+def check():
+    """DRC зі звіркою схеми: із помилками замовляти не можна."""
+    res = subprocess.run([CLI, "pcb", "drc", "--severity-all", "--schematic-parity", "--refill-zones",
+                          "--exit-code-violations", "-o", os.devnull, PCB],
+                         capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if res.returncode:
+        raise SystemExit("DRC не пройдено, файлів не створено:\n" + res.stdout + res.stderr)
+
+
 def gerbers():
     gdir = os.path.join(OUT, "gerbers")
     shutil.rmtree(gdir, ignore_errors=True)
@@ -58,7 +85,7 @@ def gerbers():
     for f in os.listdir(gdir):
         if f.endswith(".gbrjob"):
             os.remove(os.path.join(gdir, f))
-    zpath = os.path.join(OUT, NAME + "_revB_gerbers.zip")
+    zpath = os.path.join(OUT, f"{NAME}_rev{REV}_gerbers.zip")
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(os.listdir(gdir)):
             z.write(os.path.join(gdir, f), f)
@@ -121,8 +148,12 @@ def cpl(jdir, mounted):
 
 
 def main():
+    check()
+    print("drc: 0")
     zpath, nfiles = gerbers()
     print(f"gerbers: {nfiles} files -> {zpath}")
+    if not ASSEMBLY:
+        return
     jdir = os.path.join(OUT, "jlcpcb")
     os.makedirs(jdir, exist_ok=True)
     bpath, brows, mounted, skipped = bom(jdir)

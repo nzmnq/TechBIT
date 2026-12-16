@@ -591,6 +591,10 @@
       },
       {
         "netclass": "Power",
+        "pattern": "/power/+24V_RAW"
+      },
+      {
+        "netclass": "Power",
         "pattern": "/power/+24V_IN"
       },
       {

@@ -21,6 +21,7 @@
 "D12","SS14","Diode_SMD:D_SMA","C2480","SS14","1","DNP"
 "D13","LED green","LED_SMD:LED_0603_1608Metric","C2986059","19-217/GHC-YR1S2/6T","1",""
 "D14","LED red","LED_SMD:LED_0603_1608Metric","C2286","KT-0603R","1",""
+"F1","2A/63V","Fuse:Fuse_1206_3216Metric","C3105","0466002.NRHF","1",""
 "FB1","600R/1A","Inductor_SMD:L_0805_2012Metric","C21519","MPZ2012S601AT000","1",""
 "FB2-FB6,FB103-FB106","600R","Inductor_SMD:L_0603_1608Metric","C1002","GZ1608D601TF","9",""
 "J1","WHEEL_1L","Connector_Phoenix_MC:PhoenixContact_MC_1,5_5-GF-3.5_1x05_P3.50mm_Horizontal_ThreadedFlange","","","1",""

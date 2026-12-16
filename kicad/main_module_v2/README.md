@@ -2,7 +2,7 @@
 
 Один модуль на машину. Міряє вібрацію і температуру чотирьох коліс, пише дані на microSD і передає їх по Bluetooth Long Range у пристрій у кабіні. LTE, CAN і LoRa на платі немає.
 
-Специфікація: [`docs/comm-node-v2-spec.md`](../../docs/comm-node-v2-spec.md), п. 19. **Файлів для замовлення (Gerber, свердління, координати) ще немає, плату на макеті не перевірено.** Зв'язковий вузол ревізії B лежить окремо, у [`kicad/comm_node_v2`](../comm_node_v2/README.md).
+Специфікація: [`docs/comm-node-v2-spec.md`](../../docs/comm-node-v2-spec.md), п. 19. **Файли для замовлення в JLCPCB готові (розділ «Замовлення в JLCPCB»), плату на макеті не перевірено.** Зв'язковий вузол ревізії B лежить окремо, у [`kicad/comm_node_v2`](../comm_node_v2/README.md).
 
 ## Файли
 
@@ -17,7 +17,10 @@
 | `sd.kicad_sch` | карта microSD |
 | `main_module_v2.kicad_pcb` | плата 100 × 100 мм, 4 шари |
 | `TechBIT_main.pretty`, `fp-lib-table` | посадкове місце ESP32-S3 з тепловими отворами 0,3 мм; створює генератор схеми |
+| `3dmodels/` | STEP-моделі для `U7`, `J11`, `J12`, `SW1/SW2` (генерує `scripts/gen_main_module_v2_3d.py`) |
 | `output/main_module_v2_pcb_*.png`, `output/main_module_v2_pcb_layers.pdf` | вигляд плати і шари |
+| `output/main_module_v2.step` | 3D-збірка плати у STEP для проєктування корпусу |
+| `output/main_module_v2_revA_gerbers.zip` | архів для JLCPCB: плата, свердління, трафарет; `output/gerbers/` — те саме без архіву |
 | `output/main_module_v2_schematic.pdf` | схема для перегляду без KiCad |
 | `output/main_module_v2_bom.csv` | перелік деталей із номерами LCSC |
 | `output/main_module_v2_ibom.html` | складальна карта для ручної пайки: перелік деталей поруч із платою |
@@ -83,6 +86,64 @@ python scripts/make_ibom.py
 
 ```bash
 python -m pip install --no-deps --target scripts/.pylib InteractiveHtmlBom==2.12.0
+```
+
+Реперні знаки FID1–FID3 стоять лише на платі, у схемі їх немає. Їхні місця задає таблиця `FIDUCIALS`; на готову плату їх додає режим `fiducials`, решти він не чіпає:
+
+```bash
+python scripts/gen_main_module_v2_pcb.py fiducials
+```
+
+## Замовлення в JLCPCB
+
+Замовляємо лише плати й трафарет: змонтовані плати JLCPCB в Україну не доставляє. Паяємо самі або віддаємо на монтаж в Україні (розділ «Монтаж в Україні»), тому файлів BOM і CPL для JLCPCB немає.
+
+Завантажити `output/main_module_v2_revA_gerbers.zip` і звірити параметри:
+
+| Параметр | Значення |
+|---|---|
+| Layers / Dimensions / Qty | 4 / 100 × 100 мм / 5 |
+| PCB Thickness | 1,6 мм |
+| Outer / Inner Copper Weight | 1 oz / 0,5 oz |
+| Impedance Control | No |
+| Min via hole size/diameter | 0,3 мм / 0,55 мм, варіант без доплати |
+| Via Covering | Epoxy Filled & Capped, якщо влаштує доплата; інакше Tented (див. нижче) |
+| Confirm Production file | Yes |
+| Stencil | Order together with PCB, Framework — No, Top only, 150 × 150 мм |
+
+**Отвори в площадках.** 84 площадки SMD-деталей (і ще 5 тест-падів) мають просто в собі перехідний отвір 0,3 мм, з них 49 — у площадках, менших за 1 мм² (здебільшого 0603). З варіантом Tented вони згори відкриті, і під час пайки припій може стекти в отвір. Тоді після плитки оглянути ці площадки й додати припою паяльником. Epoxy Filled & Capped закриває отвори рівною міддю; на 4 шарах це платно, а в кошторисі BOM цієї доплати немає.
+
+**Шовкографія.** Дрібні підписи (висота 0,8 мм, лінія 0,12 мм) менші за рекомендовані JLCPCB 1,0 і 0,15 мм, тому можуть вийти блідими. На роботу плати не впливає.
+
+Після будь-якої зміни плати архів вивантажити знову (поза macOS потрібна змінна `KICAD_CLI`):
+
+```bash
+python scripts/make_jlc_files.py main_module_v2
+```
+
+Скрипт спершу проганяє DRC зі звіркою схеми і, якщо є зауваження, файлів не створює.
+
+## Монтаж в Україні
+
+Пакет для виконавця, наприклад [СЕА](https://www.sea.com.ua/ua/service/smd-i-dip-montaz/): `output/main_module_v2_revA_assembly.zip`. У ньому:
+
+| Файл | Що в ньому |
+|---|---|
+| `main_module_v2_revA_spec.xlsx` | специфікація: 54 типи, 219 деталей на плату (214 SMD, 5 THT); кількість плат — у жовтій клітинці |
+| `main_module_v2_revA_assembly.pdf` | складальне креслення з вимогами до монтажу, A3 |
+| `main_module_v2_revA_pos.csv` | координати й кути деталей |
+| `main_module_v2_revA_gerbers.zip` | плата і трафарет, той самий архів, що для JLCPCB |
+
+**З'ясувати до замовлення плат:**
+
+- **Технологічні поля.** На платі їх немає, а деталі стоять за 0,5–1 мм від краю (J12, D2, U7, SW1, SW2). Автоматичній лінії це може завадити. Реперні знаки є: FID1–FID3 у трьох кутах, мідь 1 мм, вікно в масці 2 мм.
+- **Упаковка деталей.** СЕА просить комплектуючі в заводських упаковках. Набори 0603 і поштучні деталі з `docs/v2-bom-clean.xlsx` під це не підходять, закупівлю треба узгодити.
+
+Після зміни плати — спершу Gerber, тоді пакет (інтерпретатором Python із KiCad, потрібен Edge або Chrome):
+
+```bash
+python scripts/make_jlc_files.py main_module_v2
+python scripts/make_assembly_files.py
 ```
 
 ## Як зібрати плату заново

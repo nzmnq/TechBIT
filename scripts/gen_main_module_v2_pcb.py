@@ -18,6 +18,7 @@
   python scripts/gen_main_module_v2_pcb.py update     # готову плату підігнати під змінену схему
   python scripts/gen_main_module_v2_pcb.py            # уся плата заново: розводка вийде іншою
   python scripts/gen_main_module_v2_pcb.py place      # лише розміщення + картинка
+  python scripts/gen_main_module_v2_pcb.py fiducials  # лише реперні знаки FID1-FID3 на готову плату
 
 Режим update лишає на місці всю мідь, крім доріжок до деталей, у яких змінилося посадкове місце
 чи коло.
@@ -52,7 +53,7 @@ for m in (a, cg):                               # спільні функції 
     m.PRJ, m.NAME = PRJ, NAME
 a.NETCLASSES = {
     "Power": dict(track=0.5, nets=["3V3", "/sd/SD_VDD", "5V_MOD", "AVDD", "VBUS", "/power/V_SYS", "/power/VIN_F",
-                                   "/power/+24V_IN", "/power/SW_5V", "Net-(D12-A)"]),
+                                   "/power/+24V_RAW", "/power/+24V_IN", "/power/SW_5V", "Net-(D12-A)"]),
     "Bus24": dict(track=0.8, nets=["VIN_PROT"]),
 }
 cg.MODEM_KEEPOUT = []                           # заборонених зон модема тут немає
@@ -123,7 +124,7 @@ PLACE.update({
     "SW1": (15.5, 96.4, 0), "SW2": (24.8, 96.4, 0),
     "R62": (28.6, 90.6, 0),
     # --- вхід живлення: на один крок клемника (3,5 мм) правіше, щоб не заважав штекеру USB-C
-    "J10": (37.05, 8.0, 180), "D1": (38.7, 12.4, 180), "D2": (48.1, 5.6, 90),
+    "J10": (37.05, 8.0, 180), "F1": (44.8, 12.4, 0), "D1": (38.7, 12.4, 180), "D2": (48.1, 5.6, 90),
     # --- вхід запалення: уся високоомна частина біля J10
     "R59": (28.0, 12.4, 180), "D110": (22.9, 13.0, 180), "R68": (19.5, 12.6, 90), "Q4": (20.7, 7.6, 90),
     "R67": (20.6, 4.2, 0), "C86": (20.6, 2.4, 180), "R84": (23.6, 17.6, 90),
@@ -151,13 +152,21 @@ FINE, FINE_CLR = ("U106", "U108"), 0.15         # крок виводів 0,5 м
 
 # ---------------------------------------------------------------- кола
 HARD_OLD = {"GND", "3V3", "5V_MOD", "AVDD", "VREF", "VBUS", "VIN_PROT", "VIN_SENSE",
-            "/power/V_SYS", "/power/VIN_F", "/power/+24V_IN", "/power/SW_5V", "/power/COMP_5V",
+            "/power/V_SYS", "/power/VIN_F", "/power/+24V_RAW", "/power/+24V_IN", "/power/SW_5V", "/power/COMP_5V",
             "/power/FB_5V", "/power/KL15", "/power/PF_DIV", "Net-(C47-Pad1)", "Net-(U1-BOOT)",
             "Net-(U1-RT{slash}CLK)", "/mcu/USB_CON_DN", "/mcu/USB_CON_DP", "/mcu/USB_DN",
             "/mcu/USB_DP", "/mcu/CC1", "/mcu/CC2"}
 REROUTE = ("/sd/", "KL15", "/power/KL15", "SD_PWR", "/temp/", "KNOCK_", "TC1", "TC2", "SD_C", "SD_D", "Net-(FB", "Net-(D12-A)", "I2S_DIN",
            "I2S2_", "I2S_", "SPI_", "/mcu/BOOT", "PFAIL", "Net-(U105-SCKI)", "Net-(U105-BCK)", "Net-(U105-LRCK)")
-WIDTH = {"/power/V_SYS": 0.5, "/sd/SD_VDD": 0.4, "3V3": 0.4, "AVDD": 0.4, "5V_MOD": 0.6, "Net-(D12-A)": 0.5}
+WIDTH = {"/power/V_SYS": 0.5, "/power/+24V_RAW": 1.2, "/power/+24V_IN": 1.2, "/sd/SD_VDD": 0.4, "3V3": 0.4, "AVDD": 0.4, "5V_MOD": 0.6, "Net-(D12-A)": 0.5}
+MODELS_3D = {
+    "U1": "${KICAD10_3DMODEL_DIR}/Package_SO.3dshapes/HTSOP-8-1EP_3.9x4.9mm_P1.27mm_EP2.4x3.2mm.step",
+    "U7": "${KIPRJMOD}/3dmodels/ESP32-S3-WROOM-1U.step",
+    "J11": "${KIPRJMOD}/3dmodels/USB_C_Receptacle_HRO_TYPE-C-31-M-12.step",
+    "J12": "${KIPRJMOD}/3dmodels/microSD_HC_Molex_47219-2001.step",
+    "SW1": "${KIPRJMOD}/3dmodels/SW_Push_1P1T_XKB_TS-1187A.step",
+    "SW2": "${KIPRJMOD}/3dmodels/SW_Push_1P1T_XKB_TS-1187A.step",
+}
 SENS = ("/INN_", "KNOCK_", "Net-(C19-", "Net-(C24-", "Net-(C119-", "Net-(C124-", "/INP_")
 ANALOG = SENS + ("/afe1/", "/afe2/", "/temp/TC", "TC1", "TC2", "Net-(FB", "Net-(C21-", "Net-(C26-", "Net-(C121-",
                  "Net-(C126-", "VREF", "AVDD")
@@ -1082,7 +1091,7 @@ def silk(board):
         mid = y + (7.0 if left else -7.0)
         text(name, 3.6 if left else 96.4, mid, 1.2, layer=bs, angle=90)
     # назви клемників згори: однакові роз'єми стоять поруч, їх легко переплутати
-    text("PWR IN", 46.4, 12.2)
+    text("PWR IN", 45.0, 15.6)
     text("1L", 11.6, 88.6, 1.5)
     text("2L", 11.8, 59.0, 1.5)
     text("1R", 88.4, 88.6, 1.5)
@@ -1122,6 +1131,52 @@ def extra_vias(m):
     print(f"переходів для сплеску і тепла: {n} з {len(D2_GND) + len(U2_HEAT)}")
 
 
+def attach_3d_models(board):
+    for ref, path in MODELS_3D.items():
+        fp = board.FindFootprintByReference(ref)
+        if not fp:
+            continue
+        ms = fp.Models()
+        if ms:
+            ms[0].m_Filename = path
+        else:
+            m = pcbnew.FP_3DMODEL()
+            m.m_Filename = path
+            ms.append(m)
+
+
+# Реперні знаки для автоматичного монтажу: центр за 5 мм від країв. Три кути з чотирьох, щоб
+# перевернуту на 180° плату автомат не сплутав. Знак не має кола, у схемі його немає.
+FIDUCIALS = {"FID1": (5.0, 10.0), "FID2": (95.0, 10.0), "FID3": (90.0, 95.0)}
+
+
+def fiducials(board):
+    """Ставить знаки, яких ще немає. Наявні не чіпає. Повертає позначення доданих."""
+    have = {fp.GetReference() for fp in board.GetFootprints()}
+    new = [r for r in FIDUCIALS if r not in have]
+    for ref in new:
+        fp = pcbnew.FootprintLoad(a.lib_path("Fiducial"), "Fiducial_1mm_Mask2mm")
+        fp.SetFPID(pcbnew.LIB_ID("Fiducial", "Fiducial_1mm_Mask2mm"))
+        fp.SetReference(ref)
+        fp.SetAttributes(fp.GetAttributes() | pcbnew.FP_BOARD_ONLY | pcbnew.FP_EXCLUDE_FROM_BOM)
+        fp.Reference().SetVisible(False)
+        fp.Value().SetVisible(False)
+        board.Add(fp)
+        fp.SetPosition(P(*FIDUCIALS[ref]))
+    return new
+
+
+def only_fiducials():
+    board = pcbnew.LoadBoard(PCB)
+    new = fiducials(board)
+    if not new:
+        print("знаки вже стоять, плату не змінено")
+        return
+    pcbnew.ZONE_FILLER(board).Fill(board.Zones())
+    pcbnew.SaveBoard(PCB, board)
+    print("додано", ", ".join(new), "->", PCB)
+
+
 def finish(board, net, m):
     for n in sorted({i.net for i in m.items if i.k == "s"}):
         m.trim(n)
@@ -1131,7 +1186,9 @@ def finish(board, net, m):
         raise SystemExit(f"очищення доріжок розірвало кола: {broken}")
     extra_vias(m)
     m.store(board, net)
+    attach_3d_models(board)
     silk(board)
+    fiducials(board)
     pour_3v3(board, net)
     cg.stitch(board)
     pcbnew.ZONE_FILLER(board).Fill(board.Zones())
@@ -1218,7 +1275,12 @@ def update():
     if left or open_nets(m):
         raise SystemExit(f"не доведено: {left or open_nets(m)}; плату не змінено")
     m.store(board, net, changed=True)
+    attach_3d_models(board)
+    for d in board.GetDrawings():
+        if isinstance(d, pcbnew.PCB_TEXT) and d.GetLayer() == pcbnew.F_SilkS and d.GetText() == "PWR IN":
+            d.SetPosition(P(45.0, 15.6))
     silk(board)
+    fiducials(board)
     pcbnew.ZONE_FILLER(board).Fill(board.Zones())
     pcbnew.SaveBoard(PCB, board)
     a.write_project()
@@ -1231,6 +1293,8 @@ def update():
 def main():
     if "update" in sys.argv:
         return update()
+    if "fiducials" in sys.argv:
+        return only_fiducials()
     board, net, m, moved = build()
     todo = open_nets(m)
     print(f"кіл довести: {len(todo)}")
