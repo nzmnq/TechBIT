@@ -8,6 +8,9 @@ dist/
 .env
 *.log
 
+# Workbench recordings
+workbench/datasets/
+
 # IDE
 .vscode/
 

@@ -1,12 +1,23 @@
 import React, { useMemo, useState } from 'react';
 import {
   REASON_LABELS,
+  RESOLUTION_LABELS,
   RESOLUTION_OPTIONS,
-  fmtNum,
+  SEVERITY_LABELS,
+  fmtInt,
+  fmtUaNum,
+  fmtUtcDateTime,
   fmtUtcTime,
+  severityToTagSev,
   useWorkbench,
 } from '../context/WorkbenchContext';
-import { CheckIcon, CopyIcon, DownloadIcon, IconSwap } from '../components/Icons';
+import {
+  AlertIcon,
+  CheckIcon,
+  CopyIcon,
+  DownloadIcon,
+  IconSwap,
+} from '../components/Icons';
 
 function decodeBurstSamples(b64) {
   if (!b64) return [];
@@ -20,19 +31,20 @@ function decodeBurstSamples(b64) {
 }
 
 export default function BlackBoxPage() {
-  const { state, postCommand } = useWorkbench();
-  const [filter, setFilter] = useState('all'); // 'all' | 'open' | 'closed'
+  const { state, hasLiveConnection, postCommand } = useWorkbench();
+  const [filter, setFilter] = useState('all');
+  const [draftResolutions, setDraftResolutions] = useState({});
   const [selectedIdx, setSelectedIdx] = useState(0);
-  const [viewerMode, setViewerMode] = useState('json'); // 'json' | 'decoded'
+  const [viewerMode, setViewerMode] = useState('json');
   const [copiedJson, setCopiedJson] = useState(false);
 
   const incidents = state?.incidents || [];
   const bursts = state?.burstEvents || [];
-  const s3 = state?.s3Master || { blackBoxRecs: 0, pendingQueue: 0 };
+  const s3 = state?.s3Master || { sdMounted: false, sdEvents: 0 };
+  const cfg = state?.config || { yellowConfirmSec: 60, redConfirmSec: 5 };
 
   const openCount = incidents.filter((i) => i.status === 'OPEN').length;
   const closedCount = incidents.filter((i) => i.status === 'CLOSED').length;
-  const shadowCount = state?.indicator?.shadowCount ?? 0;
 
   const filteredIncidents = useMemo(() => {
     if (filter === 'open') return incidents.filter((i) => i.status === 'OPEN');
@@ -47,6 +59,17 @@ export default function BlackBoxPage() {
     [activeBurst]
   );
 
+  const handleCloseIncident = (e, ticketId) => {
+    e.preventDefault();
+    const code = draftResolutions[ticketId];
+    if (!code) return;
+    postCommand({
+      action: 'resolve_ticket',
+      ticketId,
+      resolutionCode: code,
+    });
+  };
+
   const handleCopyJson = async () => {
     if (!activeBurst) return;
     try {
@@ -57,160 +80,167 @@ export default function BlackBoxPage() {
   };
 
   return (
-    <div className="page-stack">
-      {/* KPI SUMMARY STRIP */}
-      <section className="kpi-banner-grid" aria-label="Статистика Чорної скриньки">
-        <div className="kpi-banner-card surface" data-tone="cyan">
-          <span className="meta-label">Усього інцидентів</span>
-          <strong className="kpi-big tabular">{incidents.length}</strong>
+    <div className="stack">
+      <div className="page-head" style={{ marginBottom: 0 }}>
+        <div>
+          <h1>Події</h1>
+          <p>
+            Відхилення, які система тримала довше за час підтвердження. Закрийте подію, коли знайшли причину: так система вчиться відрізняти справжню несправність від хибної тривоги.
+          </p>
         </div>
-        <div className="kpi-banner-card surface" data-tone="rose">
-          <span className="meta-label">Відкриті тікети</span>
-          <strong className="kpi-big tabular">{openCount}</strong>
+        <a className="btn btn-sm" href="/api/export.csv" download="techbit_v2_ground_truth.csv">
+          <DownloadIcon />
+          <span>Завантажити CSV</span>
+        </a>
+      </div>
+
+      {!hasLiveConnection && (
+        <p className="notice" role="note">
+          <AlertIcon />
+          <span>Блок не підключено. Показано події, збережені раніше. Нові з&apos;являться після підключення порту.</span>
+        </p>
+      )}
+
+      <section className="panel" aria-labelledby="events-title">
+        <h2 id="events-title" className="visually-hidden">Список подій</h2>
+        <div className="toolbar">
+          <p className="summary num">
+            <b>{incidents.length}</b> подій · <b>{openCount}</b> відкриті
+            {s3.sdMounted ? (
+              <>
+                {' '}· на карті пам&apos;яті <b>{fmtInt(s3.sdEvents)}</b>
+              </>
+            ) : null}
+          </p>
+          <div className="seg" role="group" aria-label="Фільтр подій">
+            <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>
+              Усі ({incidents.length})
+            </button>
+            <button type="button" aria-pressed={filter === 'open'} onClick={() => setFilter('open')}>
+              Відкриті ({openCount})
+            </button>
+            <button type="button" aria-pressed={filter === 'closed'} onClick={() => setFilter('closed')}>
+              Закриті ({closedCount})
+            </button>
+          </div>
         </div>
-        <div className="kpi-banner-card surface" data-tone="emerald">
-          <span className="meta-label">Закрито Ground Truth</span>
-          <strong className="kpi-big tabular">{closedCount}</strong>
-        </div>
-        <div className="kpi-banner-card surface" data-tone="violet">
-          <span className="meta-label">Shadow Mode записів</span>
-          <strong className="kpi-big tabular">{shadowCount}</strong>
-        </div>
-        <div className="kpi-banner-card surface" data-tone="indigo">
-          <span className="meta-label">Кільцевий буфер S3</span>
-          <strong className="kpi-big tabular">{s3.blackBoxRecs} зап.</strong>
-        </div>
+
+        {filteredIncidents.length === 0 ? (
+          <div className="empty">
+            <b>{incidents.length === 0 ? 'Подій ще немає' : 'У цьому фільтрі подій немає'}</b>
+            <p>
+              Подія з&apos;являється, коли колесо тримає відхилення довше за час підтвердження:{' '}
+              {cfg.yellowConfirmSec ?? 60} с для жовтого рівня, {cfg.redConfirmSec ?? 5} с для червоного.
+            </p>
+          </div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <caption className="visually-hidden">
+                Події: час, колесо, причина, рівень, показники й стан
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">Час, UTC</th>
+                  <th scope="col">Колесо</th>
+                  <th scope="col">Що сталося</th>
+                  <th scope="col">Рівень</th>
+                  <th scope="col" className="r">Темп. / Δ Л/П, °C</th>
+                  <th scope="col" className="r">Вібрація, мм/с</th>
+                  <th scope="col" className="r">Причина за перевіркою</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredIncidents.map((t) => {
+                  const isClosed = t.status === 'CLOSED';
+                  const tagSev = severityToTagSev(t.severity);
+                  const draft = draftResolutions[t.ticket_id] || '';
+                  return (
+                    <tr key={t.ticket_id}>
+                      <td>
+                        <time dateTime={t.created_at_utc}>{fmtUtcDateTime(t.created_at_utc)}</time>
+                      </td>
+                      <th scope="row" className="mono">{t.wheel_code}</th>
+                      <td>
+                        {REASON_LABELS[t.reason] || t.reason}
+                        {t.reason === 'BASELINE_ZSCORE_DRIFT' && t.z_score ? `, ${fmtUaNum(t.z_score, 1)}σ` : ''}
+                      </td>
+                      <td>
+                        <span className="tag" data-sev={tagSev}>
+                          {SEVERITY_LABELS[t.severity] || t.severity}
+                        </span>
+                      </td>
+                      <td className="r">
+                        {fmtUaNum(t.temp_c, 1)} / {fmtUaNum(t.temp_delta_c, 1)}
+                      </td>
+                      <td className="r">{fmtUaNum(t.vib_rms, 2)}</td>
+                      <td className="r">
+                        {isClosed ? (
+                          <span className="tag">
+                            {RESOLUTION_LABELS[t.resolution_code] || t.resolution_code || 'Закрито'}
+                          </span>
+                        ) : (
+                          <form className="row-actions" onSubmit={(e) => handleCloseIncident(e, t.ticket_id)}>
+                            <label className="visually-hidden" htmlFor={`res-${t.ticket_id}`}>
+                              Причина для події {t.wheel_code}
+                            </label>
+                            <select
+                              className="select"
+                              id={`res-${t.ticket_id}`}
+                              value={draft}
+                              onChange={(e) =>
+                                setDraftResolutions((prev) => ({
+                                  ...prev,
+                                  [t.ticket_id]: e.target.value,
+                                }))
+                              }
+                            >
+                              <option value="">Вибрати…</option>
+                              {RESOLUTION_OPTIONS.map((opt) => (
+                                <option key={opt.code} value={opt.code}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                            <button className="btn btn-sm" type="submit" disabled={!draft}>
+                              Закрити
+                            </button>
+                          </form>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
-      {/* MAIN TWO-COLUMN BLACK BOX WORKSPACE */}
-      <section className="blackbox-grid">
-        {/* Left: Incidents & 2-Click Ground Truth */}
-        <div className="panel surface">
-          <div className="panel-header-row">
-            <div>
-              <h2>Інциденти &amp; Ground Truth (SLA 48 год)</h2>
-              <p className="panel-sub">
-                Кожна подія <code>YELLOW</code> / <code>RED</code> / <code>SHADOW</code> фіксується тут для
-                майбутнього датасету ML.
-              </p>
-            </div>
-            <div className="burst-toolbar">
-              <div className="seg-control" role="group" aria-label="Фільтр інцидентів">
-                <button
-                  type="button"
-                  className="seg-btn"
-                  aria-pressed={filter === 'all'}
-                  onClick={() => setFilter('all')}
-                >
-                  Усі ({incidents.length})
-                </button>
-                <button
-                  type="button"
-                  className="seg-btn"
-                  aria-pressed={filter === 'open'}
-                  onClick={() => setFilter('open')}
-                >
-                  Відкриті ({openCount})
-                </button>
-                <button
-                  type="button"
-                  className="seg-btn"
-                  aria-pressed={filter === 'closed'}
-                  onClick={() => setFilter('closed')}
-                >
-                  Закриті ({closedCount})
-                </button>
-              </div>
-
-              <a
-                className="btn btn-sm btn-primary btn-icon-start"
-                href="/api/export.csv"
-                download="techbit_v2_ground_truth.csv"
+      {bursts.length > 0 && (
+        <details className="disclosure">
+          <summary>
+            <span>Технічні пакети чорної скриньки (ANOMALY_BURST)</span>
+            <span className="small muted num">{bursts.length} шт.</span>
+          </summary>
+          <div className="disclosure-body stack-sm">
+            <div className="inline-row" style={{ flexWrap: 'wrap' }}>
+              <select
+                className="select"
+                aria-label="Вибір пакету ANOMALY_BURST"
+                value={String(safeIdx)}
+                onChange={(e) => setSelectedIdx(Number(e.target.value) || 0)}
               >
-                <DownloadIcon />
-                <span>Експорт CSV</span>
-              </a>
-            </div>
-          </div>
+                {bursts.map((b, idx) => (
+                  <option key={b.event_id} value={String(idx)}>
+                    #{idx + 1} · {b.severity} · {b.wheel_code} · {b.trigger_reason} ({fmtUtcTime(b.timestamp_utc)} UTC)
+                  </option>
+                ))}
+              </select>
 
-          <div className="incidents-scroll incidents-tall">
-            {filteredIncidents.length === 0 ? (
-              <div className="empty-state">
-                <p>
-                  Інцидентів у цьому фільтрі ще немає. Перейдіть на сторінку{' '}
-                  <strong>«Датчики &amp; Графіки»</strong> і запустіть сценарій{' '}
-                  <strong>«Перегрів гальма (RED)»</strong> або підключіть живий датчик.
-                </p>
-              </div>
-            ) : (
-              filteredIncidents.map((t) => {
-                const isClosed = t.status === 'CLOSED';
-                return (
-                  <article key={t.ticket_id} className="incident-card">
-                    <div className="incident-top">
-                      <div className="incident-id-row">
-                        <strong className="mono">{t.ticket_id}</strong>
-                        <span className="pill" data-state={t.severity}>
-                          {t.severity}
-                        </span>
-                        <span className="pill">{t.wheel_code}</span>
-                        <span className="incident-meta">
-                          {REASON_LABELS[t.reason] || t.reason}
-                        </span>
-                      </div>
-                      <span className="incident-meta tabular">{fmtUtcTime(t.created_at_utc)} UTC</span>
-                    </div>
-
-                    <div className="incident-meta tabular">
-                      {t.axle_label} · T = {fmtNum(t.temp_c, 1)} °C · ΔT = {fmtNum(t.temp_delta_c, 1)} °C ·
-                      RMS = {fmtNum(t.vib_rms, 2)} мм/с
-                    </div>
-
-                    <div className="incident-actions">
-                      {isClosed ? (
-                        <span className="pill" data-state="online">
-                          Закрито: {t.resolution_code || 'OK'}
-                        </span>
-                      ) : (
-                        RESOLUTION_OPTIONS.map((opt) => (
-                          <button
-                            key={opt.code}
-                            type="button"
-                            className="btn btn-sm btn-secondary"
-                            onClick={() =>
-                              postCommand({
-                                action: 'resolve_ticket',
-                                ticketId: t.ticket_id,
-                                resolutionCode: opt.code,
-                              })
-                            }
-                          >
-                            {opt.label}
-                          </button>
-                        ))
-                      )}
-                    </div>
-                  </article>
-                );
-              })
-            )}
-          </div>
-        </div>
-
-        {/* Right: ANOMALY_BURST JSON & Base64 Decoded Samples */}
-        <div className="panel surface">
-          <div className="panel-header-row">
-            <div>
-              <h2>Чорна скринька S3 · Пакет <code>ANOMALY_BURST</code></h2>
-              <p className="panel-sub">
-                Точний LTE-контракт v2.2 з профілем модулів та <code>burst_samples_base64</code>.
-              </p>
-            </div>
-            <div className="burst-toolbar">
-              <div className="seg-control" role="group" aria-label="Режим перегляду пакету">
+              <div className="seg" role="group" aria-label="Режим перегляду пакету">
                 <button
                   type="button"
-                  className="seg-btn"
                   aria-pressed={viewerMode === 'json'}
                   onClick={() => setViewerMode('json')}
                 >
@@ -218,19 +248,14 @@ export default function BlackBoxPage() {
                 </button>
                 <button
                   type="button"
-                  className="seg-btn"
                   aria-pressed={viewerMode === 'decoded'}
                   onClick={() => setViewerMode('decoded')}
                 >
-                  Base64 ({decodedSamples.length})
+                  Відліки ({decodedSamples.length})
                 </button>
               </div>
-              <button
-                type="button"
-                className="btn btn-sm btn-secondary btn-icon-start"
-                disabled={!activeBurst}
-                onClick={handleCopyJson}
-              >
+
+              <button type="button" className="btn btn-sm" onClick={handleCopyJson}>
                 <IconSwap
                   active={copiedJson}
                   inactiveIcon={<CopyIcon />}
@@ -239,69 +264,40 @@ export default function BlackBoxPage() {
                 <span>{copiedJson ? 'Скопійовано' : 'Копіювати'}</span>
               </button>
             </div>
-          </div>
 
-          <div className="burst-select-row">
-            <select
-              className="select"
-              aria-label="Вибір пакету ANOMALY_BURST"
-              value={String(safeIdx)}
-              onChange={(e) => setSelectedIdx(Number(e.target.value) || 0)}
-            >
-              {bursts.length === 0 ? (
-                <option value="0">Пакетів ANOMALY_BURST ще немає</option>
-              ) : (
-                bursts.map((b, idx) => (
-                  <option key={b.event_id} value={String(idx)}>
-                    #{idx + 1} · {b.severity} · {b.wheel_code} · {b.trigger_reason} ({fmtUtcTime(b.timestamp_utc)} UTC)
-                  </option>
-                ))
-              )}
-            </select>
-          </div>
-
-          {viewerMode === 'json' ? (
-            <pre className="json-viewer json-tall">
-              {activeBurst
-                ? JSON.stringify(activeBurst, null, 2)
-                : '// Очікування першого пакету ANOMALY_BURST від S3 Master або Rule Engine...'}
-            </pre>
-          ) : (
-            <div className="decoded-scroll">
-              {decodedSamples.length === 0 ? (
-                <div className="empty-state">
-                  <p>Немає декодованих відліків у поточному пакеті.</p>
-                </div>
-              ) : (
-                <table className="pin-table">
+            {viewerMode === 'json' ? (
+              <pre className="json-pre">{JSON.stringify(activeBurst, null, 2)}</pre>
+            ) : (
+              <div className="table-wrap">
+                <table>
                   <thead>
                     <tr>
                       <th>Час UTC</th>
                       <th>Вузол</th>
-                      <th>T-L / T-R (°C)</th>
-                      <th>RMS-L / RMS-R (мм/с)</th>
+                      <th className="r">T-L / T-R, °C</th>
+                      <th className="r">RMS-L / RMS-R, мм/с</th>
                     </tr>
                   </thead>
                   <tbody>
                     {decodedSamples.map((s, idx) => (
                       <tr key={`${s.tsUtc}-${idx}`}>
-                        <td className="mono tabular">{fmtUtcTime(s.tsUtc)}</td>
+                        <td className="mono">{fmtUtcTime(s.tsUtc)}</td>
                         <td className="mono">{s.nodeId}</td>
-                        <td className="mono tabular">
-                          {fmtNum(s.tL, 1)} / {fmtNum(s.tR, 1)}
+                        <td className="r">
+                          {fmtUaNum(s.tL, 1)} / {fmtUaNum(s.tR, 1)}
                         </td>
-                        <td className="mono tabular">
-                          {fmtNum(s.vL, 2)} / {fmtNum(s.vR, 2)}
+                        <td className="r">
+                          {fmtUaNum(s.vL, 2)} / {fmtUaNum(s.vR, 2)}
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-              )}
-            </div>
-          )}
-        </div>
-      </section>
+              </div>
+            )}
+          </div>
+        </details>
+      )}
     </div>
   );
 }
