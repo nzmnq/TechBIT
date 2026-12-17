@@ -92,6 +92,7 @@ PACKAGE = {
     "TI_SO-PowerPAD-8_ThermalVias": "SO-8 PowerPAD",
     "SOT-223-3_TabPin2": "SOT-223",
     "USB_C_Receptacle_HRO_TYPE-C-31-M-12": "SMD, 16 конт.",
+    "USB_C_Receptacle_G-Switch_GT-USB-7051x": "SMD, 16 конт., вертикальний",
     "microSD_HC_Molex_47219-2001": "SMD",
     "nanoSIM_Hinged_CUI_NSIM-2-C": "SMD",
     "U.FL_Hirose_U.FL-R-SMT-1_Vertical": "SMD",

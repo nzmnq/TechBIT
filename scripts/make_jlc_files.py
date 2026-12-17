@@ -3,6 +3,9 @@
 
   python scripts/make_jlc_files.py                   осьовий вузол
   python scripts/make_jlc_files.py main_module_v2    основний модуль на 4 колеса
+  python scripts/make_jlc_files.py cab_radio_v2      пристрій у прикурювачі, верхня плата
+  python scripts/make_jlc_files.py cab_power_v2      пристрій у прикурювачі, нижня плата
+  python scripts/make_jlc_files.py cab_screen_v2     кабінний прилад з екраном 3,5"
 
 Поза macOS потрібна змінна KICAD_CLI: шлях до kicad-cli.
 
@@ -38,6 +41,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BOARDS = {
     "axle_node_v2": ("B", True),
     "main_module_v2": ("A", False),
+    "cab_radio_v2": ("A", False),
+    "cab_power_v2": ("A", False),
+    "cab_screen_v2": ("A", False),
 }
 NAME = sys.argv[1] if len(sys.argv) > 1 else "axle_node_v2"
 if NAME not in BOARDS:

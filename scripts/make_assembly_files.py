@@ -306,7 +306,9 @@ def to_pdf(page, path):
         raise SystemExit("не знайдено Edge чи Chrome: задати шлях у змінній BROWSER")
     if os.path.exists(path):
         os.remove(path)
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+    # браузер може ще тримати файли профілю; у Python 3.9 із KiCad для macOS такого параметра немає
+    lax = {"ignore_cleanup_errors": True} if sys.version_info >= (3, 10) else {}
+    with tempfile.TemporaryDirectory(**lax) as tmp:
         src = Path(tmp, "sheet.html")
         src.write_text(page, encoding="utf-8")
         subprocess.run([browser, "--headless=new", "--disable-gpu", f"--user-data-dir={tmp}/profile", "--no-pdf-header-footer",

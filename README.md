@@ -31,6 +31,8 @@
 | Плата | Ревізія / статус | Опис |
 |---|---|---|
 | [`main_module_v2`](kicad/main_module_v2/README.md) | `rev A` (актуальний) | `100 × 100 мм`, 4 шари, 1 модуль на машину (4 колеса: 2 × `MCP6022` + 2 × `PCM1808`, 4 термопари K на 2 × `ADS1118`, `ESP32-S3-WROOM-1U-N16R8`, `microSD`, BLE Long Range, без LTE/CAN/LoRa). Готові Gerber, STEP, iBOM і пакет для монтажу в Україні. |
+| [`cab_screen_v2`](kicad/cab_screen_v2/README.md) | `rev A` (чекає тесту в кабіні) | Кабінний прилад: екран 3,5", ручка, кнопка. `90 × 57 мм`, 4 шари, `ESP32-S3-WROOM-1-N8R2`, LTE і GNSS на `A7670E-FASE`, базер, живлення 5 В USB-C. Не зібрано. |
+| [`cab_radio_v2`](kicad/cab_radio_v2/README.md) + [`cab_power_v2`](kicad/cab_power_v2/README.md) | `rev A` (відкладено) | Пристрій у прикурювачі: дві круглі плати `Ø 50 мм`, 4 шари, під екраном-модулем Waveshare `ESP32-S3-LCD-1.28`. LTE і GNSS на `A7670E-FASE`, базер, USB-C `5 В / 3 А`, іоністори. Не зібрано; Gerber не замовляти до тесту зв'язку. |
 | [`comm_node_v2`](kicad/comm_node_v2/README.md) | `rev B` (попередня архітектура `2 + 2`) | `100 × 100 мм`, 4 шари, `ESP32-S3` + LTE `A7670E-FASE` + `CAN` + `microSD` + 2 колеса (LoRa знято). |
 | [`axle_node_v2`](kicad/axle_node_v2/README.md) | `rev B` (попередня архітектура `2 + 2`) | `74 × 74 мм`, 4 шари, `ESP32-C3 Super Mini` + `CAN` + 2 колеса (`MCP6022` + `PCM1808`, 2 × `MCP9600`). Готові Gerber і JLCPCB BOM/CPL. |
 
@@ -61,6 +63,9 @@
 │   │   ├── TechBIT_main.pretty/, 3dmodels/
 │   │   ├── output/             # PDF схеми й шарів, BOM, iBOM, STEP, Gerber ZIP, Assembly ZIP, рендери
 │   │   └── README.md
+│   ├── cab_screen_v2/          # Кабінний прилад: екран 3,5", ручка, LTE, GNSS, 5 В USB-C
+│   ├── cab_radio_v2/           # Пристрій у прикурювачі, верхня плата: модуль з екраном, LTE, GNSS
+│   ├── cab_power_v2/           # Пристрій у прикурювачі, нижня плата: живлення, USB-C, іоністори
 │   ├── comm_node_v2/           # Зв'язковий вузол rev B (попередня архітектура 2 + 2)
 │   └── axle_node_v2/           # Осьовий вузол rev B (попередня архітектура 2 + 2)
 ├── scripts/                    # Генератори схем, плат, 3D STEP, iBOM, BOM та виробничих пакетів

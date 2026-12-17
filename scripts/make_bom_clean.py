@@ -74,7 +74,7 @@ NOTES = {                                # замість приміток, як
     "Антена 2,4 ГГц типу «шайба»": "Тягач: на рамі за кабіною. Причіп: на передній стінці.",
     "Карта microSD промислова": "Підробок багато: надійніше взяти в місцевому магазині.",
 }
-TO_FIND = {"C164170", "C85980"}
+TO_FIND = {"C164170", "C85980", "C2843970"}
 
 # Деталі, які є лише в основному модулі: у make_bom_xlsx.py їх немає, бо там старі плати.
 # номер LCSC -> (назва, номінал, тип виробника, корпус, (ціна, найменша партія, звідки), примітка)
@@ -95,8 +95,11 @@ OWN = {
     "C3105": ("Запобіжник SMD 2 А / 63 В", "2A/63V", "0466002.NRHF", "1206",
               (6.00, 4, "Prom, RADIOBOX"), "Вхід 24 В, до TVS D2. У схемі Littelfuse 0466002.NRHF, тут аналог 2 А / 63 В "
               "того самого розміру. Чотири штуки: два запасні."),
+    "C2843970": ("Роз'єм USB-C, вертикальний", "USB-C", "GT-USB-7051A", "SMD, 16 конт.", None,
+                 "Отвором угору, висота 10,5 мм. Є на LCSC; в українських магазинах за артикулом не знайдено. Інший "
+                 "вертикальний Type-C не стане: посадкові місця в них різні."),
 }
-X.SMD_BUY.update({code: part[4] for code, part in OWN.items()})
+X.SMD_BUY.update({code: part[4] for code, part in OWN.items() if part[4]})
 X.PROM_SELLER.update({"C438213": "LeChat", "C15127": "Магазин Радіодеталей", "C3105": "RADIOBOX"})
 X.PROM.update({"C438213": X.prom("/ua/p3080478187-smcj36ca-dvunapravlennyj-smt.html", "SMCJ36CA, LeChat — 12 грн"),
                "C15127": X.prom("/ua/p756265816-ao3401a-tranzistor-mosfet.html", "AO3401A — 3 грн")})
@@ -532,7 +535,8 @@ def write_summary(ws, rows):
         ws.cell(row=r, column=1, value=text).font = X.FONT
     r += 2
     header(ws, r, ("Ще не знайдено в магазинах", "", "", ""))
-    for text in ("Конденсатор 4,7 нФ C0G 0603 (GRM1885C1H472JA01D).", "Слот microSD Molex 47219-2001."):
+    for text in ("Конденсатор 4,7 нФ C0G 0603 (GRM1885C1H472JA01D).", "Слот microSD Molex 47219-2001.",
+                 "Вертикальний роз'єм USB-C G-Switch GT-USB-7051A (LCSC C2843970)."):
         r += 1
         ws.cell(row=r, column=1, value=text).font = X.FONT
     r += 2

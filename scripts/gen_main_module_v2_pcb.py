@@ -8,14 +8,15 @@
   2. лишає на місці живлення, контролер, USB і вузол вібрації разом із доріжками - це тепер вісь 2;
   3. копіює вузол вібрації (розміщення й доріжки) двома частинами вниз і праворуч - це вісь 1;
   4. ставить по два однакові клемники коліс ліворуч і праворуч, між ними - по одному ADS1118;
-     слот microSD з обв'язкою і ключем живлення переносить нагору;
-     PWR_IN і D1 зсуває праворуч, щоб поруч помістився штекер USB-C;
+     слот microSD з обв'язкою і ключем живлення ставить далі від краю, ближче до середини плати;
+     USB-C - вертикальний, отвором угору: до нього і до карти дістаються лише зі знятою кришкою корпусу;
   5. доводить решту кіл власним трасувальником, який уміє знімати доріжки, що заважають;
   6. пише підписи, зшивальні переходи, полігони.
 
 Запускати інтерпретатором Python із KiCad (потрібні pcbnew і numpy), з кореня репозиторію:
 
   python scripts/gen_main_module_v2_pcb.py update     # готову плату підігнати під змінену схему
+  python scripts/gen_main_module_v2_pcb.py update J12 R69   # те саме і переставити названі деталі за таблицею PLACE
   python scripts/gen_main_module_v2_pcb.py            # уся плата заново: розводка вийде іншою
   python scripts/gen_main_module_v2_pcb.py place      # лише розміщення + картинка
   python scripts/gen_main_module_v2_pcb.py fiducials  # лише реперні знаки FID1-FID3 на готову плату
@@ -75,16 +76,13 @@ AMP_PARTS = [f"{p}{n}" for p, ns in (("R", (11, 12, 13, 14, 17, 18, 19, 20)), ("
 ADC_PARTS = [f"{p}{n}" for p, ns in (("R", (15, 21, 25)), ("C", (21, 22, 26, 27, 28, 29, 30, 31, 32, 33)),
                                      ("U", (5,))) for n in ns]
 CLK_PARTS = ["R22", "R23", "R24"]               # теж стають віссю 2
-REFRESH = ("U105",)                             # посадкове місце беремо з нинішньої бібліотеки KiCad
+REFRESH = ("U5", "U105")                        # посадкове місце беремо з нинішньої бібліотеки KiCad
 
 
 def plus100(ref):
     head = ref.rstrip("0123456789")
     return f"{head}{int(ref[len(head):]) + 100}"
 
-
-SD_PARTS = ("J12", "R69", "R70", "R71", "R72", "R73")
-SD_X0 = 89.0                                    # слот карти: поворот на 180 градусів, (x, y) -> (89 - x, 100 - y)
 
 # --- лівий край: два клемники по 5 контактів, між виводами термопар - U106
 LEFT = {
@@ -130,10 +128,15 @@ PLACE.update({
     "R67": (20.6, 4.2, 0), "C86": (20.6, 2.4, 180), "R84": (23.6, 17.6, 90),
     # --- запасний іоністор з діодом і резистором, верхній бік, ближче до V_SYS
     "C58": (68.0, 41.0, 0), "D12": (60.0, 42.0, 90), "R53": (64.6, 48.8, 0),
-    # --- карта: конденсатори і ключ живлення
-    "C69": (61.9, 7.4, 0), "C68": (58.0, 7.4, 0),
-    "Q101": (54.6, 12.6, 0), "R149": (54.4, 9.6, 0), "R148": (54.4, 6.3, 0), "C149": (54.4, 4.6, 180),
-    "R150": (58.2, 4.6, 0),
+    # --- USB-C: вертикальний, отвором угору
+    "J11": (13.45, 4.35, 0),
+    # --- карта: слот далі від краю, ближче до середини; ліворуч підтяжки, конденсатори і ключ живлення
+    "J12": (63.1, 19.9, 90),
+    "R71": (54.0, 14.65, 0), "R70": (54.0, 16.3, 0), "R69": (54.0, 20.9, 0), "R73": (54.0, 22.55, 0),
+    "R72": (54.0, 24.2, 0),
+    "C69": (53.9, 18.9, 0), "C68": (50.0, 18.9, 0),
+    "Q101": (46.6, 24.1, 0), "R149": (46.4, 21.1, 0), "R148": (46.4, 17.8, 0), "C149": (46.4, 16.1, 180),
+    "R150": (50.2, 16.1, 0),
     # --- вісь 1: резистори тактів біля АЦП, VREF біля підсилювача
     "R22": (79.0, 75.85, 0), "R24": (79.0, 77.45, 0), "R23": (79.0, 79.05, 0),
     "C148": (46.0, 89.9, 0),
@@ -143,6 +146,20 @@ PLACE.update({
     "R122": (56.0, 68.85, 0), "R124": (56.0, 70.45, 0), "R123": (56.0, 72.05, 0),
 })
 
+# Вихід доріжок з-під вертикального USB-C: між ніжкою кожуха і штирем корпуса вміщаються рівно дві, тому перші
+# міліметри задано тут (x, y від центра J11). Однойменні контакти VBUS і GND двох рядів з'єднано напряму.
+J11_FANOUT = {
+    "A5": ((-1.2, -0.76), (-1.2, -1.2), (-1.45, -1.45), (-1.45, -2.95)),
+    "A6": ((-0.41, -0.76), (-0.41, -1.4), (-0.66, -1.65), (-0.95, -1.65), (-0.95, -2.95)),
+    "A7": ((0.38, -0.76), (0.38, -1.4), (0.63, -1.65), (0.95, -1.65), (0.95, -2.95)),
+    "A9": ((1.96, 0.76), (1.96, -0.76), (1.96, -1.1), (1.7, -1.35), (1.45, -1.65), (1.45, -2.95)),
+    "B5": ((1.17, 0.76), (1.17, 1.2), (1.45, 1.48), (1.45, 2.95)),
+    "B6": ((0.38, 0.76), (0.38, 1.4), (0.63, 1.65), (0.95, 1.65), (0.95, 2.95)),
+    "B7": ((-0.41, 0.76), (-0.41, 1.4), (-0.66, 1.65), (-0.95, 1.65), (-0.95, 2.95)),
+    "B9": ((-1.99, -0.76), (-1.99, 0.76), (-1.99, 1.1), (-1.73, 1.37), (-1.45, 1.65), (-1.45, 2.95)),
+    "A1": ((-2.4, -2.15), (-2.78, -0.76), (-2.78, 0.76), (-2.4, 2.15)),
+    "A12": ((2.4, -2.15), (2.6, -0.76), (2.6, 0.76), (2.4, 2.15)),        # 2,6: далі від прорізу корпуса
+}
 D2_GND = [(45.4, 1.3), (45.4, 2.6), (50.8, 1.3), (50.8, 2.6), (48.1, 4.4), (47.1, 4.4), (49.1, 4.4)]
 # стабілізатор U2: переходи біля фланця і полігони 3V3 (згори - біля фланця, знизу - більший)
 U2_HEAT = [(22.2, 44.8), (23.2, 45.1), (24.2, 45.0), (22.2, 45.9), (23.1, 46.0), (22.4, 39.4), (23.4, 39.4), (24.4, 39.4)]
@@ -154,25 +171,34 @@ FINE, FINE_CLR = ("U106", "U108"), 0.15         # крок виводів 0,5 м
 HARD_OLD = {"GND", "3V3", "5V_MOD", "AVDD", "VREF", "VBUS", "VIN_PROT", "VIN_SENSE",
             "/power/V_SYS", "/power/VIN_F", "/power/+24V_RAW", "/power/+24V_IN", "/power/SW_5V", "/power/COMP_5V",
             "/power/FB_5V", "/power/KL15", "/power/PF_DIV", "Net-(C47-Pad1)", "Net-(U1-BOOT)",
-            "Net-(U1-RT{slash}CLK)", "/mcu/USB_CON_DN", "/mcu/USB_CON_DP", "/mcu/USB_DN",
-            "/mcu/USB_DP", "/mcu/CC1", "/mcu/CC2"}
+            "Net-(U1-RT{slash}CLK)", "/mcu/USB_DN", "/mcu/USB_DP"}
 REROUTE = ("/sd/", "KL15", "/power/KL15", "SD_PWR", "/temp/", "KNOCK_", "TC1", "TC2", "SD_C", "SD_D", "Net-(FB", "Net-(D12-A)", "I2S_DIN",
-           "I2S2_", "I2S_", "SPI_", "/mcu/BOOT", "PFAIL", "Net-(U105-SCKI)", "Net-(U105-BCK)", "Net-(U105-LRCK)")
+           "I2S2_", "I2S_", "SPI_", "/mcu/BOOT", "PFAIL", "Net-(U105-SCKI)", "Net-(U105-BCK)", "Net-(U105-LRCK)",
+           "/mcu/USB_CON_", "/mcu/CC")
+OLD_USB = (8.0, 0.0, 19.0, 9.5)                 # тут у ревізії B стояв горизонтальний USB-C: його доріжки VBUS і GND знімаємо
 WIDTH = {"/power/V_SYS": 0.5, "/power/+24V_RAW": 1.2, "/power/+24V_IN": 1.2, "/sd/SD_VDD": 0.4, "3V3": 0.4, "AVDD": 0.4, "5V_MOD": 0.6, "Net-(D12-A)": 0.5}
 MODELS_3D = {
     "U1": "${KICAD10_3DMODEL_DIR}/Package_SO.3dshapes/HTSOP-8-1EP_3.9x4.9mm_P1.27mm_EP2.4x3.2mm.step",
     "U7": "${KIPRJMOD}/3dmodels/ESP32-S3-WROOM-1U.step",
-    "J11": "${KIPRJMOD}/3dmodels/USB_C_Receptacle_HRO_TYPE-C-31-M-12.step",
+    "J11": "${KIPRJMOD}/3dmodels/USB_C_Receptacle_G-Switch_GT-USB-7051A.step",
     "J12": "${KIPRJMOD}/3dmodels/microSD_HC_Molex_47219-2001.step",
     "SW1": "${KIPRJMOD}/3dmodels/SW_Push_1P1T_XKB_TS-1187A.step",
     "SW2": "${KIPRJMOD}/3dmodels/SW_Push_1P1T_XKB_TS-1187A.step",
 }
+SHARED = ("GND", "3V3", "VBUS")                 # кола на всю плату: режим update з назвами деталей їх цілком не знімає
 SENS = ("/INN_", "KNOCK_", "Net-(C19-", "Net-(C24-", "Net-(C119-", "Net-(C124-", "/INP_")
 ANALOG = SENS + ("/afe1/", "/afe2/", "/temp/TC", "TC1", "TC2", "Net-(FB", "Net-(C21-", "Net-(C26-", "Net-(C121-",
                  "Net-(C126-", "VREF", "AVDD")
 QUIET = SENS + ("/afe1/", "/afe2/", "/temp/TC", "TC1", "TC2", "VREF")
 AFE_BOX = [(32.0, 50.0, 68.5, 66.0), (32.0, 79.6, 68.5, 92.0), (64.0, 66.0, 82.0, 72.5)]
 TC_BOX = [(10.4, 49.5, 19.5, 87.0), (80.5, 39.8, 89.6, 77.3)]
+
+
+def fanout(pad_net):
+    """Закріплені доріжки від контактів J11 (таблиця J11_FANOUT)."""
+    x, y, _rot = PLACE["J11"]
+    return [Item("s", pad_net["J11", num], (0,), (x + p[0], y + p[1], x + q[0], y + q[1]), 0.125)
+            for num, pts in J11_FANOUT.items() for p, q in zip(pts, pts[1:])]
 
 
 def starts(net, prefixes):
@@ -729,7 +755,7 @@ class Autoroute:
         _g, x, y, l = key.split(":")
         x, y, l = float(x), float(y), int(l)
         for s in self.m.clusters("GND"):
-            if s.circ and any(l in r[0] and r[2] <= x <= r[4] and r[3] <= y <= r[5] for r in s.rect):
+            if (s.circ or any(not r[6] for r in s.rect)) and any(l in r[0] and r[2] <= x <= r[4] and r[3] <= y <= r[5] for r in s.rect):
                 return set()
         pad = next(i for i in self.m.items if i.k == "p" and i.net == "GND" and l in i.ls and
                    i.g[0] <= x <= i.g[2] and i.g[1] <= y <= i.g[3])
@@ -811,6 +837,14 @@ def move(fp, x, y, rot):
         refo.SetTextAngleDegrees(0)
 
 
+def write_rules():
+    """Правило DRC для J11: у бібліотечному посадковому місці від прорізу під штир до площадок A12, B1 - 0,42 мм."""
+    with open(os.path.join(PRJ, NAME + ".kicad_dru"), "w", encoding="utf-8") as f:
+        f.write("(version 1)\n\n(rule \"J11 peg slot\"\n"
+                "  (condition \"A.memberOfFootprint('J11') && B.memberOfFootprint('J11')\")\n"
+                "  (constraint edge_clearance (min 0.4mm)))\n")
+
+
 def net_maker(board):
     nets = {}
 
@@ -887,9 +921,6 @@ def build():
         for r in parts:
             x, y, rot = where[plus100(r)]
             place[r] = (x + dx, y + dy, rot)
-    for r in SD_PARTS:
-        x, y, rot = where[r]
-        place[r] = (SD_X0 - x, 100.0 - y, (rot + 180) % 360)
     have = {fp.GetReference(): fp for fp in board.GetFootprints()}
     for ref in sorted(comps):
         if ref not in have:
@@ -955,7 +986,8 @@ def build():
         copied.append(Item("s", "3V3", (0,), g, w / 2))
     m.items = [i for i in m.items if i.net in live and
                not any(i.net.startswith(p) for p in REROUTE) and
-               not (i.net in sd_nets and in_box(line_of(i), sd_box))]
+               not (i.net in sd_nets and in_box(line_of(i), sd_box)) and
+               not (i.net in SHARED and in_box(line_of(i), OLD_USB))]
     m.load_pads(board)
     for x, y in D2_GND + U2_HEAT:                   # місця під ці переходи тримаємо вільними, ставимо їх у finish()
         q = rb.VIA_D / 2 + CLR
@@ -1005,6 +1037,7 @@ def build():
     spots = [Item("v", "", ALL, at, rb.VIA_D / 2) for at in D2_GND + U2_HEAT]
     busy = {i.net for i in m.items if i.unit == "old" and any(gap(i, v) < CLR for v in spots)}
     m.items = [i for i in m.items if not (i.unit == "old" and i.net in busy)]      # трасувальник проведе їх заново
+    m.items += fanout(pad_net)                  # після очищення: доти це глухі кінці
     print(f"скопійовано доріжок: {len(copied)}; знято через нові деталі: {n_drop}; глухих кінців: {n_trim}; "
           f"зшивальних переходів знято: {len(tied)}; деталей {len(have)}, з них нових або перенесених {len(moved)}")
     return board, net, m, moved
@@ -1041,6 +1074,9 @@ def ground_jobs(board, moved):
 
 
 # ================================================================== підписи
+MOVED_TEXT = {"PWR IN": (41.6, 15.6), "microSD": (63.1, 11.0)}      # режим update пересуває їх і на готовій платі
+
+
 def silk(board):
     """Підписи на шовкографії. Ті, що вже є на платі, не чіпає, навіть якщо їх посунули вручну."""
     there = Counter((d.GetText(), d.GetLayer()) for d in board.GetDrawings() if isinstance(d, pcbnew.PCB_TEXT))
@@ -1091,14 +1127,14 @@ def silk(board):
         mid = y + (7.0 if left else -7.0)
         text(name, 3.6 if left else 96.4, mid, 1.2, layer=bs, angle=90)
     # назви клемників згори: однакові роз'єми стоять поруч, їх легко переплутати
-    text("PWR IN", 45.0, 15.6)
+    text("PWR IN", *MOVED_TEXT["PWR IN"])
     text("1L", 11.6, 88.6, 1.5)
     text("2L", 11.8, 59.0, 1.5)
     text("1R", 88.4, 88.6, 1.5)
     text("2R", 88.4, 37.0, 1.5)
     text("RST", 15.5, 92.6)
     text("BOOT", 24.8, 92.6)
-    text("microSD", 71.1, 17.5, 0.9)
+    text("microSD", *MOVED_TEXT["microSD"], 0.9)
     text("TechBIT MAIN v2 rev A", 72.0, 95.5, 1.2)
     text("AXLE 2", 50.0, 47.4, 1.0)
     text("AXLE 1", 50.0, 92.6, 1.0)
@@ -1194,6 +1230,7 @@ def finish(board, net, m):
     pcbnew.ZONE_FILLER(board).Fill(board.Zones())
     pcbnew.SaveBoard(PCB, board)
     a.write_project()
+    write_rules()
     print("збережено", PCB)
 
 
@@ -1228,16 +1265,29 @@ def ratsnest(board, m, path):
 
 def update():
     """Підганяє готову плату під змінену схему: номінали й поля - усім, нові посадкові місця - лише там, де вони
-    змінилися. Трасувальник веде доріжки тільки до цих деталей, решту міді вважає закріпленою."""
+    змінилися. Трасувальник веде доріжки тільки до цих деталей, решту міді вважає закріпленою.
+    Деталі, названі в командному рядку, ставить заново: на місце з таблиці PLACE, а якщо їх там немає - на те саме."""
     comps, pad_net = a.load_netlist()
     board = pcbnew.LoadBoard(PCB)
     net = net_maker(board)
     have = {fp.GetReference(): fp for fp in board.GetFootprints() if not fp.IsBoardOnly()}
-    new = sorted(r for r in comps if r not in have or have[r].GetFPIDAsString() != comps[r]["fp"])
+    named = [r for r in sys.argv[1:] if r != "update"]
+    unknown = [r for r in named if r not in comps]
+    if unknown:
+        raise SystemExit(f"немає у схемі: {', '.join(unknown)}; плату не змінено")
+    new = sorted(r for r in comps if r in named or r not in have or have[r].GetFPIDAsString() != comps[r]["fp"])
     homeless = [r for r in new if r not in have and r not in PLACE]
     if homeless:
         raise SystemExit(f"впишіть координати в PLACE: {', '.join(homeless)}; плату не змінено")
-    at = {r: (*bxy(have[r].GetPosition()), have[r].GetOrientationDegrees()) if r in have else PLACE[r] for r in new}
+    at = {r: PLACE[r] if r not in have or r in named and r in PLACE else
+          (*bxy(have[r].GetPosition()), have[r].GetOrientationDegrees()) for r in new}
+    for r in REFRESH:                           # те саме місце в новішій редакції бібліотеки: мідь не чіпаємо
+        if r in have and r not in new:
+            x, y, rot = (*bxy(have[r].GetPosition()), have[r].GetOrientationDegrees())
+            rb.take(board, have[r])
+            have[r] = add_footprint(board, r, comps[r])
+            move(have[r], x, y, rot)
+            dress(have[r], r, comps[r], pad_net, net)
     m = Model()
     m.load_tracks(board)
     m.load_pads(board)
@@ -1252,6 +1302,14 @@ def update():
     turned = [p for r, fp in have.items() for p in fp.Pads() if p.GetNetname() != before[r, p.GetNumber()]]
     loose = {p.GetNetname() for fp in gone for p in fp.Pads()} | \
             {n for (r, num), n in before.items() if n != pad_net.get((r, num), "")}
+    if named:                                   # кола переставлених деталей ведемо заново, спільні - лише поруч із ними
+        ours = {p.GetNetname() for fp in gone for p in fp.Pads()} - {""}
+        spots = [sub_box(m._cu([i for i in m.items if i.k == "p" and any(
+            i.g[0] < x < i.g[2] and i.g[1] < y < i.g[3] for x, y in (bxy(p.GetPosition()) for p in fp.Pads()))]))
+            for fp in gone]
+        spots = [(x1 - 1.0, y1 - 1.0, x2 + 1.0, y2 + 1.0) for x1, y1, x2, y2 in spots]
+        m.items = [i for i in m.items if i.k == "p" or i.unit == "npth" or i.net not in ours or
+                   i.net in SHARED and not any(in_box(line_of(i), b) for b in spots)]
     for fp in gone:
         rb.take(board, fp)
     m.load_pads(board)
@@ -1270,6 +1328,8 @@ def update():
     m.items = [i for i in m.items if id(i) not in hit]
     for n in sorted(set(hit.values())):
         m.trim(n)
+    if "J11" in new:
+        m.items += fanout(pad_net)
     # 3. доводимо лише те, що розірвалося
     left = Autoroute(m).run(ground_jobs(board, new) + order(m, open_nets(m)))
     if left or open_nets(m):
@@ -1277,13 +1337,16 @@ def update():
     m.store(board, net, changed=True)
     attach_3d_models(board)
     for d in board.GetDrawings():
-        if isinstance(d, pcbnew.PCB_TEXT) and d.GetLayer() == pcbnew.F_SilkS and d.GetText() == "PWR IN":
-            d.SetPosition(P(45.0, 15.6))
+        if isinstance(d, pcbnew.PCB_TEXT) and d.GetLayer() == pcbnew.F_SilkS and d.GetText() in MOVED_TEXT:
+            d.SetPosition(P(*MOVED_TEXT[d.GetText()]))
     silk(board)
     fiducials(board)
+    if named:                                   # зшивальні переходи там, де деталі звільнили місце
+        cg.stitch(board)
     pcbnew.ZONE_FILLER(board).Fill(board.Zones())
     pcbnew.SaveBoard(PCB, board)
     a.write_project()
+    write_rules()
     print(f"нові посадкові місця: {', '.join(new) or 'немає'}; знято доріжок: "
           f"{len(m.read) - sum(i.src is not None for i in m.items)}, додано: "
           f"{sum(i.k in 'sv' and i.unit != 'npth' and i.src is None for i in m.items)}")

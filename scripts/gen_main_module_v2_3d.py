@@ -2,7 +2,7 @@
 """Генерує 3D-моделі STEP AP214 для деталей основного модуля без штатних моделей KiCad:
 
   - ESP32-S3-WROOM-1U.step
-  - USB_C_Receptacle_HRO_TYPE-C-31-M-12.step
+  - USB_C_Receptacle_G-Switch_GT-USB-7051A.step
   - microSD_HC_Molex_47219-2001.step
   - SW_Push_1P1T_XKB_TS-1187A.step
 
@@ -269,24 +269,31 @@ def make_esp32_s3_wroom_1u():
 
 
 def make_usbc():
-    """HRO TYPE-C-31-M-12: 8.94 x 7.30 x 3.21 мм, отвір дивиться в +Y_fp (край плати)."""
-    sb = StepBuilder("USB_C_Receptacle_HRO_TYPE-C-31-M-12")
-    # металевий кожух
-    sb.add_box_fp(-4.47, 4.47, -3.65, 3.65, 0.0, 3.21, COL_SHIELD)
-    # темна передня порожнина + центральний язичок
-    sb.add_box_fp(-4.15, 4.15, 3.45, 3.67, 0.32, 2.89, COL_BLACK)
-    sb.add_box_fp(-3.2, 3.2, 1.6, 3.69, 1.35, 1.85, COL_IVORY)
-    # задній пластиковий тримач контактів
-    sb.add_box_fp(-4.1, 4.1, -3.80, -3.55, 0.10, 2.75, COL_BLACK)
-    # ряд задніх SMD-контактів
-    for k in range(12):
-        x = -3.25 + k * 0.59
-        sb.add_box_fp(x - 0.15, x + 0.15, -4.35, -3.65, 0.0, 0.25, COL_GOLD)
+    """G-Switch GT-USB-7051A: вертикальний, отвором угору. Переріз - за шаром F.Fab посадкового місця, висота 10,5 мм."""
+    sb = StepBuilder("USB_C_Receptacle_G-Switch_GT-USB-7051A")
+    h, r, x = 10.5, 1.58, 2.89                  # висота, півширина і центри заокруглень кожуха 8,94 x 3,16 мм
+    # пластикова основа
+    sb.add_box_fp(-4.15, 4.15, -1.90, 1.90, 0.0, 1.0, COL_BLACK)
+    # металевий кожух із заокругленими боками
+    sb.add_box_fp(-x, x, -r, r, 1.0, h, COL_SHIELD)
+    for sx in (-x, x):
+        sb.add_cylinder_fp(sx, 0.0, r, 1.0, h, COL_SHIELD)
+    # темний отвір згори і язичок
+    sb.add_box_fp(-x, x, -1.28, 1.28, h, h + 0.02, COL_BLACK)
+    for sx in (-x, x):
+        sb.add_cylinder_fp(sx, 0.0, 1.28, h, h + 0.02, COL_BLACK)
+    sb.add_box_fp(-3.35, 3.35, -0.35, 0.35, h, h + 0.04, COL_IVORY)
+    # два ряди контактів
+    for k in range(8):
+        for sy in (-1, 1):
+            px = -2.78 + k * 0.79
+            sb.add_box_fp(px - 0.1, px + 0.1, sy * 0.35, sy * 1.2, 0.0, 0.2, COL_GOLD)
     # 4 прохідні ніжки екрана
-    for sx in (-4.32, 4.32):
-        for sy in (-3.13, 1.05):
-            sb.add_box_fp(sx - 0.2, sx + 0.2, sy - 0.45, sy + 0.45, -1.4, 0.0, COL_SHIELD)
-    sb.write(os.path.join(OUT, "USB_C_Receptacle_HRO_TYPE-C-31-M-12.step"))
+    for sx in (-2.4, 2.4):
+        for sy in (-2.15, 2.15):
+            sb.add_box_fp(sx - 0.25, sx + 0.25, sy - 0.15, sy + 0.15, -1.4, 1.0, COL_SHIELD)
+            sb.add_box_fp(sx - 0.25, sx + 0.25, sy - 0.15, sy / 2.15 * 1.5, 0.8, 1.2, COL_SHIELD)
+    sb.write(os.path.join(OUT, "USB_C_Receptacle_G-Switch_GT-USB-7051A.step"))
 
 
 def make_microsd():

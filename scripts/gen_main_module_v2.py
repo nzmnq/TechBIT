@@ -70,6 +70,7 @@ g.PARTS.update({
     "AO3401A": ("C15127", "AO3401A"),
     "150R (DNP)": ("C17917", "1206W4F1500T5E"),
     "2A/63V": ("C3105", "0466002.NRHF"),
+    "USB-C": ("C2843970", "GT-USB-7051A"),             # вертикальний: штекер вставляють згори, висота 10,5 мм
 })
 R1206, FUSE1206 = c.R1206, "Fuse:Fuse_1206_3216Metric"
 TVS_BI, PMOS = "Device:D_TVS", "Transistor_FET:AO3401A"
@@ -571,7 +572,7 @@ def sheet_mcu():
     # ---------------- USB-C
     s.text("USB-C: ПРОШИВКА І КОНСОЛЬ", (20, 110), 2.2, True)
     s.sym("Connector:USB_C_Receptacle_USB2.0_16P", "J11", "USB-C", (40, 146),
-          fp="Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12")
+          fp="Connector_USB:USB_C_Receptacle_G-Switch_GT-USB-7051x")
     Y = 146
     s.wire((52, Y - 12), (62, Y - 12))
     s.glab("VBUS", (62, Y - 12), 0, "output")

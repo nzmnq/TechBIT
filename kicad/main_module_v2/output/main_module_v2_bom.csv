@@ -29,7 +29,7 @@
 "J3","WHEEL_1R","Connector_Phoenix_MC:PhoenixContact_MC_1,5_5-GF-3.5_1x05_P3.50mm_Horizontal_ThreadedFlange","","","1",""
 "J4","WHEEL_2R","Connector_Phoenix_MC:PhoenixContact_MC_1,5_5-GF-3.5_1x05_P3.50mm_Horizontal_ThreadedFlange","","","1",""
 "J10","PWR_IN","Connector_Phoenix_MC:PhoenixContact_MC_1,5_3-GF-3.5_1x03_P3.50mm_Horizontal_ThreadedFlange","","","1",""
-"J11","USB-C","Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12","C165948","TYPE-C-31-M-12","1",""
+"J11","USB-C","Connector_USB:USB_C_Receptacle_G-Switch_GT-USB-7051x","C2843970","GT-USB-7051A","1",""
 "J12","47219-2001","Connector_Card:microSD_HC_Molex_47219-2001","C164170","47219-2001","1",""
 "L1","15u/3A","Inductor_SMD:L_Changjiang_FXL0630","C177243","FXL0630-150-M","1",""
 "Q4","MMBT3904","Package_TO_SOT_SMD:SOT-23","C20526","MMBT3904","1",""
