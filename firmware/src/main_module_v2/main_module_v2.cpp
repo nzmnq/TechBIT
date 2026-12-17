@@ -19,7 +19,7 @@
 
 // ============================================================================
 // TechBIT main_module_v2 Firmware (rev A — 4 Wheels on 1 ESP32-S3 Frame Module)
-// Matched 1:1 to `origin/scheme:kicad/main_module_v2`:
+// Matched 1:1 to `hardware/v2/kicad/main_module_v2`:
 //   - Vibration   : 2x MCP6022 + 2x PCM1808 (synchronized dual I2S @ 32 kHz -> 10.67 kHz DSP)
 //   - Temperature : 4x Type-K thermocouples + 2x ADS1118 (SPI Mode 1, polled BETWEEN I2S windows)
 //   - Rules / ML  : Shared audited TechBitRules::RuleEngine (Auto-Baseline, kurtosis, HF, ΔT, silent)

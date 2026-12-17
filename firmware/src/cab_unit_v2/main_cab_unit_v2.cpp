@@ -19,7 +19,7 @@
 
 // ============================================================================
 // TechBIT cab_unit_v2 Firmware (Cigarette-Lighter Display + BLE LR + LTE)
-// Matched 1:1 to `origin/scheme:docs/cab-unit-v2-spec.md` (Section 8):
+// Matched 1:1 to `hardware/v2/docs/cab-unit-v2-spec.md` (Section 8):
 //   - Receives connectionless BLE 5.0 Long Range (Coded PHY) broadcasts from
 //     BOTH tractor and trailer main_module_v2 units (up to 4 axles = 8 wheels!)
 //   - Never recalculates alarms locally: renders module-computed severities &

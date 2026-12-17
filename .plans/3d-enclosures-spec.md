@@ -22,7 +22,7 @@
 
 ## 2. Вихідні габарити плат та критичні координати (KiCad 10)
 
-Усі координати та висоти нижче звірені безпосередньо з генераторами плат [`hardware/scripts/generate_project.py`](../hardware/scripts/generate_project.py), [`hardware/scripts/generate_s3_master.py`](../hardware/scripts/generate_s3_master.py) та 3D-моделями у `hardware/3dmodels/`.
+Усі координати та висоти нижче звірені безпосередньо з генераторами плат [`hardware/v1/scripts/generate_project.py`](../hardware/v1/scripts/generate_project.py), [`hardware/v1/scripts/generate_s3_master.py`](../hardware/v1/scripts/generate_s3_master.py) та 3D-моделями у `hardware/v1/3dmodels/`.
 
 > [!NOTE]
 > Обидві власні плати (`Wheel_Sensor_Amplifier` та `S3_Master_Hub`) **не мають монтажних отворів** на PCB. Тому фіксація плат у базах виконується посадкою по периметру на кутові/крайові L-полички (`2.0 мм` завширшки) знизу та притискними упорами-стійками з кришки на вільні від міді/компонентів зони зверху.
@@ -248,10 +248,10 @@
 
 ## 6. Архітектура CAD-генерації
 
-Усі параметричні 3D-моделі та готові `.stl` / `.step` файли розміщуються в монорепозиторії поруч із платами у директорії `hardware/enclosures/`:
+Усі параметричні 3D-моделі та готові `.stl` / `.step` файли розміщуються в монорепозиторії поруч із платами у директорії `hardware/v1/enclosures/`:
 
 ```text
-hardware/enclosures/
+hardware/v1/enclosures/
 ├── config.json                      # Усі розміри PCB, діаметри кабелів, допуски, товщини
 ├── generate_enclosures.py           # Параметричний CAD-генератор на FreeCAD 1.1.3 (freecadcmd)
 ├── README.md                        # Інструкція друку в Bambu Studio та безпечної герметизації

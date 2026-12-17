@@ -37,7 +37,7 @@
 - **Фази:**
   - **v2.0 — пілот «тільки запис»:** осьові вузли + схований блок S3;
   - **v2.1:** дисплейна голова, міст причепа, OTA по CAN, J1939.
-- Деталі: гілка `scheme`, тека `docs/v2/` (`v2-architecture.md`, `v2-hardware-log-and-bom.md`).
+- Деталі: тека `hardware/v2/docs/` (`v2-architecture.md`, `v2-hardware-log-and-bom.md`).
 
 ## 3. Технічні обмеження й ризики
 

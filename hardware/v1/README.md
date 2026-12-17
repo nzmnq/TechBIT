@@ -17,10 +17,10 @@
 
 ---
 
-## Структура папки `hardware/`
+## Структура папки `hardware/v1/`
 
 ```text
-hardware/
+hardware/v1/
 ├── kicad/                                      # Проєкти KiCad 10
 │   ├── Wheel_Sensor_Amplifier.kicad_pro        # Проєкт колісного вузла
 │   ├── Wheel_Sensor_Amplifier.kicad_sch        # Принципова схема колісного вузла
@@ -161,7 +161,7 @@ python3 scripts/make_plate_151x102.py --mask --sx 100.0 --sy 100.0
 
 - **Габарити однієї плати:** `71.0 × 96.0 мм` (оптимально для **2 плат поруч** на заготовці `151 × 102 мм` або **2×3 = 6 плат** на аркуші A4).
 - **Топологія:** **одностороння мідь (`B.Cu`)**, розведена без перемичок, переходів і заливки `GND` — під домашнє травлення (ЛУТ + УФ-маска `pad_to_mask_clearance = 0.15 мм`).
-- **Сумісність з прошивкою:** 1:1 відповідає конфігурації `s3_master` (`ESP32-S3-DevKitC-1 N16R8`, 16 MB Flash + 8 MB OPI PSRAM) у [`firmware/include/board_pins.h`](../firmware/include/board_pins.h).
+- **Сумісність з прошивкою:** 1:1 відповідає конфігурації `s3_master` (`ESP32-S3-DevKitC-1 N16R8`, 16 MB Flash + 8 MB OPI PSRAM) у [`firmware/include/board_pins.h`](../../firmware/include/board_pins.h).
 
 > [!CAUTION]
 > **Важливо перед вмиканням та монтажем:**
@@ -234,7 +234,7 @@ python3 scripts/make_plate_151x102.py --mask --sx 100.0 --sy 100.0
 ### Перегенерація файлів `S3_Master_Hub`
 
 ```bash
-# З папки hardware/:
+# З папки hardware/v1/:
 python3 scripts/generate_s3_master.py
 python3 scripts/make_s3_master_prints.py --sx 100.0 --sy 100.0
 ```

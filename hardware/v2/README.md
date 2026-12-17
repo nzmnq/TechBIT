@@ -1,7 +1,7 @@
-# TechBIT Hardware (`scheme`) — Апаратна частина
+# TechBIT Hardware v2 — Апаратна частина
 
 Апаратна частина системи моніторингу вібрації, підшипників і температури гальм вантажних автомобілів та причепів **TechBIT**.  
-Гілка [`scheme`](kicad/main_module_v2/) містить **KiCad 10 проєкти, 4-шарові плати, переліки елементів (BOM), рендери, 3D STEP, інтерактивну складальну карту (`iBOM`), файли для виробництва й монтажу та специфікації** — прошивка й вебплатформа знаходяться у гілці `main`.
+Тека `hardware/v2/` містить **KiCad 10 проєкти, 4-шарові плати, переліки елементів (BOM), рендери, 3D STEP, інтерактивну складальну карту (`iBOM`), файли для виробництва й монтажу та специфікації** — прошивка лежить у [`firmware/`](../../firmware/), плати першого MVP — у [`hardware/v1/`](../v1/).
 
 > **Поточний фокус виробництва:** [**основний модуль `v2` на 4 колеса (`main_module_v2`, `rev A`)**](kicad/main_module_v2/README.md) — один модуль на машину (`100 × 100 мм`, 4 шари, `219` монтованих деталей: `214` SMD + `5` THT, `0` порушень ERC/DRC). Готові Gerber-файли для JLCPCB, 3D STEP для корпусу, `iBOM` для ручної пайки та пакет для монтажу в Україні (`main_module_v2_revA_assembly.zip`). Плату на макеті ще не перевірено.
 
@@ -32,9 +32,9 @@
 |---|---|---|
 | [`main_module_v2`](kicad/main_module_v2/README.md) | `rev A` (актуальний) | `100 × 100 мм`, 4 шари, 1 модуль на машину (4 колеса: 2 × `MCP6022` + 2 × `PCM1808`, 4 термопари K на 2 × `ADS1118`, `ESP32-S3-WROOM-1U-N16R8`, `microSD`, BLE Long Range, без LTE/CAN/LoRa). Готові Gerber, STEP, iBOM і пакет для монтажу в Україні. |
 | [`cab_screen_v2`](kicad/cab_screen_v2/README.md) | `rev A` (чекає тесту в кабіні) | Кабінний прилад: екран 3,5", ручка, кнопка. `90 × 57 мм`, 4 шари, `ESP32-S3-WROOM-1-N8R2`, LTE і GNSS на `A7670E-FASE`, базер, живлення 5 В USB-C. Не зібрано. |
-| [`cab_radio_v2`](kicad/cab_radio_v2/README.md) + [`cab_power_v2`](kicad/cab_power_v2/README.md) | `rev A` (відкладено) | Пристрій у прикурювачі: дві круглі плати `Ø 50 мм`, 4 шари, під екраном-модулем Waveshare `ESP32-S3-LCD-1.28`. LTE і GNSS на `A7670E-FASE`, базер, USB-C `5 В / 3 А`, іоністори. Не зібрано; Gerber не замовляти до тесту зв'язку. |
-| [`comm_node_v2`](kicad/comm_node_v2/README.md) | `rev B` (попередня архітектура `2 + 2`) | `100 × 100 мм`, 4 шари, `ESP32-S3` + LTE `A7670E-FASE` + `CAN` + `microSD` + 2 колеса (LoRa знято). |
-| [`axle_node_v2`](kicad/axle_node_v2/README.md) | `rev B` (попередня архітектура `2 + 2`) | `74 × 74 мм`, 4 шари, `ESP32-C3 Super Mini` + `CAN` + 2 колеса (`MCP6022` + `PCM1808`, 2 × `MCP9600`). Готові Gerber і JLCPCB BOM/CPL. |
+| `cab_radio_v2` + `cab_power_v2` | `rev A` (відкладено) | Пристрій у прикурювачі: дві круглі плати `Ø 50 мм`, 4 шари, під екраном-модулем Waveshare `ESP32-S3-LCD-1.28`. LTE і GNSS на `A7670E-FASE`, базер, USB-C `5 В / 3 А`, іоністори. Не зібрано. Файлів плат у репозиторії немає, лише генератори `scripts/gen_cab_round_v2*.py`. |
+| [`comm_node_v2`](kicad/archive/comm_node_v2/README.md) | `rev B` (попередня архітектура `2 + 2`) | `100 × 100 мм`, 4 шари, `ESP32-S3` + LTE `A7670E-FASE` + `CAN` + `microSD` + 2 колеса (LoRa знято). |
+| [`axle_node_v2`](kicad/archive/axle_node_v2/README.md) | `rev B` (попередня архітектура `2 + 2`) | `74 × 74 мм`, 4 шари, `ESP32-C3 Super Mini` + `CAN` + 2 колеса (`MCP6022` + `PCM1808`, 2 × `MCP9600`). Готові Gerber і JLCPCB BOM/CPL. |
 
 ---
 
@@ -64,14 +64,9 @@
 │   │   ├── output/             # PDF схеми й шарів, BOM, iBOM, STEP, Gerber ZIP, Assembly ZIP, рендери
 │   │   └── README.md
 │   ├── cab_screen_v2/          # Кабінний прилад: екран 3,5", ручка, LTE, GNSS, 5 В USB-C
-│   ├── cab_radio_v2/           # Пристрій у прикурювачі, верхня плата: модуль з екраном, LTE, GNSS
-│   ├── cab_power_v2/           # Пристрій у прикурювачі, нижня плата: живлення, USB-C, іоністори
-│   ├── comm_node_v2/           # Зв'язковий вузол rev B (попередня архітектура 2 + 2)
-│   └── axle_node_v2/           # Осьовий вузол rev B (попередня архітектура 2 + 2)
+│   └── archive/                # Попередня архітектура 2 + 2: axle_node_v2 rev B, comm_node_v2 rev B
 ├── scripts/                    # Генератори схем, плат, 3D STEP, iBOM, BOM та виробничих пакетів
 ├── docs/                       # Специфікації, архітектура та таблиці BOM
-├── .gitignore
-├── LICENSE
 └── README.md
 ```
 
@@ -89,6 +84,8 @@
 ---
 
 ## Перегенерація та перевірка (`main_module_v2`)
+
+Команди запускати з теки `hardware/v2/`.
 
 ```bash
 # 1. Перегенерувати схему й перевірити нетлист
@@ -110,4 +107,4 @@ python scripts/make_ibom.py
 python scripts/make_bom_clean.py docs/v2-bom.xlsx
 ```
 
-Детальні інструкції та команди для кожної окремої плати наведено у відповідних `README.md` (`kicad/main_module_v2/README.md`, `kicad/comm_node_v2/README.md`, `kicad/axle_node_v2/README.md`).
+Детальні інструкції та команди для кожної окремої плати наведено у відповідних `README.md` (`kicad/main_module_v2/README.md`, `kicad/cab_screen_v2/README.md`, `kicad/archive/comm_node_v2/README.md`, `kicad/archive/axle_node_v2/README.md`).

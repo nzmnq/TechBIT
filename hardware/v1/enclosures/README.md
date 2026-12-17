@@ -84,7 +84,7 @@
 
 Після правки `config.json` перегенеруйте всі `.stl`, `.step` та прев'ю однією командою:
 ```bash
-/Applications/FreeCAD.app/Contents/Resources/bin/python hardware/enclosures/generate_enclosures.py
+/Applications/FreeCAD.app/Contents/Resources/bin/python hardware/v1/enclosures/generate_enclosures.py
 ```
 
 ---

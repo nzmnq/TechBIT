@@ -3,22 +3,22 @@
 Generates all 1:1 LUT/UV fabrication PDFs, the multi-page Assembly Guide PDF,
 and 3D/top-silkscreen PNG renders for TechBIT ESP32-S3 Master Hub (S3_Master_Hub).
 
-Outputs in hardware/print/:
+Outputs in hardware/v1/print/:
   1. S3_Master_Plate_151x102_PagePro1350W_A4.pdf
   2. S3_Master_SolderMask_UV_Film_Plate_151x102_A4.pdf
   3. S3_Master_SolderMask_UV_Top_Half_A4.pdf
   4. S3_Master_LUT_Single_A4.pdf
   5. S3_Master_Assembly_Guide_A4.pdf
 
-Outputs in hardware/renders/:
+Outputs in hardware/v1/renders/:
   1. s3_master_3d_iso.png
   2. s3_master_3d_top.png
   3. s3_master_3d_bottom.png
   4. s3_master_top_silkscreen_readable.png
 
 Usage:
-    python3 hardware/scripts/make_s3_master_prints.py
-    python3 hardware/scripts/make_s3_master_prints.py --sx 100.4 --sy 99.7
+    python3 hardware/v1/scripts/make_s3_master_prints.py
+    python3 hardware/v1/scripts/make_s3_master_prints.py --sx 100.4 --sy 99.7
 """
 
 import argparse

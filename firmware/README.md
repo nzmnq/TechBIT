@@ -19,6 +19,8 @@
 - `c3_node` (`ESP32-C3`): Уніфікований осьовий вузол (однаковий бінарник для передньої/задньої осі тягача й осей причепа; DMA ADC1 лише по розведених каналах, 256-pt Hann FFT, Extended CAN ID з MAC-адреси, `REQUEST_RAW_BURST`, Heartbeat).
 - `c3_trailer_bridge` (`ESP32-C3`): Бездротовий шлюз причепа (CAN → ESP-NOW LR AES-128 із CRC16, авто-виявлення при підчепленні).
 - `s3_master` (`ESP32-S3-DevKitC-1 N16R8`): Мозок у кабіні (**16 MB QIO Flash + 8 MB OPI PSRAM**, `qio_opi`, `default_16MB.csv`, **без прямих аналогових датчиків!**), оцінка правил, Black Box, круглий 1.28" 240×240 GC9A01 SPI TFT HUD (буфер кадру в PSRAM із fallback на 20-рядковий band-буфер), microSD-логер (HSPI), LTE + офлайн-черга LittleFS, UTC, OTA з rollback і кнопковий Web BLE для СТО на 15 хв.
+- `main_module_v2` (`ESP32-S3-WROOM-1U`): основний модуль v2 на 4 колеса під плату [`hardware/v2/kicad/main_module_v2`](../hardware/v2/kicad/main_module_v2/README.md) — 2 × `PCM1808`, 4 термопари K на 2 × `ADS1118`, microSD, Bluetooth Long Range до кабіни. На платі ще не перевірено.
+- `cab_unit_v2` (`ESP32-S3`): кабінний пристрій v2, приймає дані модулів по Bluetooth Long Range. Написаний під круглий екран `GC9A01`; під нову плату [`cab_screen_v2`](../hardware/v2/kicad/cab_screen_v2/README.md) з екраном 3,5" його ще треба переробити.
 - `native_test`: Нативні Unity-тести для перевірки на ПК без підключених плат.
 
 ## Перемикачі заліза (перший MVP)
@@ -59,4 +61,4 @@
   - `disp` — запустити 3-секундний RGB-тест дисплея та світлодіодів.
   - `ble on` / `ble off`, `cfg <json>`, `tractor <id>`, `trailer <id>`, `sim`, `json` / `human`.
 
-*(Попередня версія v1 збережена локально в гілці `legacy-v1-archive` → `legacy_v1_code/`.)*
+*(Попередня версія v1 збережена в гілці `legacy-v1-archive` → `legacy_v1_code/`.)*

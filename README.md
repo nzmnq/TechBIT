@@ -1,53 +1,52 @@
-# TechBIT — B2B IoT-система діагностики коліс, гальм та підшипників (v2.0/v2.2)
+# TechBIT — діагностика коліс, гальм і підшипників
 
-Єдиний монорепозиторій проєкту **TechBIT** на гілці `main`: багаторольова прошивка **ESP32-C3 / ESP32-S3** (CAN + ESP-NOW + Rule Engine + Black Box + LTE + BLE), апаратна плата **KiCad 10**, інженерний **React SPA** діагностичний стенд та комерційна **B2B IoT + SaaS** веб-платформа.
+Система для фур і причепів: датчики міряють вібрацію й температуру коліс, модуль порівнює ліве й праве колесо осі, а прилад у кабіні попереджає водія. У цьому репозиторії лежить усе: плати, прошивка, стенд і сайт.
 
----
+## Що де лежить
 
-## Структура монорепозиторію
-
-| Модуль | Призначення | Документація |
+| Тека | Призначення | Стан |
 |---|---|---|
-| [`website/`](website/) | B2B IoT + SaaS платформа, калькулятор ROI автопарку, Drop & Hook моніторинг, `AdminPage`, i18n (`uk`/`en`), React + Express API | [website/README.md](website/README.md) |
-| [`hardware/`](hardware/) | Принципові схеми та розводка плат у `KiCad 10` (`Wheel_Sensor_Amplifier` для коліс і `S3_Master_Hub` для кабіни), 3D-моделі (`.wrl`), рендери, PDF 1:1 для ЛУТ/УФ-маски та Python-генератори | [hardware/README.md](hardware/README.md) |
-| [`firmware/`](firmware/) | Прошивка `PlatformIO` TechBIT v2.0 (`c3_node`, `c3_trailer_bridge` ESP-NOW, `s3_master` Black Box + LTE + BLE, нативні тести `native_test`) | [firmware/README.md](firmware/README.md) |
-| [`workbench/`](workbench/) | Інженерний стенд TechBIT v2.2 (`React Router` + `Vite` SPA + `Node.js` + `Web Serial` / Wi-Fi POST + `SSE`, порт `5050`) | [workbench/README.md](workbench/README.md) |
-| [`.plans/`](.plans/) | Архітектурна специфікація об'єднання гілок у монорепозиторій | [monorepo-unification-spec.md](.plans/monorepo-unification-spec.md) |
+| [`hardware/v1/`](hardware/v1/README.md) | Плати першого MVP, корпуси, PDF для друку | Зібрано, їздить на Hyundai Santa Fe |
+| [`hardware/v2/`](hardware/v2/README.md) | Плати v2: `main_module_v2` і `cab_screen_v2`, генератори, документація, BOM | `rev A`, не зібрано |
+| [`firmware/`](firmware/README.md) | Одна прошивка PlatformIO для v1 і v2, кожен пристрій — окреме оточення | v1 працює, v2 на платі не перевірено |
+| [`workbench/`](workbench/README.md) | Стенд для інженерів: графіки, чорна скринька, збір датасету, навчання ML | Робочий |
+| [`website/`](website/README.md) | Сайт продукту на Next.js, українська й англійська | Статична збірка |
+| [`admin/`](admin/README.md) | Демо-верстка майбутньої панелі, без справжніх даних | Демо |
+| [`tools/`](tools/) | [`drive_logger`](tools/drive_logger/README.md) записує поїздки, [`replay`](tools/replay/README.md) проганяє їх через правила прошивки | Робочі |
+| [`.plans/`](.plans/) | Спільні специфікації й контекст продукту | — |
 
----
+## Яку прошивку на яку плату
 
-## Швидкий старт за модулями
+| Плата | Оточення |
+|---|---|
+| `Wheel_Sensor_Amplifier` (v1) | `c3_node` |
+| `S3_Master_Hub` (v1) | `s3_master` |
+| `main_module_v2` (v2) | `main_module_v2` |
+| `cab_screen_v2` (v2) | Ще немає: `cab_unit_v2` написано під круглий екран `GC9A01` |
 
-Кожен модуль є самодостатнім і запускається зі своєї підпапки:
+## Швидкий старт
 
-### 1. B2B Веб-платформа ([`website/`](website/))
 ```bash
-cd website
-npm run install:all   # одноразове встановлення залежностей server/ та client/
-npm run build         # збірка клієнта у website/client/dist/
-npm run server        # Node.js API + роздача клієнта на http://localhost:5000
-npm run client        # React dev-сервер на http://localhost:5173
-```
-
-### 2. Прошивка v2.0 ([`firmware/`](firmware/))
-Відкрийте папку `firmware/` у VS Code (PlatformIO) або використовуйте CLI `pio`:
-```bash
+# Прошивка
 cd firmware
-pio run -e c3_node            # уніфікований осьовий вузол (ESP32-C3)
-pio run -e c3_trailer_bridge  # бездротовий шлюз причепа CAN -> ESP-NOW (ESP32-C3)
-pio run -e s3_master          # головний блок у кабіні (ESP32-S3)
-pio test -e native_test       # нативні юніт-тести DSP, CAN v2, Rules та BlackBox
-```
+pio run -e s3_master
+pio test -e native_test
 
-### 3. Діагностичний SPA-стенд ([`workbench/`](workbench/))
-```bash
+# Стенд: http://localhost:5050
 cd workbench
-npm ci                # або npm install
-npm run build         # збірка SPA у workbench/dist/
-npm test              # юніт- та інтеграційні тести (test_truthfulness.js)
-npm start             # запуск веб-стенду на http://localhost:5050 (Chrome/Edge для Web Serial)
+npm ci && npm run build && npm start
+
+# Сайт: http://localhost:3000
+cd website
+npm ci && npm run dev
 ```
 
-### 4. Апаратна частина та PCB ([`hardware/`](hardware/))
-- Відкрийте [`hardware/kicad/Wheel_Sensor_Amplifier.kicad_pro`](hardware/kicad/Wheel_Sensor_Amplifier.kicad_pro) у **KiCad 10** (3D-моделі підключаються через відносні шляхи `${KIPRJMOD}/../3dmodels/`).
-- Готові PDF 1:1 для ЛУТ, УФ-маски та монтажу розміщено у [`hardware/print/`](hardware/print/).
+Плати відкривати в KiCad 10.
+
+## Як працюємо з гілками
+
+- `main` завжди збирається. Неперевірена плата може тут бути, якщо її стан написано в таблиці вище.
+- Нову роботу починаємо гілкою від `main`: `hw/...`, `fw/...`, `web/...`, `docs/...`. Гілка коротка, після злиття її видаляємо.
+- У гілці не переносимо свій проєкт у корінь: плати лишаються в `hardware/`, прошивка — у `firmware/`.
+- Те, що замовили або прошили, позначаємо тегом: `hw-main-module-v2-revA`, `fw-2.4.0`. Тег `mvp-v1` — стан `main` до об'єднання 17 грудня 2026 року.
+- Важкі рендери й відео в git не кладемо: тека `/renders/` ігнорується, файли тримаємо на Drive.
