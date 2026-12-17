@@ -9,23 +9,15 @@ namespace rules {
 
 namespace {
 
-// A wheel counts as rolling when its RMS is this far above its own idle floor. Measured on the first
-// drives: the working sensor read 0.25..0.53 parked and 0.3..3.3 driving; with these numbers it was
-// "moving" in 2% of parked seconds and 49..73% of driving seconds.
-constexpr float    kMotionRatio          = 1.6f;
-constexpr float    kMotionMarginCross    = 0.12f;
-constexpr float    kMotionMarginTruck    = 0.30f;
-// Silent sensor: over a window the partner wheel's RMS swings at least 3x while this one stays
-// within 1.5x, twice in a row. On the recorded drives the uncoupled sensor matched in every driving
-// window (range 1.1..1.4 against 3.8..10 for its partner) and the working one never did.
-constexpr uint32_t kActivityWindowMs     = 120000U;
-constexpr float    kSilentOwnRangeMax    = 1.5f;
-constexpr float    kSilentPartnerRangeMin = 3.0f;
-constexpr uint8_t  kSilentWindowsToFlag  = 2U;
-
 // A single-sensor module reports its sensor on the left channel and marks the right one as a copy
 bool rightChannelIsCopy(uint8_t flags) {
     return (flags & can2::FLAG_RIGHT_OPEN) != 0U && (flags & can2::FLAG_RIGHT_OK) == 0U;
+}
+
+bool tempChannelOpen(uint8_t flags, bool rightSide) {
+    const uint8_t openBit = rightSide ? can2::FLAG_RIGHT_OPEN : can2::FLAG_LEFT_OPEN;
+    const uint8_t okBit   = rightSide ? can2::FLAG_RIGHT_OK   : can2::FLAG_LEFT_OK;
+    return (flags & openBit) != 0U && (flags & okBit) == 0U;
 }
 
 float windowRange(const WheelBaseline& b) {
@@ -70,11 +62,12 @@ void RuleEngine::resetBaselines() {
     for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
         std::memset(&nodes_[i].baseLeft, 0, sizeof(WheelBaseline));
         std::memset(&nodes_[i].baseRight, 0, sizeof(WheelBaseline));
-        nodes_[i].yellowAccumMs   = 0;
-        nodes_[i].redAccumMs      = 0;
-        nodes_[i].yellowLatched   = false;
-        nodes_[i].redLatched      = false;
-        nodes_[i].shadowTriggered = false;
+        nodes_[i].yellowAccumMs    = 0;
+        nodes_[i].redAccumMs       = 0;
+        nodes_[i].yellowLatched    = false;
+        nodes_[i].redLatched       = false;
+        nodes_[i].shadowTriggered  = false;
+        nodes_[i].activityWindowMs = 0U;
     }
 }
 
@@ -144,6 +137,14 @@ can2::AxleTelemetry RuleEngine::axleView(int primaryIdx, int partnerIdx) const {
         v.hfEnergyRight  = r.hfEnergyLeft;
         v.tonalityRight  = r.tonalityLeft;
         v.bandLowRight   = r.bandLowLeft;
+        // Merge partner's left-channel sensor flags into the combined axle's right-channel flags
+        // so disconnected SHT40 / clipping on the right module is accurately known to thermal rules.
+        uint8_t flags = static_cast<uint8_t>(
+            v.statusFlags & ~(can2::FLAG_RIGHT_OK | can2::FLAG_RIGHT_OPEN | can2::FLAG_RIGHT_CLIP));
+        if (r.statusFlags & can2::FLAG_LEFT_OK)   flags |= can2::FLAG_RIGHT_OK;
+        if (r.statusFlags & can2::FLAG_LEFT_OPEN) flags |= can2::FLAG_RIGHT_OPEN;
+        if (r.statusFlags & can2::FLAG_LEFT_CLIP) flags |= can2::FLAG_RIGHT_CLIP;
+        v.statusFlags = flags;
     }
     return v;
 }
@@ -224,7 +225,7 @@ void RuleEngine::updateWheelActivity(WheelBaseline& b, float rms) const {
     } else {
         b.idleFloor += (rms - b.idleFloor) * 0.0002f;
     }
-    const float margin = (cfg_.vehicleClass == VEHICLE_CROSSOVER) ? kMotionMarginCross : kMotionMarginTruck;
+    const float margin = (cfg_.vehicleClass == VEHICLE_CROSSOVER) ? kMotionMarginCrossMmS : kMotionMarginTruckMmS;
     b.moving = rms >= std::max(b.idleFloor * kMotionRatio, b.idleFloor + margin);
 
     if (b.winMax <= 0.0f) {
@@ -237,7 +238,9 @@ void RuleEngine::updateWheelActivity(WheelBaseline& b, float rms) const {
 }
 
 void RuleEngine::updateWheelBaseline(WheelBaseline& b, float rms, bool allowLearn) {
-    const float stdFloor = (cfg_.vehicleClass == VEHICLE_CROSSOVER) ? 0.14f : 0.30f;
+    const float stdFloor = (cfg_.vehicleClass == VEHICLE_CROSSOVER)
+                               ? kCrossoverBaselineStdFloor
+                               : kTruckBaselineStdFloor;
 
     if (b.ready) {
         const float denom = std::max(b.stdRms, stdFloor);
@@ -246,13 +249,13 @@ void RuleEngine::updateWheelBaseline(WheelBaseline& b, float rms, bool allowLear
         b.lastZScore = 0.0f;
     }
 
-    if (!cfg_.autoBaselineEnabled || !allowLearn || rms < 0.08f) {
+    if (!cfg_.autoBaselineEnabled || !allowLearn || rms < kBaselineMinSampleRmsMmS) {
         return;
     }
 
     // Freeze baseline learning if current reading already deviates sharply from learned norm
     // so a progressive bearing failure never corrupts the healthy baseline!
-    if (b.ready && b.lastZScore >= (cfg_.zScoreWarn * 0.75f)) {
+    if (b.ready && b.lastZScore >= (cfg_.zScoreWarn * kBaselineFreezeZFactor)) {
         return;
     }
 
@@ -339,7 +342,9 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
         vibSum += 0.5f * (t.vibRmsLeft + t.vibRmsRight);
     }
 
-    const float fleetFloor   = (cfg_.vehicleClass == VEHICLE_CROSSOVER) ? 0.30f : 0.80f;
+    const float fleetFloor   = (cfg_.vehicleClass == VEHICLE_CROSSOVER)
+                                   ? kCrossoverVibFloorMmS
+                                   : kTruckVibFloorMmS;
     const float fleetMeanVib = (unitCount > 0U)
                                    ? std::max(fleetFloor, vibSum / static_cast<float>(unitCount))
                                    : 1.0f;
@@ -349,7 +354,7 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
     // - Single-axle MVP (e.g., Hyundai Santa Fe front L/R): both wheels vibrate symmetrically high
     uint8_t roughAxleCount = 0;
     const float roughThresh = (cfg_.vehicleClass == VEHICLE_CROSSOVER)
-                                  ? std::min(cfg_.vibWarnRmsMmS, 2.4f)
+                                  ? std::min(cfg_.vibWarnRmsMmS, kCrossoverRoughRoadCapMmS)
                                   : cfg_.vibWarnRmsMmS;
     for (uint8_t u = 0; u < unitCount; ++u) {
         const can2::AxleTelemetry t = axleView(unitPrimary[u], unitPartner[u]);
@@ -362,7 +367,7 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
         if (unitCount == 1U &&
             t.vibRmsLeft >= roughThresh &&
             t.vibRmsRight >= roughThresh &&
-            (maxV / minV) < 1.35f) {
+            (maxV / minV) < kVibRatioCobblestoneMax) {
             roughAxleCount = 2U;
         }
     }
@@ -378,8 +383,21 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
         TrackedAxleNode* partner = (partnerIdx >= 0) ? &nodes_[partnerIdx] : nullptr;
 
         const can2::AxleTelemetry t = axleView(unitPrimary[u], partnerIdx);
-        const float maxTemp   = std::max(t.tempLeftC, t.tempRightC);
-        const float tempDelta = std::fabs(t.tempLeftC - t.tempRightC);
+        // Protect thermal rules from disconnected SHT40/NTC fallback readings (25.0°C with FLAG_*_OPEN):
+        // never compute L-vs-R ΔT against an open/absent sensor, and only evaluate absolute temp on valid sensors.
+        const bool leftTempOpen  = tempChannelOpen(t.statusFlags, false);
+        const bool rightTempOpen = tempChannelOpen(t.statusFlags, true);
+        float maxTemp = 0.0f;
+        if (!leftTempOpen && !rightTempOpen) {
+            maxTemp = std::max(t.tempLeftC, t.tempRightC);
+        } else if (!leftTempOpen) {
+            maxTemp = t.tempLeftC;
+        } else if (!rightTempOpen) {
+            maxTemp = t.tempRightC;
+        }
+        const float tempDelta = (!leftTempOpen && !rightTempOpen)
+                                    ? std::fabs(t.tempLeftC - t.tempRightC)
+                                    : 0.0f;
 
         // The right wheel of a pair keeps its state in the partner's own (left-channel) slot, so
         // what that wheel has learned survives the pair forming or breaking up.
@@ -410,18 +428,22 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
         // sensors (or against their own norm AND the partner) can point at one wheel.
         const bool hasRoadReference = rightMeasured && !leftSilent && !rightSilent;
 
-        // Identify hot/stressed side cleanly (thermal delta >= 3°C wins; otherwise vibration/kurtosis).
+        // Identify hot/stressed side cleanly (thermal delta >= kTempHotSideWinDeltaC wins; otherwise vibration/kurtosis).
         // Kurtosis only counts on a wheel that is rolling: on a resting sensor it is the kurtosis of
         // amplifier noise (7..11 parked against 3..5 driving on the recorded drives).
-        if (tempDelta >= 3.0f) {
+        if (tempDelta >= kTempHotSideWinDeltaC) {
             n.rightIsHotSide = (t.tempRightC > t.tempLeftC);
+        } else if (!leftTempOpen && rightTempOpen && t.tempLeftC >= cfg_.tempWarnC) {
+            n.rightIsHotSide = false;
+        } else if (leftTempOpen && !rightTempOpen && t.tempRightC >= cfg_.tempWarnC) {
+            n.rightIsHotSide = true;
         } else if (leftSilent != rightSilent) {
             n.rightIsHotSide = leftSilent;
         } else {
             const float scoreL = t.vibRmsLeft +
-                ((n.baseLeft.moving && t.kurtosisLeft >= cfg_.kurtosisWarn) ? 1.5f : 0.0f);
+                ((n.baseLeft.moving && t.kurtosisLeft >= cfg_.kurtosisWarn) ? kKurtosisHotSideBonus : 0.0f);
             const float scoreR = t.vibRmsRight +
-                ((baseRight.moving && t.kurtosisRight >= cfg_.kurtosisWarn) ? 1.5f : 0.0f);
+                ((baseRight.moving && t.kurtosisRight >= cfg_.kurtosisWarn) ? kKurtosisHotSideBonus : 0.0f);
             n.rightIsHotSide = (scoreR > scoreL);
         }
 
@@ -431,7 +453,9 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
             n.rightIsHotSide = (n.side == SIDE_RIGHT);
         }
 
-        const float minSideFloor = (cfg_.vehicleClass == VEHICLE_CROSSOVER) ? 0.25f : 0.60f;
+        const float minSideFloor = (cfg_.vehicleClass == VEHICLE_CROSSOVER)
+                                       ? kCrossoverSideVibFloorMmS
+                                       : kTruckSideVibFloorMmS;
         const float minSideVib   = std::max(minSideFloor, std::min(t.vibRmsLeft, t.vibRmsRight));
         const float maxSideVib   = std::max(t.vibRmsLeft, t.vibRmsRight);
         // A sensor that does not react to the road would otherwise look like a permanent imbalance
@@ -444,29 +468,34 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
 
         // Pothole transient shock guard (high crest without sustained thermal build-up or HF bearing resonance)
         const bool transientPothole =
-            (hotCrest >= 4.2f) && (tempDelta < 10.0f) && (hotHfEnergy < cfg_.hfEnergyWarn);
+            (hotCrest >= kPotholeCrestThreshold) &&
+            (tempDelta < kPotholeMaxTempDeltaC) &&
+            (hotHfEnergy < cfg_.hfEnergyWarn);
 
         // Update per-wheel Auto-Baseline on calm, non-pothole, non-overheating frames
-        const bool calmFrame = !transientPothole && !roughRoadAllWheels && (tempDelta < 12.0f);
+        const bool calmFrame = !transientPothole && !roughRoadAllWheels && (tempDelta < kCalmFrameMaxTempDeltaC);
         // The norm is learned only from seconds in which the wheel is rolling. Learned at standstill
         // it made every later drive look like a 10..20 sigma fault.
         updateWheelBaseline(n.baseLeft, t.vibRmsLeft,
-                            calmFrame && n.baseLeft.moving && (sideRatio < 1.55f));
+                            calmFrame && n.baseLeft.moving && (sideRatio < kVibRatioBaselineFreeze));
         updateWheelBaseline(baseRight, t.vibRmsRight,
-                            calmFrame && baseRight.moving && (sideRatio < 1.55f));
+                            calmFrame && baseRight.moving && (sideRatio < kVibRatioBaselineFreeze));
 
         const WheelBaseline& hotBase = n.rightIsHotSide ? baseRight : n.baseLeft;
         const float hotZScore = hotBase.ready ? hotBase.lastZScore : 0.0f;
         const bool  hotMoving = hotBase.moving;
 
         // Domain-invariant bearing/spall impulse condition (scale-free: works on Santa Fe AND 40t trucks!)
+        // Requires a live road-reference partner and real L/R asymmetry so coarse asphalt shaking both
+        // wheels equally never creeps yellowAccumMs upward.
         const bool mlBearingImpulse =
             hotMoving &&
+            hasRoadReference &&
             !transientPothole &&
             !roughRoadAllWheels &&
             (hotKurtosis >= cfg_.kurtosisWarn) &&
             (hotHfEnergy >= cfg_.hfEnergyWarn) &&
-            (sideRatio >= 1.45f || hotZScore >= 2.5f);
+            (sideRatio >= kVibRatioBearingMin);
 
         // Domain-invariant Auto-Baseline Z-score condition (detects quiet crossover faults below truck mm/s!)
         // A wheel well above its own norm is not enough: a rougher road does that to a healthy wheel
@@ -480,7 +509,7 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
             !transientPothole &&
             !roughRoadAllWheels &&
             (hotZScore >= cfg_.zScoreWarn) &&
-            (sideRatio >= 1.50f);
+            (sideRatio >= kVibRatioZDriftMin);
 
         const bool baselineDriftCrit =
             cfg_.autoBaselineEnabled &&
@@ -517,11 +546,12 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
             !yellowCond &&
             !transientPothole &&
             !roughRoadAllWheels &&
-            // Vibration clauses only for a rolling wheel: two resting sensors differ by their noise
-            // (ratio up to 2.1 parked), which logged a "drift" every few seconds at standstill.
-            ((hotMoving && sideRatio >= cfg_.shadowVibRatio) ||
-             tempDelta >= (cfg_.axleTempDeltaWarnC * 0.65f) ||
-             (hotMoving && hasRoadReference && hotBase.ready && hotZScore >= 2.5f && hotHfEnergy >= 0.45f));
+            // Vibration clauses only for a rolling wheel with a live road-reference partner:
+            // resting sensors differ by amplifier noise, and a knock sensor's normal HF floor is ~0.64.
+            ((hotMoving && hasRoadReference && sideRatio >= cfg_.shadowVibRatio) ||
+             tempDelta >= (cfg_.axleTempDeltaWarnC * kShadowTempDeltaFactor) ||
+             (hotMoving && hasRoadReference && hotBase.ready &&
+              hotZScore >= kZScoreShadowSupport && hotHfEnergy >= kShadowHfEnergyMin));
 
         if (redCond) {
             n.redAccumMs = std::min<uint32_t>(n.redAccumMs + dtMs, cfg_.redConfirmMs + 5000U);

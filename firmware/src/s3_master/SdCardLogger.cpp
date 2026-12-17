@@ -195,23 +195,30 @@ void SdCardLogger::logTelemetrySnapshot(const char* utcIso,
 
     if (writeHeader) {
         f.println("utc_iso,uptime_ms,severity,wheel_code,node_id,slot,from_trailer,"
-                  "temp_l_c,temp_r_c,vib_l_mms,vib_r_mms,freq_l_hz,freq_r_hz,flags");
+                  "temp_l_c,temp_r_c,vib_l_mms,vib_r_mms,freq_l_hz,freq_r_hz,flags,"
+                  "side,crest_l,crest_r,kurt_l,kurt_r,hf_l,hf_r,z_l,z_r,"
+                  "moving_l,moving_r,silent_l,silent_r,reason");
     }
 
     const char* tsStr  = (utcIso && utcIso[0] != '\0') ? utcIso : "1970-01-01T00:00:00Z";
     const char* sevStr = severityLabel(ind.driverSeverity);
     const char* wcStr  = (ind.wheelCode[0] != '\0') ? ind.wheelCode : "OK";
 
-    char row[192];
+    char row[320];
     for (uint8_t i = 0; i < maxNodes; ++i) {
         if (!nodes[i].used || !nodes[i].online) continue;
 
         char nid[12];
         can2::formatNodeIdString(nodes[i].telemetry.nodeId, nid);
+        const char* sideStr = (nodes[i].side == rules::SIDE_LEFT)
+                                  ? "L"
+                                  : ((nodes[i].side == rules::SIDE_RIGHT) ? "R" : "B");
+        const char* reasonStr = (nodes[i].lastReason[0] != '\0') ? nodes[i].lastReason : "NORMAL";
 
         const int len = std::snprintf(
             row, sizeof(row),
-            "%s,%lu,%s,%s,%s,%u,%u,%.1f,%.1f,%.2f,%.2f,%u,%u,0x%02X",
+            "%s,%lu,%s,%s,%s,%u,%u,%.1f,%.1f,%.2f,%.2f,%u,%u,0x%02X,"
+            "%s,%.2f,%.2f,%.2f,%.2f,%.3f,%.3f,%.2f,%.2f,%u,%u,%u,%u,%s",
             tsStr,
             static_cast<unsigned long>(uptimeMs),
             sevStr,
@@ -225,7 +232,21 @@ void SdCardLogger::logTelemetrySnapshot(const char* utcIso,
             nodes[i].telemetry.vibRmsRight,
             static_cast<unsigned>(nodes[i].telemetry.domFreqLeftHz),
             static_cast<unsigned>(nodes[i].telemetry.domFreqRightHz),
-            static_cast<unsigned>(nodes[i].telemetry.statusFlags));
+            static_cast<unsigned>(nodes[i].telemetry.statusFlags),
+            sideStr,
+            nodes[i].telemetry.crestLeft,
+            nodes[i].telemetry.crestRight,
+            nodes[i].telemetry.kurtosisLeft,
+            nodes[i].telemetry.kurtosisRight,
+            nodes[i].telemetry.hfEnergyLeft,
+            nodes[i].telemetry.hfEnergyRight,
+            nodes[i].baseLeft.lastZScore,
+            nodes[i].baseRight.lastZScore,
+            nodes[i].baseLeft.moving ? 1U : 0U,
+            nodes[i].baseRight.moving ? 1U : 0U,
+            nodes[i].baseLeft.silent ? 1U : 0U,
+            nodes[i].baseRight.silent ? 1U : 0U,
+            reasonStr);
 
         if (len > 0) {
             if (f.println(row) == 0U) {

@@ -28,10 +28,89 @@
 namespace techbit {
 
 // ============================================================================
+// ПАНЕЛЬ НАЛАШТУВАНЬ ПОРОГІВ ТА МНОЖНИКІВ ДЛЯ ТЕСТУВАННЯ (TechBIT v2.4)
+// ----------------------------------------------------------------------------
+// УСІ тригери спрацювання, множники та фільтри винесені сюди — на самий верх!
+// Змінюй потрібну цифру тут перед тестуванням (або без перепрошивки через CLI
+// `cfg {...}` на S3 Master — зміни автоматично зберігаються в NVS).
+// Усі величини в метричних одиницях (°C, мм/с, мс).
+// Відкалібровано за реальним дорожнім заїздом Hyundai Santa Fe (06.12.2026).
+// ============================================================================
+
+// --- 1. КЛАС АВТО ЗА ЗАМОВЧУВАННЯМ -----------------------------------------
+static constexpr bool     kDefaultVehicleIsCrossover   = true;   // true = Hyundai Santa Fe (кросовер MVP), false = Фура 40 т
+
+// --- 2. ЗАКЛИНИВШІ ГАЛЬМА ТА ПЕРЕГРІВ (ТЕМПЕРАТУРА, °C) --------------------
+static constexpr float    kDefaultTempWarnC            = 70.0f;  // Абсолютна температура колеса -> ЖОВТИЙ (попередження)
+static constexpr float    kDefaultTempCritC            = 95.0f;  // Критична температура колеса -> ЧЕРВОНИЙ + зумер
+static constexpr float    kDefaultAxleTempDeltaWarnC   = 18.0f;  // Різниця ΔT між лівим і правим колесом -> ЖОВТИЙ (15..20°C)
+static constexpr float    kDefaultAxleTempDeltaCritC   = 35.0f;  // Критична різниця ΔT ліве vs праве -> ЧЕРВОНИЙ + зумер
+static constexpr float    kTempHotSideWinDeltaC        = 3.0f;   // Якщо ΔT >= 3°C, гарячіше колесо визначається по температурі (інакше по вібрації)
+static constexpr float    kShadowTempDeltaFactor       = 0.65f;  // Множник ΔT для тихого Shadow Mode (0.65 * 18°C = 11.7°C)
+
+// --- 3. МНОЖНИКИ ПЕРЕКОСУ ВІБРАЦІЇ (ЛІВЕ VS ПРАВЕ КОЛЕСО, У РАЗАХ) ---------
+static constexpr float    kVibRatioCobblestoneMax      = 1.35f;  // Якщо обидва колеса гудуть майже однаково (< 1.35x) -> бруківка
+static constexpr float    kVibRatioBearingMin          = 1.45f;  // Мін. перекіс L/R для ранньої ознаки підшипника (ML_BEARING_IMPULSE)
+static constexpr float    kVibRatioZDriftMin           = 1.50f;  // Мін. перекіс L/R для тривоги по відхиленню від норми (Z-score)
+static constexpr float    kVibRatioBaselineFreeze      = 1.55f;  // Вище 1.55x самонавчання норми (Auto-Baseline) стає на паузу
+static constexpr float    kDefaultShadowVibRatio       = 1.65f;  // Перекіс для тихого запису Shadow Mode (без тривоги водію)
+static constexpr float    kDefaultVibDeltaRatioWarn    = 2.20f;  // Жорсткий перекіс (у 2.2 раза гучніше за пару/сусідні осі) -> тривога
+
+// --- 4. АБСОЛЮТНА СИЛА ВІБРАЦІЇ (RMS, мм/с) --------------------------------
+static constexpr float    kDefaultVibWarnRmsMmS        = 3.50f;  // Класичний поріг вібрації (фура) -> ЖОВТИЙ
+static constexpr float    kDefaultVibCritRmsMmS        = 6.50f;  // Критична вібрація -> ЧЕРВОНИЙ + зумер
+static constexpr float    kCrossoverRoughRoadCapMmS    = 2.40f;  // Поріг бруківки для тихішої підвіски кросовера (Hyundai Santa Fe)
+static constexpr float    kCrossoverVibFloorMmS        = 0.30f;  // Мінімальна «підлога» середньої вібрації кросовера (захист від ділення на 0)
+static constexpr float    kTruckVibFloorMmS            = 0.80f;  // Мінімальна «підлога» середньої вібрації 40-тонної фури
+static constexpr float    kCrossoverSideVibFloorMmS    = 0.25f;  // Підлога тихого колеса в парі L/R (кросовер)
+static constexpr float    kTruckSideVibFloorMmS        = 0.60f;  // Підлога тихого колеса в парі L/R (фура)
+
+// --- 5. АДАПТИВНИЙ ДЕТЕКТОР РУХУ ТА СЛАБКОГО/ВІДКЛЕЄНОГО ДАТЧИКА -----------
+// Автоматично вивчає рівень шуму датчика на стоянці (idleFloor) і перевіряє,
+// чи колесо реально котиться, а також чи не "глухий" один із п'єзодатчиків.
+static constexpr float    kMotionRatio                 = 1.60f;  // Рух: RMS >= 1.6x від власного шуму стоянки (idleFloor)
+static constexpr float    kMotionMarginCrossMmS        = 0.12f;  // Або приріст вище idleFloor на +0.12 мм/с (кросовер)
+static constexpr float    kMotionMarginTruckMmS        = 0.30f;  // Або приріст вище idleFloor на +0.30 мм/с (фура)
+static constexpr uint32_t kActivityWindowMs            = 120000U;// Вікно перевірки активності датчика (120 с)
+static constexpr float    kSilentOwnRangeMax           = 1.50f;  // Якщо свій max/min за вікно <= 1.5x (не реагує на дорогу)
+static constexpr float    kSilentPartnerRangeMin       = 3.00f;  // ...поки партнер розгойдується >= 3.0x -> підозра на слабкий датчик
+static constexpr uint8_t  kSilentWindowsToFlag         = 2U;     // 2 вікна підряд -> ставимо прапор SENSOR_WEAK_SIGNAL
+
+// --- 6. ML-ОЗНАКИ ПІДШИПНИКА (РІЗКІСТЬ УДАРІВ + ВИСОКОЧАСТОТНИЙ ПИСК) ------
+// На реальній Santa Fe з ВАЗ-датчиком детонації у русі:
+//   kurtosis p50=2.80, p99=4.60; hf_energy p50=0.64, p95=0.78.
+static constexpr float    kDefaultKurtosisWarn         = 5.50f;  // Різкість ударів у русі (норма ~2.8..4.6, раковина підшипника >= 5.5)
+static constexpr float    kKurtosisHotSideBonus        = 1.50f;  // Бонус вибору хворого колеса в русі, якщо kurtosis >= порогу
+static constexpr float    kDefaultHfEnergyWarn         = 0.80f;  // Частка ВЧ писку 600..4500 Гц (вище p95=0.78 здорового ДД)
+static constexpr float    kShadowHfEnergyMin           = 0.74f;  // Поріг ВЧ писку для тихого Shadow Mode (замість старого 0.45)
+
+// --- 7. САМОНАВЧАННЯ НОРМИ КОЛЕСА (AUTO-BASELINE WELFORD Z-SCORE) ----------
+static constexpr bool     kDefaultAutoBaselineEnabled  = true;   // Увімкнути самонавчання норми під конкретне авто
+static constexpr uint32_t kDefaultBaselineMinSamples   = 120U;   // Скільки секунд РУХУ треба, щоб норма колеса стала готовою (2 хв)
+static constexpr float    kBaselineMinSampleRmsMmS     = 0.08f;  // Абсолютний мінімум RMS (додатково до адаптивного прапора moving)
+static constexpr float    kDefaultZScoreWarn           = 3.50f;  // Відхилення +3.5σ вище власної норми (з підтвердженням пари) -> ЖОВТИЙ
+static constexpr float    kDefaultZScoreCrit           = 6.00f;  // Критичний стрибок +6.0σ вище норми -> ЧЕРВОНИЙ
+static constexpr float    kZScoreShadowSupport         = 2.50f;  // Допоміжний Z-score для раннього Shadow Mode
+static constexpr float    kBaselineFreezeZFactor       = 0.75f;  // Якщо Z >= 0.75 * zScoreWarn -> заморозити норму, щоб не звикнути до поломки
+static constexpr float    kCrossoverBaselineStdFloor   = 0.14f;  // Мінімальний коридор норми (σ) для тихого кросовера
+static constexpr float    kTruckBaselineStdFloor       = 0.30f;  // Мінімальний коридор норми (σ) для 40-тонної фури
+
+// --- 8. ФІЛЬТРИ ЯМ ТА СПОКІЙНОЇ ДОРОГИ -------------------------------------
+// На реальній Santa Fe у русі: crest p50=6.10, p95=8.20, реальні ями >= 8.50.
+static constexpr float    kPotholeCrestThreshold       = 8.50f;  // Різкий разовий удар (peak/rms >= 8.5 -> POTHOLE_GUARD)
+static constexpr float    kPotholeMaxTempDeltaC        = 10.0f;  // Якщо ΔT >= 10°C, удар НЕ списуємо на яму
+static constexpr float    kCalmFrameMaxTempDeltaC      = 12.0f;  // Кадр спокійний для навчання норми, лише якщо ΔT < 12°C
+
+// --- 9. ТАЙМЕРИ ПІДТВЕРДЖЕННЯ ТРИВОГ ТА ТИХИЙ РЕЖИМ ------------------------
+static constexpr uint32_t kDefaultYellowConfirmMs      = 60000;  // Тривалість аномалії для ЖОВТОГО (60 с; для тестів можна 5000..10000)
+static constexpr uint32_t kDefaultRedConfirmMs         = 5000;   // Тривалість критики для ЧЕРВОНОГО + зумера (5 с)
+static constexpr bool     kDefaultShadowModeEnabled    = true;   // Тихий режим Shadow Mode (пише події у Чорну скриньку без тривоги водію)
+
+// ============================================================================
 // Versioning & Protocol Identity (Software Spec Section 6.4)
 // ============================================================================
 static constexpr uint8_t     kProtocolVersion    = 1;
-static constexpr const char* kFirmwareVersion    = "2.0.0-mvp";
+static constexpr const char* kFirmwareVersion    = "2.4.0-mvp";
 
 // ============================================================================
 // CAN Bus & ESP-NOW Link Configuration (Hardware Spec Section 2)
@@ -61,21 +140,6 @@ static constexpr uint32_t kNodeHeartbeatPeriodMs  = 2500;   // 2.5 s node health
 static constexpr float    kAdcFullScaleMv         = 2550.0f;
 static constexpr uint16_t kAdcMaxCounts           = 4095;
 static constexpr uint8_t  kC3BurstRingFrames      = 24;     // Short local C3 burst ring buffer
-
-// ============================================================================
-// Default Cloud-Configurable Physical Thresholds (MVP Rule-Based Engine)
-// All thresholds are metric SI (°C, mm/s, g) and timestamps strictly UTC.
-// ============================================================================
-static constexpr float    kDefaultTempWarnC            = 70.0f;  // Absolute warning temp
-static constexpr float    kDefaultTempCritC            = 95.0f;  // RED critical overheating threshold
-static constexpr float    kDefaultAxleTempDeltaWarnC   = 18.0f;  // L vs R delta (Spec: 15..20°C)
-static constexpr float    kDefaultAxleTempDeltaCritC   = 35.0f;  // Critical L vs R delta
-static constexpr float    kDefaultVibWarnRmsMmS        = 3.50f;  // Sustained vibration warning (mm/s)
-static constexpr float    kDefaultVibCritRmsMmS        = 6.50f;  // Critical vibration (mm/s)
-static constexpr float    kDefaultVibDeltaRatioWarn    = 2.20f;  // L vs R or peer axle ratio
-static constexpr float    kDefaultShadowVibRatio       = 1.65f;  // Earlier shadow logging sensitivity
-static constexpr uint32_t kDefaultYellowConfirmMs      = 60000;  // > 60 s sustained to ignore potholes
-static constexpr uint32_t kDefaultRedConfirmMs         = 5000;   // 5 s confirmation for RED critical
 
 // ============================================================================
 // S3 Black Box, Cloud Telemetry & Installer BLE Service Mode

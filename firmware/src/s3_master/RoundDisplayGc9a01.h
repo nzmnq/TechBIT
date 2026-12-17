@@ -29,6 +29,7 @@ public:
     bool usingPsram() const { return usingPsram_; }
 
     void renderDashboard(const rules::CabinIndicatorState& ind,
+                         const rules::RuleConfig& cfg,
                          const rules::TrackedAxleNode* nodes,
                          uint8_t maxNodes,
                          uint32_t canRxCount,
@@ -50,6 +51,7 @@ private:
 
     void drawSplashScene();
     void drawDashboardScene(const rules::CabinIndicatorState& ind,
+                            const rules::RuleConfig& cfg,
                             const rules::TrackedAxleNode* nodes,
                             uint8_t maxNodes,
                             uint32_t canRxCount,
@@ -64,6 +66,7 @@ private:
                       int16_t y,
                       int16_t w,
                       int16_t h,
+                      const rules::RuleConfig& cfg,
                       const rules::TrackedAxleNode& node,
                       const rules::TrackedAxleNode* partner, // Right-wheel module of an L+R pair, or nullptr
                       const char* pageBadge,

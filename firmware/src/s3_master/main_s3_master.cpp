@@ -226,15 +226,26 @@ void loadStateFromNvs() {
     g_rules.setAssetIds(trId.c_str(), tlId.c_str());
 
     rules::RuleConfig& cfg = g_rules.config();
-    cfg.vehicleClass       = (g_prefs.getUChar("veh_cls", 0) == 1)
-                                 ? rules::VEHICLE_TRUCK
-                                 : rules::VEHICLE_CROSSOVER;
-    cfg.tempWarnC          = g_prefs.getFloat("t_warn", cfg.tempWarnC);
-    cfg.tempCritC          = g_prefs.getFloat("t_crit", cfg.tempCritC);
-    cfg.axleTempDeltaWarnC = g_prefs.getFloat("dt_warn", cfg.axleTempDeltaWarnC);
-    cfg.yellowConfirmMs    = g_prefs.getUInt("y_ms", cfg.yellowConfirmMs);
-    cfg.shadowModeEnabled  = g_prefs.getBool("shadow", cfg.shadowModeEnabled);
-    cfg.configVersion      = g_prefs.getUInt("cfg_ver", 1);
+    cfg.vehicleClass        = (g_prefs.getUChar("veh_cls", static_cast<uint8_t>(cfg.vehicleClass)) == 1)
+                                  ? rules::VEHICLE_TRUCK
+                                  : rules::VEHICLE_CROSSOVER;
+    cfg.tempWarnC           = g_prefs.getFloat("t_warn", cfg.tempWarnC);
+    cfg.tempCritC           = g_prefs.getFloat("t_crit", cfg.tempCritC);
+    cfg.axleTempDeltaWarnC  = g_prefs.getFloat("dt_warn", cfg.axleTempDeltaWarnC);
+    cfg.axleTempDeltaCritC  = g_prefs.getFloat("dt_crit", cfg.axleTempDeltaCritC);
+    cfg.vibWarnRmsMmS       = g_prefs.getFloat("v_warn", cfg.vibWarnRmsMmS);
+    cfg.vibCritRmsMmS       = g_prefs.getFloat("v_crit", cfg.vibCritRmsMmS);
+    cfg.vibDeltaRatioWarn   = g_prefs.getFloat("v_rat", cfg.vibDeltaRatioWarn);
+    cfg.shadowVibRatio      = g_prefs.getFloat("s_rat", cfg.shadowVibRatio);
+    cfg.kurtosisWarn        = g_prefs.getFloat("kurt", cfg.kurtosisWarn);
+    cfg.hfEnergyWarn        = g_prefs.getFloat("hf_en", cfg.hfEnergyWarn);
+    cfg.zScoreWarn          = g_prefs.getFloat("z_warn", cfg.zScoreWarn);
+    cfg.zScoreCrit          = g_prefs.getFloat("z_crit", cfg.zScoreCrit);
+    cfg.baselineMinSamples  = g_prefs.getUInt("bl_min", cfg.baselineMinSamples);
+    cfg.autoBaselineEnabled = g_prefs.getBool("auto_bl", cfg.autoBaselineEnabled);
+    cfg.yellowConfirmMs     = g_prefs.getUInt("y_ms", cfg.yellowConfirmMs);
+    cfg.shadowModeEnabled   = g_prefs.getBool("shadow", cfg.shadowModeEnabled);
+    cfg.configVersion       = g_prefs.getUInt("cfg_ver", 1);
 
     g_bootId = g_prefs.getUInt("boot_n", 0) + 1U;
     g_prefs.putUInt("boot_n", g_bootId);
@@ -248,6 +259,17 @@ void saveConfigToNvs() {
     g_prefs.putFloat("t_warn", cfg.tempWarnC);
     g_prefs.putFloat("t_crit", cfg.tempCritC);
     g_prefs.putFloat("dt_warn", cfg.axleTempDeltaWarnC);
+    g_prefs.putFloat("dt_crit", cfg.axleTempDeltaCritC);
+    g_prefs.putFloat("v_warn", cfg.vibWarnRmsMmS);
+    g_prefs.putFloat("v_crit", cfg.vibCritRmsMmS);
+    g_prefs.putFloat("v_rat", cfg.vibDeltaRatioWarn);
+    g_prefs.putFloat("s_rat", cfg.shadowVibRatio);
+    g_prefs.putFloat("kurt", cfg.kurtosisWarn);
+    g_prefs.putFloat("hf_en", cfg.hfEnergyWarn);
+    g_prefs.putFloat("z_warn", cfg.zScoreWarn);
+    g_prefs.putFloat("z_crit", cfg.zScoreCrit);
+    g_prefs.putUInt("bl_min", cfg.baselineMinSamples);
+    g_prefs.putBool("auto_bl", cfg.autoBaselineEnabled);
     g_prefs.putUInt("y_ms", cfg.yellowConfirmMs);
     g_prefs.putBool("shadow", cfg.shadowModeEnabled);
     g_prefs.putUInt("cfg_ver", cfg.configVersion);
@@ -531,6 +553,12 @@ void printStatus() {
                   static_cast<unsigned long>(g_sd.loggedRows()),
                   static_cast<unsigned long>(g_sd.savedEvents()),
                   static_cast<unsigned long>(g_can.rxCount()));
+    Serial.printf("Class=%s tWarn=%.0fC dtWarn=%.0fC kurt=%.1f hf=%.2f z=%.1f/%.1f blMin=%lus yMs=%lu\n",
+                  (cfg.vehicleClass == rules::VEHICLE_TRUCK) ? "TRUCK" : "CROSSOVER",
+                  cfg.tempWarnC, cfg.axleTempDeltaWarnC, cfg.kurtosisWarn, cfg.hfEnergyWarn,
+                  cfg.zScoreWarn, cfg.zScoreCrit,
+                  static_cast<unsigned long>(cfg.baselineMinSamples),
+                  static_cast<unsigned long>(cfg.yellowConfirmMs));
     const auto* nodes = g_rules.nodes();
     for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
         if (!nodes[i].used) continue;
@@ -723,6 +751,7 @@ void setup() {
 #endif
     pinMode(PIN_BTN_SERVICE, INPUT_PULLUP);
 
+    Serial.setTxBufferSize(4096);
     Serial.begin(115200);
     delay(350);
 
@@ -882,6 +911,7 @@ void loop() {
         g_lastDispMs = nowMs;
         g_display.renderDashboard(
             g_rules.indicator(),
+            g_rules.config(),
             g_rules.nodes(),
             kMaxTrackedNodes,
             g_can.rxCount(),
