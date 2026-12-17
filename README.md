@@ -6,30 +6,30 @@
 
 | Тека | Призначення | Стан |
 |---|---|---|
-| [`hardware/v1/`](hardware/v1/README.md) | Плати першого MVP, корпуси, PDF для друку | Зібрано, їздить на Hyundai Santa Fe |
 | [`hardware/v2/`](hardware/v2/README.md) | Плати v2: `main_module_v2` і `cab_screen_v2`, генератори, документація, BOM | `rev A`, не зібрано |
 | [`firmware/`](firmware/README.md) | Одна прошивка PlatformIO для v1 і v2, кожен пристрій — окреме оточення | v1 працює, v2 на платі не перевірено |
 | [`workbench/`](workbench/README.md) | Стенд для інженерів: графіки, чорна скринька, збір датасету, навчання ML | Робочий |
 | [`website/`](website/README.md) | Сайт продукту на Next.js, українська й англійська | Статична збірка |
 | [`admin/`](admin/README.md) | Демо-верстка майбутньої панелі, без справжніх даних | Демо |
 | [`tools/`](tools/) | [`drive_logger`](tools/drive_logger/README.md) записує поїздки, [`replay`](tools/replay/README.md) проганяє їх через правила прошивки | Робочі |
+| [`hardware/archive/v1/`](hardware/archive/v1/README.md) | Плати першого MVP, корпуси, PDF для друку | Архів: зібрано, їздило на Hyundai Santa Fe, далі не розвиваємо |
 | [`.plans/`](.plans/) | Спільні специфікації й контекст продукту | — |
 
 ## Яку прошивку на яку плату
 
 | Плата | Оточення |
 |---|---|
-| `Wheel_Sensor_Amplifier` (v1) | `c3_node` |
-| `S3_Master_Hub` (v1) | `s3_master` |
 | `main_module_v2` (v2) | `main_module_v2` |
 | `cab_screen_v2` (v2) | Ще немає: `cab_unit_v2` написано під круглий екран `GC9A01` |
+| `Wheel_Sensor_Amplifier` (перший MVP, архів) | `c3_node` |
+| `S3_Master_Hub` (перший MVP, архів) | `s3_master` |
 
 ## Швидкий старт
 
 ```bash
 # Прошивка
 cd firmware
-pio run -e s3_master
+pio run -e main_module_v2
 pio test -e native_test
 
 # Стенд: http://localhost:5050
@@ -49,7 +49,7 @@ npm ci && npm run dev
 
 | Гілка | Своя тека |
 |---|---|
-| `scheme` | `hardware/v2/` (плати MVP — `hardware/v1/`) |
+| `scheme` | `hardware/v2/` (плати першого MVP — в архіві, `hardware/archive/v1/`) |
 | `esp-code` | `firmware/` |
 | `test-web-interface` | `workbench/` |
 | `web-development` | `website/` |

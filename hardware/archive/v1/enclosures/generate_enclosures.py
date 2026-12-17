@@ -8,9 +8,9 @@ Parametric FreeCAD enclosure generator for TechBIT (v1.0 Demo):
   4. GY-SHT40 Clamshell     (sht40_hood_base, sht40_hood_cap) x2
 
 Run with:
-  /Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd hardware/v1/enclosures/generate_enclosures.py
+  /Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd hardware/archive/v1/enclosures/generate_enclosures.py
 or:
-  /Applications/FreeCAD.app/Contents/Resources/bin/python hardware/v1/enclosures/generate_enclosures.py
+  /Applications/FreeCAD.app/Contents/Resources/bin/python hardware/archive/v1/enclosures/generate_enclosures.py
 """
 
 import json
