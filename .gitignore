@@ -6,6 +6,15 @@ Thumbs.db
 node_modules/
 dist/
 .env
+.env*.local
+
+# Next.js (website)
+.next/
+website/out/
+website/build/
+next-env.d.ts
+*.tsbuildinfo
+
 *.log
 
 # Workbench recordings
