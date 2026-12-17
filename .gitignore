@@ -41,3 +41,12 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .venv/
+.pylib/
+
+# Freerouting
+*.dsn
+*.ses
+freerouting.log
+
+# Heavy local renders and video (kept on Drive)
+/renders/
