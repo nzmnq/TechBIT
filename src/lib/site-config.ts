@@ -16,7 +16,7 @@ export interface TeamMember {
 
 /**
  * Єдина точка налаштування бренду, домену, контактів і профілів команди.
- * Перед запуском на бойовому домені оновіть назву продукту, SITE_URL, телефон і посилання на соцмережі.
+ * Перед запуском на бойовому домені оновіть назву продукту, SITE_URL і посилання на соцмережі.
  */
 export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://osovyk.com.ua').replace(/\/+$/, '');
 
@@ -31,8 +31,8 @@ export const SITE_CONFIG = {
    * JSON-LD Product/Organization, LinkedIn та YouTube (розділ 10.7 плану).
    */
   canonicalDescription: {
-    uk: 'Осьовик — система контролю гальм і коліс від TechBIT, яка безперервно вимірює температуру й вібрацію на кожній осі тягача та причепа й попереджає водія про перегрів у кабіні.',
-    en: 'Osovyk is a wheel and brake monitoring system by TechBIT that continuously measures temperature and vibration on every tractor and trailer axle and alerts the driver inside the cab.',
+    uk: 'Осьовик — система контролю гальм і коліс від TechBIT: один захищений модуль на рамі машини безперервно вимірює температуру й вібрацію чотирьох коліс (двох пар) і напряму передає попередження про перегрів на екран у кабіні.',
+    en: 'Osovyk is a wheel and brake monitoring system by TechBIT where one frame-mounted module per vehicle continuously measures temperature and vibration across four wheels (two pairs) and sends overheating alerts directly to an in-cab display unit.',
   } as Record<Locale, string>,
   tagline: {
     uk: 'Осьовик — система контролю гальм і коліс від TechBIT',
@@ -55,8 +55,8 @@ export const SITE_CONFIG = {
     phoneDisplay: process.env.NEXT_PUBLIC_CONTACT_PHONE_DISPLAY || '+380 (96) 923-04-68',
     phoneHref: process.env.NEXT_PUBLIC_CONTACT_PHONE_HREF || 'tel:+380969230468',
     viberHref: process.env.NEXT_PUBLIC_CONTACT_VIBER || 'viber://chat?number=%2B380969230468',
-    telegramHref: process.env.NEXT_PUBLIC_CONTACT_TELEGRAM || 'https://t.me/+380969230468',
-    telegramHandle: process.env.NEXT_PUBLIC_CONTACT_TELEGRAM_HANDLE || '+380969230468',
+    telegramHref: process.env.NEXT_PUBLIC_CONTACT_TELEGRAM || 'https://t.me/Techbitcorp',
+    telegramHandle: process.env.NEXT_PUBLIC_CONTACT_TELEGRAM_HANDLE || '@Techbitcorp',
     email: process.env.NEXT_PUBLIC_CONTACT_EMAIL || 'techbit.corp@gmail.com',
   },
   social: {
@@ -73,7 +73,7 @@ export const SITE_CONFIG = {
     en: '/og/og-en.png',
   } as Record<Locale, string>,
   logoPath: '/og/logo-mark.svg',
-  publishedDate: '2026-12-05',
+  publishedDate: '2026-12-17',
 } as const;
 
 export const TEAM_MEMBERS: TeamMember[] = [
@@ -85,12 +85,12 @@ export const TEAM_MEMBERS: TeamMember[] = [
     },
     initials: 'НД',
     role: {
-      uk: 'Електроніка та живлення 24 В',
-      en: 'Electronics & 24V Vehicle Power',
+      uk: 'Електроніка модулів і живлення 12/24 В',
+      en: 'Module Electronics & 12/24V Power',
     },
     experience: {
-      uk: 'Проєктує електроніку осьових датчиків, захист від стрибків напруги в бортовій мережі 24 В і живлення вузлів на причепах.',
-      en: 'Designs axle sensor hardware, protection for 24V commercial vehicle electrical systems, and power modules for semi-trailers.',
+      uk: 'Проєктує чотириколісні модулі для рами тягача й причепа, захист від перепадів бортової мережі 12/24 В та електроніку кабінного приладу з екраном 3,5".',
+      en: 'Designs the four-wheel frame modules for tractors and trailers, 12/24V vehicle power protection, and the 3.5-inch in-cab display hardware.',
     },
     email: 'nazar.doskochynskyi@gmail.com',
     city: { uk: 'Львів', en: 'Lviv' },
@@ -104,12 +104,12 @@ export const TEAM_MEMBERS: TeamMember[] = [
     },
     initials: 'ТН',
     role: {
-      uk: 'Алгоритми й бездротовий зв’язок',
-      en: 'Signal Logic & Wireless Link',
+      uk: 'Алгоритми аналізу й бездротовий зв’язок',
+      en: 'Signal Logic & Wireless Telemetry',
     },
     experience: {
-      uk: 'Відповідає за логіку порівняння лівого й правого колеса на осі, бездротову передачу даних із причепа та екран у кабіні.',
-      en: 'Builds left-versus-right axle comparison logic, wireless trailer-to-cab data transmission, and in-cab driver alert software.',
+      uk: 'Відповідає за логіку порівняння пар коліс у кожному модулі, автономний запис журналу на карту пам’яті та пряму бездротову передачу в кабіну.',
+      en: 'Builds wheel-pair comparison logic inside each frame module, autonomous onboard memory logging, and direct wireless telemetry to the cab.',
     },
     email: 'nedovizt26@gmail.com',
     city: { uk: 'Львів', en: 'Lviv' },
@@ -123,12 +123,12 @@ export const TEAM_MEMBERS: TeamMember[] = [
     },
     initials: 'МІ',
     role: {
-      uk: 'Корпуси, кріплення й монтаж',
-      en: 'Mechanical Mounting & Enclosures',
+      uk: 'Корпуси, виносні датчики й монтаж',
+      en: 'Enclosures, Wheel Sensors & Mounting',
     },
     experience: {
-      uk: 'Розробляє герметичні корпуси для роботи біля ступиці, кріплення на осі тягача й причепа та процедуру встановлення.',
-      en: 'Designs sealed wheel-end enclosures, tractor and trailer axle mounts, and practical workshop installation workflows.',
+      uk: 'Розробляє герметичні корпуси для кріплення на рамі між осями, прокладання кабелів виносних датчиків біля ступиць та корпус кабінного приладу.',
+      en: 'Designs sealed frame enclosures mounted between axles, wheel-end sensor cabling near hubs, and the dashboard enclosure for the cab unit.',
     },
     email: 'matviyivk3@gmail.com',
     city: { uk: 'Львів', en: 'Lviv' },

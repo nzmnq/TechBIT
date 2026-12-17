@@ -100,7 +100,7 @@ export default function ContactEnPage() {
             <ContactActions locale="en" placement="en_contact_page" />
           </div>
           <p className="mt-4 text-xs text-[#5d6878]">
-            Pricing: Price on request, tailored to axle count and fleet configuration.
+            Pricing: Price on request, tailored to the number of 4-wheel modules and fleet configuration.
           </p>
         </section>
       </div>

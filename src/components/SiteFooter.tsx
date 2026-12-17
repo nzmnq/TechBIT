@@ -100,8 +100,8 @@ export function SiteFooter({ locale }: SiteFooterProps) {
             </ul>
             <p className="mt-4 text-xs text-[#9aa6b5]">
               {isUk
-                ? 'Ціна за запитом — залежить від кількості осей на зчіпці.'
-                : 'Price on request — depends on the axle configuration.'}
+                ? 'Ціна за запитом — залежить від кількості модулів (1 модуль = 4 колеса).'
+                : 'Price on request — depends on the number of 4-wheel modules.'}
             </p>
           </div>
         </div>

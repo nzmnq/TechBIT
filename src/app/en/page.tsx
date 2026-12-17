@@ -23,7 +23,7 @@ export default function EnHomePage() {
         <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-16 lg:py-20">
           <div className="max-w-3xl">
             <p className="inline-flex items-center gap-2 rounded-full border border-[#fed7aa] bg-[#fff2eb] px-3.5 py-1 text-xs font-semibold uppercase tracking-wide text-[#9a3412]">
-              {SITE_CONFIG.tagline.en} · 5 Axles · 24V
+              {SITE_CONFIG.tagline.en} · 1 Module = 4 Wheels · 12/24V
             </p>
 
             <h1 className="mt-5 text-3xl font-semibold leading-[1.16] tracking-tight text-[#141920] sm:text-4xl lg:text-[44px]">
@@ -31,7 +31,7 @@ export default function EnHomePage() {
             </h1>
 
             <p className="mt-5 text-lg leading-relaxed text-[#2d3642] sm:text-[19px]">
-              {SITE_CONFIG.canonicalDescription.en} Built for five-axle tractor-trailer combinations on 24V electrical systems with a wireless trailer link for frequent drop-and-hook operations.
+              {SITE_CONFIG.canonicalDescription.en} Only three units per tractor-trailer rig: one identical 4-wheel frame module on the tractor, one on the semi-trailer, and a compact 3.5-inch dashboard unit with a single SIM for the entire rig.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-3">
@@ -78,11 +78,11 @@ export default function EnHomePage() {
             </div>
             <div className="rounded-xl bg-[#f8f7f4] p-4">
               <p className="text-xs font-semibold uppercase tracking-wide text-[#9a3412]">
-                System coverage
+                Consolidated architecture
               </p>
-              <p className="mt-1 text-2xl font-semibold text-[#141920]">5 axles · 10 wheel ends</p>
+              <p className="mt-1 text-2xl font-semibold text-[#141920]">3 units · 8 wheels</p>
               <p className="mt-1 text-sm text-[#475261]">
-                Temperature and vibration sensing on every axle, left-vs-right comparison, wireless trailer link.
+                One 4-wheel frame module per vehicle, autonomous onboard logging, direct wireless link to one cab display.
               </p>
             </div>
           </div>
@@ -96,10 +96,10 @@ export default function EnHomePage() {
               id="en-overview-heading"
               className="text-2xl font-semibold tracking-tight text-[#141920] sm:text-3xl"
             >
-              Architecture built for real haulage fleets
+              Simpler hardware built for real haulage fleets
             </h2>
             <p className="mt-2.5 text-base text-[#475261]">
-              One sensor per axle measures both wheel ends. Comparing left against right highlights a dragging brake caliper or failing hub bearing without triggering alerts during normal symmetric downhill braking.
+              One sealed module mounted on the frame monitors four wheels (two pairs) via ruggedized wheel-end sensors—eliminating inter-axle wiring buses, separate trailer bridges, and multiple SIM cards.
             </p>
           </div>
           <Link
@@ -114,7 +114,7 @@ export default function EnHomePage() {
         <div className="mt-8">
           <TruckSchematicSvg
             locale="en"
-            caption="Five-axle schematic: two tractor axles and three trailer axles monitored continuously, linked wirelessly to the cab display."
+            caption="Base rig schematic: one 4-wheel frame module on the tractor, one on the semi-trailer, direct wireless link, and one 3.5-inch dashboard unit in the cab."
           />
         </div>
       </section>
@@ -130,7 +130,7 @@ export default function EnHomePage() {
                 Engineering team based in Lviv, Ukraine
               </h2>
               <p className="mt-2 text-base text-[#475261]">
-                {SITE_CONFIG.teamName} builds the electronics, signal comparison logic, and sealed wheel-end enclosures in-house.
+                {SITE_CONFIG.teamName} designs the four-wheel frame modules, the in-cab display unit, comparison algorithms, and enclosures in-house.
               </p>
             </div>
             <Link

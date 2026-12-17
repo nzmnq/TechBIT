@@ -8,7 +8,7 @@
 - **Статті:** MDX-файли у `src/content/articles/` із метаданими у frontmatter (5 стартових матеріалів).
 - **Мови:** українська в корені (`/` — `<html lang="uk">`) та англійська у `/en/` (`<html lang="en">`) із взаємними `hreflang` лише для двомовних пар.
 - **SEO та ШІ-пошук:** унікальні `title`, `description`, `canonical`, Open Graph (`public/og/`), серверний JSON-LD (`Organization`, `WebSite`, `Product`, `BreadcrumbList`, `FAQPage`, `Article`, `Person`), `sitemap.xml`, `robots.txt` (дозволено пошукові та ШІ-пошукові боти, заборонено навчальні) та `llms.txt`.
-- **Візуал:** семантична схема п’ятиосьової фури у форматі inline SVG із текстовими підписами (`src/components/TruckSchematicSvg.tsx`), без стоків і рендерів.
+- **Візуал:** семантична схема архітектури з двома чотириколісними рамними модулями (по 1 на тягач і причіп = 8 коліс) і кабінним приладом 3,5" у форматі inline SVG із текстовими підписами (`src/components/TruckSchematicSvg.tsx`), без стоків і рендерів.
 - **Аналітика:** без cookie (опціональний Cloudflare Web Analytics через `NEXT_PUBLIC_CF_BEACON_TOKEN` + події кліків по `tel:`, Viber і Telegram).
 
 ## Структура сторінок

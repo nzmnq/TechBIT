@@ -33,7 +33,7 @@ export default function UkHomePage() {
         <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-16 lg:py-20">
           <div className="max-w-3xl">
             <p className="inline-flex items-center gap-2 rounded-full border border-[#fed7aa] bg-[#fff2eb] px-3.5 py-1 text-xs font-semibold uppercase tracking-wide text-[#9a3412]">
-              {SITE_CONFIG.tagline.uk} · 5 осей · 24 В
+              {SITE_CONFIG.tagline.uk} · 1 модуль = 4 колеса · 12/24 В
             </p>
 
             <h1 className="mt-5 text-3xl font-semibold leading-[1.16] tracking-tight text-[#141920] sm:text-4xl lg:text-[44px]">
@@ -41,34 +41,34 @@ export default function UkHomePage() {
             </h1>
 
             <p className="mt-5 text-lg leading-relaxed text-[#2d3642] sm:text-[19px]">
-              {SITE_CONFIG.canonicalDescription.uk} Вона розрахована на п’ятиосьову зчіпку з бортовою мережею 24 В і передає дані з напівпричепа без додаткових дротів.
+              {SITE_CONFIG.canonicalDescription.uk} По одному модулю ставиться на раму тягача й причепа (до восьми коліс на зчіпці), без додаткових перекидних кабелів і без окремого шлюзу.
             </p>
 
             <div className="mt-8">
               <ContactActions locale="uk" placement="home_hero" />
               <p className="mt-3 text-sm text-[#5d6878]">
-                На зв’язку <strong className="font-semibold text-[#141920]">{SITE_CONFIG.contact.personName.uk}</strong> ({SITE_CONFIG.city.uk}) · Ціна за запитом, залежить від кількості осей.
+                На зв’язку <strong className="font-semibold text-[#141920]">{SITE_CONFIG.contact.personName.uk}</strong> ({SITE_CONFIG.city.uk}) · Ціна за запитом, залежить від кількості модулів.
               </p>
             </div>
           </div>
 
           <div className="mt-10 grid gap-4 border-t border-[#ece9e1] pt-8 sm:grid-cols-3">
             <div className="rounded-xl bg-[#f8f7f4] p-4">
-              <p className="text-sm font-semibold text-[#141920]">П’ять осей під наглядом</p>
+              <p className="text-sm font-semibold text-[#141920]">Один модуль на 4 колеса</p>
               <p className="mt-1 text-sm text-[#475261]">
-                Дві осі тягача та три осі напівпричепа контролюються безперервно під час руху.
+                Модуль кріпиться на рамі між осями й контролює дві пари коліс; біля ступиць — лише компактні виносні датчики.
               </p>
             </div>
             <div className="rounded-xl bg-[#f8f7f4] p-4">
-              <p className="text-sm font-semibold text-[#141920]">Ліве проти правого колеса</p>
+              <p className="text-sm font-semibold text-[#141920]">Ліве проти правого в парі</p>
               <p className="mt-1 text-sm text-[#475261]">
-                Порівняння обох сторін на одній осі допомагає бачити саме локальний перегрів.
+                Кожен модуль сам порівнює парні колеса й автономно веде журнал на вбудованій карті пам’яті.
               </p>
             </div>
             <div className="rounded-xl bg-[#f8f7f4] p-4">
-              <p className="text-sm font-semibold text-[#141920]">Причіп без зайвих кабелів</p>
+              <p className="text-sm font-semibold text-[#141920]">Один прилад у кабіні з 1 SIM</p>
               <p className="mt-1 text-sm text-[#475261]">
-                Бездротовий зв’язок працює, коли напівпричепи регулярно перечіплюють між тягачами.
+                Екран 3,5" із поворотною ручкою живиться від USB 5 В, приймає дані напряму без дротів і передає тривоги власнику.
               </p>
             </div>
           </div>
@@ -147,7 +147,7 @@ export default function UkHomePage() {
         </div>
       </section>
 
-      {/* 5. Як це працює: 3 кроки + схема фури у форматі SVG */}
+      {/* 5. Як це працює: 3 кроки + оновлена SVG-схема з модулями на 4 колеса */}
       <section aria-labelledby="how-it-works-heading" className="border-y border-[#e2dfd7] bg-white py-14 sm:py-16">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
@@ -159,7 +159,7 @@ export default function UkHomePage() {
                 Як працює система
               </h2>
               <p className="mt-2.5 text-base text-[#475261]">
-                Три зрозумілі кроки: вимірювання на кожній осі, порівняння лівого й правого колеса та миттєве попередження водія в кабіні.
+                Лише три блоки на весь автопоїзд: по одному модулю на рамі тягача й причепа та один прилад з екраном 3,5" у кабіні водія.
               </p>
             </div>
 
@@ -176,28 +176,28 @@ export default function UkHomePage() {
             <li className="rounded-2xl border border-[#e2dfd7] bg-[#f8f7f4] p-5">
               <p className="text-xs font-semibold uppercase tracking-wider text-[#c2410c]">Крок 1</p>
               <h3 className="mt-2 text-lg font-semibold text-[#141920]">
-                Датчик на кожній осі міряє обидва колеса
+                Один модуль на рамі контролює 4 колеса
               </h3>
               <p className="mt-2 text-[15px] leading-relaxed text-[#475261]">
-                На кожній із п’яти осей тягача та причепа стоїть датчик, який безперервно вимірює температуру й вібрацію лівого та правого колісного вузла.
+                До одного захищеного модуля на рамі тягача або причепа підключаються датчики температури й вібрації чотирьох коліс (двох пар). Усі складні вузли прибрані з балки осі в захищене місце.
               </p>
             </li>
             <li className="rounded-2xl border border-[#e2dfd7] bg-[#f8f7f4] p-5">
               <p className="text-xs font-semibold uppercase tracking-wider text-[#c2410c]">Крок 2</p>
               <h3 className="mt-2 text-lg font-semibold text-[#141920]">
-                Система порівнює ліве колесо з правим
+                Модуль сам порівнює пари коліс і пише журнал
               </h3>
               <p className="mt-2 text-[15px] leading-relaxed text-[#475261]">
-                Замість реагування на кожне звичайне гальмування на спуску система порівнює пару коліс на одній осі й виділяє перегрів конкретного колеса.
+                Кожен модуль самостійно порівнює ліве колесо з правим у межах кожної пари, вирізняючи локальний перегрів від звичайного гальмування на спуску, і фіксує дані на карту пам’яті.
               </p>
             </li>
             <li className="rounded-2xl border border-[#e2dfd7] bg-[#f8f7f4] p-5">
               <p className="text-xs font-semibold uppercase tracking-wider text-[#c2410c]">Крок 3</p>
               <h3 className="mt-2 text-lg font-semibold text-[#141920]">
-                Водій бачить попередження на екрані в кабіні
+                Прилад у кабіні попереджає водія й власника
               </h3>
               <p className="mt-2 text-[15px] leading-relaxed text-[#475261]">
-                Дані з причепа надходять без дротів. Якщо температура або вібрація виходять за норму, на екрані в кабіні одразу підсвічується потрібна вісь і сторона.
+                Обидва модулі без дротів передають стан на прилад із екраном 3,5" та звуковим сигналом. Натисканням поворотної ручки водій підтверджує тривогу, а прилад передає подію з координатами власнику.
               </p>
             </li>
           </ol>
@@ -205,7 +205,7 @@ export default function UkHomePage() {
           <div className="mt-8">
             <TruckSchematicSvg
               locale="uk"
-              caption="Схема п’ятиосьової зчіпки: датчики на двох осях тягача і трьох осях напівпричепа, бездротова передача даних і підсвічування перегрітого правого колеса 4-ї осі на екрані водія."
+              caption="Схема базової зчіпки: один модуль на рамі тягача (4 колеса), один модуль на рамі причепа (4 колеса двох робочих осей), прямий бездротовий зв’язок і прилад 3,5&quot; у кабіні водія."
             />
           </div>
         </div>
@@ -219,10 +219,10 @@ export default function UkHomePage() {
               id="whats-in-kit-heading"
               className="text-2xl font-semibold tracking-tight text-[#141920] sm:text-3xl"
             >
-              Що входить у комплект на п’ять осей
+              Що входить у комплект на зчіпку
             </h2>
             <p className="mt-2.5 text-base text-[#475261]">
-              Базовий набір для двовісного тягача з тривісним напівпричепом. Конфігурацію під іншу кількість осей підбираємо індивідуально.
+              Базовий набір складається з двох рамних модулів (8 коліс під контролем) і одного приладу в кабіну. За потреби комплектуємо окремо під тягач, додаткові причепи або нестандартну кількість осей.
             </p>
           </div>
           <p className="inline-flex self-start rounded-lg border border-[#fed7aa] bg-[#fff2eb] px-3.5 py-2 text-sm font-semibold text-[#9a3412] sm:self-auto">
@@ -233,25 +233,25 @@ export default function UkHomePage() {
         <div className="mt-8 grid gap-5 md:grid-cols-3">
           <article className="surface-card rounded-2xl p-5">
             <AxleSensorIllustration locale="uk" />
-            <h3 className="mt-4 text-lg font-semibold text-[#141920]">Датчики на п’ять осей</h3>
+            <h3 className="mt-4 text-lg font-semibold text-[#141920]">Рамні модулі на 4 колеса</h3>
             <p className="mt-2 text-[15px] leading-relaxed text-[#475261]">
-              Герметичні вузли на кожну вісь тягача та причепа, які міряють температуру й вібрацію лівого і правого колеса в робочих умовах траси.
+              Один герметичний модуль на тягач і один на причіп (живлення 12/24 В). Кожен модуль обслуговує дві пари коліс через виносні датчики температури й вібрації та має власну карту пам’яті.
             </p>
           </article>
 
           <article className="surface-card rounded-2xl p-5">
             <CabScreenIllustration locale="uk" />
-            <h3 className="mt-4 text-lg font-semibold text-[#141920]">Екран у кабіну водія</h3>
+            <h3 className="mt-4 text-lg font-semibold text-[#141920]">Прилад у кабіну з екраном 3,5&quot;</h3>
             <p className="mt-2 text-[15px] leading-relaxed text-[#475261]">
-              Компактний екран, який живиться від бортової мережі 24 В і показує зрозуміле попередження: яка саме вісь і яке колесо вимагає огляду.
+              Компактний прилад на торпедо з екраном, поворотною ручкою (підтвердження «почув», вибір причепа, яскравість), звуковим сигналом і живленням від звичайного USB 5 В.
             </p>
           </article>
 
           <article className="surface-card rounded-2xl p-5">
             <WirelessBridgeIllustration locale="uk" />
-            <h3 className="mt-4 text-lg font-semibold text-[#141920]">Бездротовий зв’язок із причепом</h3>
+            <h3 className="mt-4 text-lg font-semibold text-[#141920]">Прямий зв’язок і одна SIM у кабіні</h3>
             <p className="mt-2 text-[15px] leading-relaxed text-[#475261]">
-              Модуль передачі даних із напівпричепа на тягач без додаткової розетки або кабелю — причіп можна перечіплювати без перепідключення.
+              Модулі тягача й причепа зв’язуються з кабіною напряму без кабелів на зчіпці. Для передачі тривог і координат власнику потрібна лише одна SIM-картка в кабінному приладі.
             </p>
           </article>
         </div>
@@ -336,7 +336,7 @@ export default function UkHomePage() {
               Хто стоїть за системою
             </h2>
             <p className="mt-2.5 text-base text-[#475261]">
-              Команда {SITE_CONFIG.teamName} зі Львова. Проєктуємо електроніку, алгоритми аналізу та корпуси самі й напряму відповідаємо за систему перед перевізниками.
+              Команда {SITE_CONFIG.teamName} зі Львова. Проєктуємо рамні модулі, прилад для кабіни, алгоритми аналізу та корпуси самі й напряму відповідаємо за систему перед перевізниками.
             </p>
           </div>
           <Link
@@ -355,7 +355,7 @@ export default function UkHomePage() {
         </div>
       </section>
 
-      {/* 9. Часті питання (4–5 питань + посилання на повний список) */}
+      {/* 9. Часті питання (5 питань + посилання на повний список) */}
       <section aria-labelledby="faq-preview-heading" className="border-t border-[#e2dfd7] bg-white py-14 sm:py-16">
         <div className="mx-auto max-w-4xl px-4 sm:px-6">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
@@ -367,7 +367,7 @@ export default function UkHomePage() {
                 Питання, які ставлять найчастіше
               </h2>
               <p className="mt-2 text-base text-[#475261]">
-                Коротко про спуски, перечіплювання причепа, живлення 24 В і встановлення.
+                Коротко про кількість модулів, спуски, перечіплювання причепа, живлення 12/24 В і роботу без зв’язку.
               </p>
             </div>
             <Link
@@ -399,7 +399,7 @@ export default function UkHomePage() {
               Обговорити систему для вашого автопарку
             </h2>
             <p className="mt-3 text-base leading-relaxed text-[#cbd5e1]">
-              Подзвоніть або напишіть у Viber чи Telegram. Відповідає <strong className="font-semibold text-white">{SITE_CONFIG.contact.personName.uk}</strong> ({SITE_CONFIG.city.uk}). Підкажемо по комплектації на вашу кількість осей і назвемо вартість після розмови.
+              Подзвоніть або напишіть у Viber чи Telegram. Відповідає <strong className="font-semibold text-white">{SITE_CONFIG.contact.personName.uk}</strong> ({SITE_CONFIG.city.uk}). Підкажемо по кількості модулів під ваші тягачі й причепи та назвемо вартість після розмови.
             </p>
           </div>
 

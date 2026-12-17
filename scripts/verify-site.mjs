@@ -26,8 +26,8 @@ const EXPECTED_ROUTES = [
 
 const FORBIDDEN_PATTERNS = [
   { label: 'ESP32 chip name', regex: /esp32/i },
-  { label: 'ESP-NOW protocol', regex: /esp-now/i },
-  { label: 'PSRAM/J1939/LoRa internals', regex: /\b(psram|j1939|lora)\b/i },
+  { label: 'ESP-NOW / BLE Coded PHY protocol', regex: /(esp-now|coded phy|\bble\b)/i },
+  { label: 'Hardware IC / bus internals', regex: /\b(psram|j1939|lora|pcm1808|mcp6022|ads1118|a7670|msp3525|sdmmc|mosfet|jlcpcb)\b/i },
   { label: 'GitHub link', regex: /github\.com/i },
   { label: 'студент / курсова / університет / акселератор', regex: /(студент|курсов|університет|акселератор)/i },
   { label: 'запобігає / запобігання / захищає', regex: /(запобіга|захищає)/i },

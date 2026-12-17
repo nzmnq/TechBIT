@@ -133,7 +133,7 @@ export default function MarketEnPage() {
             Target customer segment
           </h2>
           <p className="mt-2.5 text-[15.5px] leading-relaxed text-[#475261]">
-            Our primary focus is small and mid-sized freight carriers operating 5–20 heavy trucks with semi-trailers—fleets where the owner is personally involved in maintenance, feels every unscheduled breakdown immediately in cash flow, and needs a straightforward system that works across swapped trailers on 24V electrical infrastructure.
+            Our primary focus is small and mid-sized freight carriers operating 5–20 heavy trucks with semi-trailers—fleets where the owner is personally involved in maintenance, feels every unscheduled breakdown immediately in cash flow, and needs a cost-effective three-unit architecture (one 4-wheel module per vehicle plus a single USB-powered cab unit with one SIM) that handles frequent trailer swaps on 12/24V vehicles.
           </p>
           <div className="mt-4">
             <Link

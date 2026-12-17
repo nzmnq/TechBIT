@@ -10,9 +10,9 @@ import { ArrowRightIcon } from '@/components/Icons';
 export const metadata = buildMetadata({
   locale: 'en',
   path: '/en/how-it-works/',
-  title: `How ${SITE_CONFIG.productName.en} works — five-axle wheel & brake monitoring`,
+  title: `How ${SITE_CONFIG.productName.en} works — 4-wheel frame module & in-cab display`,
   description:
-    'Operating principle of Osovyk by TechBIT: axle-level temperature and vibration measurement, left-vs-right comparison, wireless trailer connection, and in-cab driver alerts.',
+    'Operating principle of Osovyk by TechBIT: one sealed frame module per vehicle monitoring four wheels (two pairs), direct wireless link, and a 3.5-inch dashboard unit with a single SIM.',
 });
 
 const BREADCRUMBS = [
@@ -31,13 +31,13 @@ export default function HowItWorksEnPage() {
 
         <header className="max-w-3xl">
           <p className="text-xs font-semibold uppercase tracking-wider text-[#c2410c]">
-            Operating principle · 5 Axles
+            Operating principle · 1 Module = 4 Wheels
           </p>
           <h1 className="mt-2 text-3xl font-semibold leading-tight tracking-tight text-[#141920] sm:text-4xl">
             How {SITE_CONFIG.productName.en} monitors wheels and brakes on trucks and trailers
           </h1>
           <p className="mt-4 text-lg leading-relaxed text-[#475261]">
-            {SITE_CONFIG.canonicalDescription.en}
+            {SITE_CONFIG.canonicalDescription.en} Instead of placing separate electronics boxes on every axle plus a bridge module on the trailer, the entire tractor-trailer combination runs on just three units.
           </p>
         </header>
 
@@ -48,28 +48,28 @@ export default function HowItWorksEnPage() {
         <div className="mt-10 space-y-6">
           <section className="surface-card rounded-2xl p-6 sm:p-8">
             <h2 className="text-xl font-semibold text-[#141920]">
-              1. Continuous temperature and vibration measurement on every axle
+              1. One frame-mounted module handles four wheels (two pairs)
             </h2>
             <p className="mt-2.5 text-[15.5px] leading-relaxed text-[#475261]">
-              Each of the five axles (two on the tractor and three on the semi-trailer) carries a sealed sensing unit that tracks both left and right wheel ends while the vehicle is moving. Combining temperature with vibration captures both thermal drag from a sticking brake caliper and mechanical degradation in a wheel hub bearing.
+              A single sealed module mounts on the vehicle chassis between two axles on 12/24V power, while ruggedized wheel-end sensors route directly to all four wheel hubs. The exact same module fits both the tractor (4 wheels) and the semi-trailer (4 wheels across two working axles, leaving lift axles unencumbered). Each module evaluates its own wheel pairs and writes continuous logs to an onboard memory card.
             </p>
           </section>
 
           <section className="surface-card rounded-2xl p-6 sm:p-8">
             <h2 className="text-xl font-semibold text-[#141920]">
-              2. Left-versus-right comparison on the same axle
+              2. Left-versus-right comparison within each wheel pair
             </h2>
             <p className="mt-2.5 text-[15.5px] leading-relaxed text-[#475261]">
-              Absolute wheel-end temperatures shift with ambient weather, payload, and road grade. Because both sides of an axle experience the same driving conditions, comparing the left wheel to the right wheel is designed so prolonged symmetric braking on long descents should not trigger false alerts, while asymmetric heat or vibration on a single wheel end stands out clearly.
+              Absolute wheel-end temperatures fluctuate with ambient weather, payload, and road grade. Because both sides of an axle share the same road and braking profile, comparing left against right is designed so prolonged symmetric braking on descents should not cause false alarms—while a single sticking caliper or failing hub bearing stands out clearly in both temperature and vibration.
             </p>
           </section>
 
           <section className="surface-card rounded-2xl p-6 sm:p-8">
             <h2 className="text-xl font-semibold text-[#141920]">
-              3. Wireless trailer link and clear in-cab warning
+              3. Direct wireless link to a 3.5-inch dashboard unit (1 SIM per rig)
             </h2>
             <p className="mt-2.5 text-[15.5px] leading-relaxed text-[#475261]">
-              Data from the three semi-trailer axles travels wirelessly to the cab display without extra jumper cables between tractor and trailer. When an anomaly is detected, the driver sees which exact axle and side requires inspection, and the event is logged for workshop review.
+              Both frame modules transmit wheel status and immediate alerts directly over a long-range wireless link to one compact dashboard unit powered by a standard 5V USB charger—zero extra cables across the hitch. The driver sees all eight wheels on a non-touch 3.5-inch screen, silences audio alerts with a physical push-knob, and selects the attached trailer when swapping trailers. One cellular SIM and location receiver inside the cab unit forward alerts, link-loss events, and coordinates to the fleet owner, queuing events automatically whenever coverage drops.
             </p>
           </section>
 
@@ -78,7 +78,7 @@ export default function HowItWorksEnPage() {
               Clear boundaries: what the system does not do
             </h2>
             <p className="mt-2.5 text-[15.5px] leading-relaxed text-[#2d3642]">
-              {SITE_CONFIG.productName.en} measures wheel-end temperature and vibration and alerts the driver. It does not replace scheduled brake and hub maintenance, does not measure tire air pressure, and does not intervene in braking controls. Stopping safely to inspect the wheel always remains the driver’s decision.
+              {SITE_CONFIG.productName.en} measures wheel-end temperature and vibration and alerts the driver and owner. It does not replace scheduled brake and hub maintenance, does not measure tire air pressure, and does not intervene in braking controls. If an equipped trailer is pulled by a tractor without a cab display unit, events are logged locally to the trailer module’s memory card rather than sent online.
             </p>
           </section>
         </div>
