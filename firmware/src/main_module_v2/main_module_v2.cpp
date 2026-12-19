@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "Ads1118Driver.h"
+#include "AesCcm128.h"
 #include "BlackBoxBuffer.h"
 #include "BleLrRadioV2.h"
 #include "Pcm1808DualI2s.h"
@@ -22,10 +23,11 @@
 // Matched 1:1 to `hardware/v2/kicad/main_module_v2`:
 //   - Vibration   : 2x MCP6022 + 2x PCM1808 (synchronized dual I2S @ 32 kHz -> 10.67 kHz DSP)
 //   - Temperature : 4x Type-K thermocouples + 2x ADS1118 (SPI Mode 1, polled BETWEEN I2S windows)
-//   - Rules / ML  : Shared audited TechBitRules::RuleEngine (Auto-Baseline, kurtosis, HF, ΔT, silent)
+//   - Rules / ML  : Shared audited TechBitRules::RuleEngine (Auto-Baseline, kurtosis, HF, dT, silent)
 //   - Storage     : SDMMC 1-bit microSD with Q101 MOSFET switch (GPIO47) + full ML CSV
-//   - Telemetry   : Connectionless Bluetooth 5.0 Long Range (Coded PHY) -> cab_unit_v2
-//                   (every 5 s in GREEN, immediately + every 1 s during YELLOW/RED)
+//   - Telemetry   : Bidirectional BLE 5.0 Long Range (Coded PHY, Protocol v3, AES-128-CCM):
+//                   - TX `ModulePacketV3` (90 B, alarmId, axle layout, 4 wheels) every 5 s / 1 s alarm
+//                   - RX `CabPacketV3` (46 B, UTC clock from any fleet cab; speed + ACK from own cab)
 //   - Power Guard : VIN_SENSE (GPIO1), PFAIL_N (GPIO7), KL15_N (GPIO21), USB-only I2S safety
 // ============================================================================
 
@@ -40,21 +42,48 @@ rules::RuleEngine      g_rules;
 rules::BlackBoxBuffer  g_blackBox;
 SdMmcLoggerV2          g_sd;
 blelr2::BleLrRadioV2   g_ble;
+blelr2::ReplayGuardV3  g_replayGuard;
 Preferences            g_prefs;
 
 uint32_t               g_moduleId24     = 0;
 char                   g_deviceId[16]   = "M2_000000";
 blelr2::ModuleRole     g_role           = blelr2::ROLE_TRACTOR;
 char                   g_assetId[8]     = "TR_001";
+uint8_t                g_axleTotalCount = 2; // Tractor default: 2 axles (1, 2); Trailer default: 3 axles (1, 3)
+uint8_t                g_axle1Num       = 1;
+uint8_t                g_axle2Num       = 2;
+
 uint32_t               g_bootId         = 0;
 uint32_t               g_eventSeq       = 0;
-uint16_t               g_bleSeq         = 0;
+uint32_t               g_bleSeq         = 0;
 uint8_t                g_txSeq          = 0;
 uint32_t               g_lineSeq        = 0;
 bool                   g_serialJson     = true;
-bool                   g_clockSet       = false;
-uint32_t               g_clockBaseEpoch = 0;
-uint32_t               g_clockBaseMs    = 0;
+
+// Fleet AES-128-CCM key (write-only via CLI / provisioning, never printed in cleartext)
+uint8_t                g_fleetKey[crypto::kKeyLen] = {};
+bool                   g_fleetKeySet               = false;
+
+// Monotonic per-alarm ID tracking (0 = GREEN)
+uint16_t               g_nextAlarmId    = 0;
+uint16_t               g_activeAlarmId  = 0;
+uint8_t                g_prevAlarmSev   = rules::SEV_GREEN;
+char                   g_prevAlarmWheel[8] = "OK";
+
+// Clock & CAB link state (synced from authenticated CabPacketV3)
+bool                   g_clockSet        = false;
+bool                   g_clockFromCab    = false;
+uint32_t               g_clockBaseEpoch  = 0;
+uint32_t               g_clockBaseMs     = 0;
+uint32_t               g_pairedCabId24   = 0;
+uint32_t               g_lastPairedCabMs = 0;
+int8_t                 g_pairedCabRssi   = 0;
+float                  g_cabSpeedKmh     = 0.0f;
+bool                   g_cabSpeedValid   = false;
+bool                   g_cabMoving       = false;
+uint16_t               g_cabAckAlarmId   = 0;
+uint32_t               g_cabRxAccepted   = 0;
+uint32_t               g_cabRxRejected   = 0;
 
 // Power supervision state
 float                  g_vinV           = 0.0f;
@@ -85,9 +114,10 @@ char                   g_cmdBuf[256];
 size_t                 g_cmdLen         = 0;
 
 // Sensitivity conversion: mV RMS at PCM1808 input -> mm/s vibration proxy (adjustable after bench calibration)
-static constexpr float kMvToMmS         = 0.015f;
-static constexpr uint32_t kBleNormalPeriodMs = 5000U; // Spec 17.5: 5 s normal
-static constexpr uint32_t kBleAlarmPeriodMs  = 1000U; // Spec 17.5: immediate + 1 s on alarm
+static constexpr float    kMvToMmS           = 0.015f;
+static constexpr uint32_t kBleNormalPeriodMs = 5000U;  // Spec 17.5: 5 s normal
+static constexpr uint32_t kBleAlarmPeriodMs  = 1000U;  // Spec 17.5: immediate + 1 s on alarm
+static constexpr uint32_t kCabSpeedTimeoutMs = 15000U; // Expire CAB speed if cab silent > 15 s
 
 uint32_t currentUtcEpoch(uint32_t nowMs) {
     if (g_clockSet) {
@@ -115,17 +145,39 @@ float sampleVinVolts() {
     return adcV / pins_v2::kVinDividerRatio;
 }
 
+rules::WheelSlot axleNumToSlot(blelr2::ModuleRole role, uint8_t axleNum) {
+    if (role == blelr2::ROLE_TRAILER) {
+        if (axleNum == 1U) return rules::SLOT_TRAILER_A1;
+        if (axleNum == 2U) return rules::SLOT_TRAILER_A2;
+        if (axleNum == 3U) return rules::SLOT_TRAILER_A3;
+        return rules::SLOT_TRAILER_A1;
+    }
+    return (axleNum == 2U) ? rules::SLOT_TRACTOR_A2 : rules::SLOT_TRACTOR_A1;
+}
+
 void assignModuleAxleSlots() {
     const uint32_t axle1Id = (g_moduleId24 & 0xFFFFFEU) | 0U;
     const uint32_t axle2Id = (g_moduleId24 & 0xFFFFFEU) | 1U;
     if (g_role == blelr2::ROLE_TRAILER) {
         g_rules.setAssetIds("", g_assetId);
-        g_rules.assignNodeSlot(axle1Id, rules::SLOT_TRAILER_A1, rules::SIDE_BOTH);
-        g_rules.assignNodeSlot(axle2Id, rules::SLOT_TRAILER_A2, rules::SIDE_BOTH);
     } else {
         g_rules.setAssetIds(g_assetId, "");
-        g_rules.assignNodeSlot(axle1Id, rules::SLOT_TRACTOR_A1, rules::SIDE_BOTH);
-        g_rules.assignNodeSlot(axle2Id, rules::SLOT_TRACTOR_A2, rules::SIDE_BOTH);
+    }
+    g_rules.assignNodeSlot(axle1Id, axleNumToSlot(g_role, g_axle1Num), rules::SIDE_BOTH);
+    if (g_axle2Num > 0U) {
+        g_rules.assignNodeSlot(axle2Id, axleNumToSlot(g_role, g_axle2Num), rules::SIDE_BOTH);
+    }
+}
+
+void applyDefaultAxlesForRole(blelr2::ModuleRole role) {
+    if (role == blelr2::ROLE_TRAILER) {
+        g_axleTotalCount = 3U;
+        g_axle1Num       = 1U;
+        g_axle2Num       = 3U; // Standard 3-axle trailer: sensors on axles 1 and 3
+    } else {
+        g_axleTotalCount = 2U;
+        g_axle1Num       = 1U;
+        g_axle2Num       = 2U;
     }
 }
 
@@ -134,6 +186,28 @@ void loadStateFromNvs() {
     g_role = (g_prefs.getUChar("role", 0) == 1) ? blelr2::ROLE_TRAILER : blelr2::ROLE_TRACTOR;
     String asset = g_prefs.getString("asset", g_role == blelr2::ROLE_TRAILER ? "TL_001" : "TR_001");
     std::snprintf(g_assetId, sizeof(g_assetId), "%.7s", asset.c_str());
+
+    const uint8_t defTot = (g_role == blelr2::ROLE_TRAILER) ? 3U : 2U;
+    const uint8_t defA1  = 1U;
+    const uint8_t defA2  = (g_role == blelr2::ROLE_TRAILER) ? 3U : 2U;
+    g_axleTotalCount = g_prefs.getUChar("ax_tot", defTot);
+    g_axle1Num       = g_prefs.getUChar("ax_1", defA1);
+    g_axle2Num       = g_prefs.getUChar("ax_2", defA2);
+    if (g_axleTotalCount < 1U || g_axleTotalCount > 4U ||
+        g_axle1Num < 1U || g_axle1Num > g_axleTotalCount ||
+        g_axle2Num > g_axleTotalCount) {
+        applyDefaultAxlesForRole(g_role);
+    }
+
+    if (g_prefs.getBytesLength("fkey") == crypto::kKeyLen &&
+        g_prefs.getBytes("fkey", g_fleetKey, crypto::kKeyLen) == crypto::kKeyLen) {
+        g_fleetKeySet = true;
+    } else {
+        std::memset(g_fleetKey, 0, sizeof(g_fleetKey));
+        g_fleetKeySet = false;
+    }
+
+    g_nextAlarmId = g_prefs.getUShort("alm_id", 0U);
 
     rules::RuleConfig& cfg = g_rules.config();
     cfg.vehicleClass        = (g_prefs.getUChar("veh_cls", static_cast<uint8_t>(cfg.vehicleClass)) == 1)
@@ -157,6 +231,7 @@ void loadStateFromNvs() {
     cfg.shadowModeEnabled   = g_prefs.getBool("shadow", cfg.shadowModeEnabled);
     cfg.configVersion       = g_prefs.getUInt("cfg_ver", 1);
 
+    // Spec 5.3: increment & commit bootCount BEFORE transmitting any AES-CCM packet!
     g_bootId = g_prefs.getUInt("boot_n", 0) + 1U;
     g_prefs.putUInt("boot_n", g_bootId);
     g_prefs.end();
@@ -169,6 +244,9 @@ void saveConfigToNvs() {
     g_prefs.begin("tb_m2", false);
     g_prefs.putUChar("role", static_cast<uint8_t>(g_role));
     g_prefs.putString("asset", g_assetId);
+    g_prefs.putUChar("ax_tot", g_axleTotalCount);
+    g_prefs.putUChar("ax_1", g_axle1Num);
+    g_prefs.putUChar("ax_2", g_axle2Num);
     g_prefs.putUChar("veh_cls", static_cast<uint8_t>(cfg.vehicleClass));
     g_prefs.putFloat("t_warn", cfg.tempWarnC);
     g_prefs.putFloat("t_crit", cfg.tempCritC);
@@ -188,6 +266,45 @@ void saveConfigToNvs() {
     g_prefs.putBool("shadow", cfg.shadowModeEnabled);
     g_prefs.putUInt("cfg_ver", cfg.configVersion);
     g_prefs.end();
+}
+
+void saveFleetKeyToNvs() {
+    g_prefs.begin("tb_m2", false);
+    if (g_fleetKeySet) {
+        g_prefs.putBytes("fkey", g_fleetKey, crypto::kKeyLen);
+    } else {
+        g_prefs.remove("fkey");
+    }
+    g_prefs.end();
+}
+
+void persistNextAlarmId() {
+    g_prefs.begin("tb_m2", false);
+    g_prefs.putUShort("alm_id", g_nextAlarmId);
+    g_prefs.end();
+}
+
+void updateActiveAlarmId() {
+    const auto& ind = g_rules.indicator();
+    const uint8_t curSev = static_cast<uint8_t>(ind.driverSeverity);
+    if (curSev < rules::SEV_YELLOW) {
+        g_activeAlarmId = 0U;
+        g_prevAlarmSev  = rules::SEV_GREEN;
+        std::snprintf(g_prevAlarmWheel, sizeof(g_prevAlarmWheel), "OK");
+        return;
+    }
+
+    const bool escalated = (g_prevAlarmSev < rules::SEV_YELLOW) ||
+                           (curSev > g_prevAlarmSev) ||
+                           (std::strcmp(ind.wheelCode, g_prevAlarmWheel) != 0);
+    if (escalated) {
+        ++g_nextAlarmId;
+        if (g_nextAlarmId == 0U) g_nextAlarmId = 1U; // Reserve 0 for "no alarm"
+        g_activeAlarmId = g_nextAlarmId;
+        persistNextAlarmId();
+    }
+    g_prevAlarmSev = curSev;
+    std::snprintf(g_prevAlarmWheel, sizeof(g_prevAlarmWheel), "%.7s", ind.wheelCode);
 }
 
 void resetAccumulators() {
@@ -211,7 +328,7 @@ can2::AxleTelemetry buildAxleTelemetry(uint8_t axleIdx, float invN) {
     const int r = axleIdx * 2 + 1;
 
     can2::AxleTelemetry t{};
-    t.nodeId = (g_moduleId24 & 0xFFFFFEU) | (axleIdx & 1U);
+    t.nodeId     = (g_moduleId24 & 0xFFFFFEU) | (axleIdx & 1U);
     t.tempLeftC  = g_temps.tempC[l];
     t.tempRightC = g_temps.tempC[r];
 
@@ -239,7 +356,7 @@ can2::AxleTelemetry buildAxleTelemetry(uint8_t axleIdx, float invN) {
     t.seq = g_txSeq;
 
     uint8_t flags = 0;
-    if (!g_temps.openCircuit[l]) flags |= can2::FLAG_LEFT_OK; else flags |= can2::FLAG_LEFT_OPEN;
+    if (!g_temps.openCircuit[l]) flags |= can2::FLAG_LEFT_OK;  else flags |= can2::FLAG_LEFT_OPEN;
     if (!g_temps.openCircuit[r]) flags |= can2::FLAG_RIGHT_OK; else flags |= can2::FLAG_RIGHT_OPEN;
     if (g_clip[l]) flags |= can2::FLAG_LEFT_CLIP;
     if (g_clip[r]) flags |= can2::FLAG_RIGHT_CLIP;
@@ -247,18 +364,27 @@ can2::AxleTelemetry buildAxleTelemetry(uint8_t axleIdx, float invN) {
     return t;
 }
 
-blelr2::TelemetryPacketV2 buildBlePacket(uint32_t nowMs) {
-    blelr2::TelemetryPacketV2 pkt{};
-    pkt.role           = static_cast<uint8_t>(g_role);
-    pkt.moduleId24     = g_moduleId24;
-    std::snprintf(pkt.assetId, sizeof(pkt.assetId), "%s", g_assetId);
-    pkt.seq            = ++g_bleSeq;
-    pkt.driverSeverity = static_cast<uint8_t>(g_rules.indicator().driverSeverity);
-    std::snprintf(pkt.wheelCode, sizeof(pkt.wheelCode), "%.5s", g_rules.indicator().wheelCode);
+bool buildAndSealModulePacketV3(uint32_t nowMs, uint8_t outWire[blelr2::kModuleWireSizeV3]) {
+    if (!g_fleetKeySet) return false;
 
-    const float clampedVin = std::max(0.0f, std::min(25.5f, g_vinV));
-    pkt.vinDeciV   = static_cast<uint8_t>(clampedVin * 10.0f + 0.5f);
-    pkt.uptimeSec  = nowMs / 1000U;
+    blelr2::PacketHeaderV3 hdr{};
+    hdr.senderId24 = g_moduleId24;
+    hdr.bootCount  = g_bootId;
+    hdr.seq        = ++g_bleSeq;
+
+    blelr2::ModulePayloadV3 body{};
+    body.role           = static_cast<uint8_t>(g_role);
+    std::snprintf(body.assetId, sizeof(body.assetId), "%s", g_assetId);
+    body.driverSeverity = static_cast<uint8_t>(g_rules.indicator().driverSeverity);
+    body.alarmId        = g_activeAlarmId;
+    std::snprintf(body.wheelCode, sizeof(body.wheelCode), "%.5s", g_rules.indicator().wheelCode);
+    body.axleTotalCount = g_axleTotalCount;
+    body.axle1Num       = g_axle1Num;
+    body.axle2Num       = g_axle2Num;
+
+    const float clampedVin = std::max(0.0f, std::min(600.0f, g_vinV));
+    body.vinDeciV  = static_cast<uint16_t>(clampedVin * 10.0f + 0.5f);
+    body.uptimeSec = nowMs / 1000U;
 
     uint8_t mFlags = 0;
     if (g_sd.isMounted()) mFlags |= blelr2::MOD_FLAG_SD_MOUNTED;
@@ -266,7 +392,9 @@ blelr2::TelemetryPacketV2 buildBlePacket(uint32_t nowMs) {
     if (g_usbOnly)        mFlags |= blelr2::MOD_FLAG_USB_ONLY;
     if (g_kl15On)         mFlags |= blelr2::MOD_FLAG_KL15_ON;
     if (g_rules.config().vehicleClass == rules::VEHICLE_TRUCK) mFlags |= blelr2::MOD_FLAG_TRUCK_CLASS;
-    pkt.moduleFlags = mFlags;
+    if (g_clockFromCab)   mFlags |= blelr2::MOD_FLAG_CAB_CLOCK_SYNC;
+    if (g_cabSpeedValid)  mFlags |= blelr2::MOD_FLAG_CAB_SPEED_OK;
+    body.moduleFlags = mFlags;
 
     // Locate tracked Axle 1 & Axle 2 nodes
     const uint32_t id1 = (g_moduleId24 & 0xFFFFFEU) | 0U;
@@ -311,21 +439,72 @@ blelr2::TelemetryPacketV2 buildBlePacket(uint32_t nowMs) {
         w.wheelFlags = wf;
     };
 
-    packWheel(ax1, false, pkt.wheels[0]);
-    packWheel(ax1, true,  pkt.wheels[1]);
-    packWheel(ax2, false, pkt.wheels[2]);
-    packWheel(ax2, true,  pkt.wheels[3]);
+    packWheel(ax1, false, body.wheels[0]);
+    packWheel(ax1, true,  body.wheels[1]);
+    if (g_axle2Num > 0U) {
+        packWheel(ax2, false, body.wheels[2]);
+        packWheel(ax2, true,  body.wheels[3]);
+    }
 
-    // Reason code from the alarming axle (or Axle 1 if normal)
     const rules::TrackedAxleNode* reasonSrc = ax1;
     if (ax2 && (ax2->redLatched || (ax2->yellowLatched && (!ax1 || !ax1->redLatched)))) {
         reasonSrc = ax2;
     }
-    pkt.reasonCode = static_cast<uint8_t>(
+    body.reasonCode = static_cast<uint8_t>(
         blelr2::encodeReasonCode(reasonSrc ? reasonSrc->lastReason : "NORMAL"));
 
-    blelr2::finalizePacket(pkt);
-    return pkt;
+    return blelr2::sealModulePacketV3(hdr, body, g_fleetKey, outWire);
+}
+
+void processIncomingCabPackets(uint32_t nowMs) {
+    blelr2::ReceivedRawFrameV2 raw{};
+    while (g_ble.pollRawFrame(raw)) {
+        if (!g_fleetKeySet) {
+            ++g_cabRxRejected;
+            continue;
+        }
+        blelr2::PacketHeaderV3 hdr{};
+        blelr2::CabPayloadV3 body{};
+        if (!blelr2::openCabPacketV3(raw.data, raw.len, g_fleetKey, hdr, body)) {
+            ++g_cabRxRejected;
+            continue;
+        }
+        if (!g_replayGuard.accept(hdr.type, hdr.senderId24, hdr.bootCount, hdr.seq)) {
+            ++g_cabRxRejected;
+            continue;
+        }
+        ++g_cabRxAccepted;
+
+        // Spec 5.3: Take UTC time from ANY authenticated fleet cab with gnssQuality >= 1
+        if (body.gnssQuality >= 1U && body.utcSec >= 1700000000UL) {
+            g_clockSet       = true;
+            g_clockFromCab   = true;
+            g_clockBaseEpoch = body.utcSec;
+            g_clockBaseMs    = raw.rxMs;
+        }
+
+        // Spec 5.3: Take speed & ACK ONLY from a cab that names us in tractorId24 or trailerId24
+        const bool isOurTractor = (body.tractorId24 != 0U && body.tractorId24 == g_moduleId24);
+        const bool isOurTrailer = (body.trailerId24 != 0U && body.trailerId24 == g_moduleId24);
+        if (isOurTractor || isOurTrailer) {
+            g_pairedCabId24   = hdr.senderId24;
+            g_lastPairedCabMs = raw.rxMs;
+            g_pairedCabRssi   = raw.rssi;
+            g_cabMoving       = (body.flags & blelr2::CAB_FLAG_MOVING) != 0U;
+            if (body.speedKmhX10 != blelr2::kSpeedUnknown) {
+                g_cabSpeedKmh   = static_cast<float>(body.speedKmhX10) * 0.1f;
+                g_cabSpeedValid = true;
+            } else {
+                g_cabSpeedValid = false;
+            }
+            g_cabAckAlarmId = isOurTractor ? body.ackTractorAlarmId : body.ackTrailerAlarmId;
+        }
+    }
+
+    if (g_cabSpeedValid && (nowMs - g_lastPairedCabMs > kCabSpeedTimeoutMs)) {
+        g_cabSpeedValid = false;
+        g_cabMoving     = false;
+    }
 }
 
 void saveBlackBoxEvent(const rules::BurstTriggerEvent& trig, uint32_t nowMs) {
@@ -350,8 +529,9 @@ void saveBlackBoxEvent(const rules::BurstTriggerEvent& trig, uint32_t nowMs) {
         tsUtc, uuid, sevStr, trig.triggerNodeId, trig.reason, sums, cnt);
 
     g_sd.saveAnomalyBurst(g_eventSeq, trig.wheelCode, sevStr, jsonBuf);
-    Serial.printf("\n[M2 BLACK BOX] %s Wheel=%s Reason=%s UTC=%s\n%s\n",
-                  sevStr, trig.wheelCode, trig.reason, tsUtc, jsonBuf);
+    Serial.printf("\n[M2 BLACK BOX] %s Wheel=%s AlarmId=%u Reason=%s UTC=%s\n%s\n",
+                  sevStr, trig.wheelCode, static_cast<unsigned>(g_activeAlarmId),
+                  trig.reason, tsUtc, jsonBuf);
 }
 
 void publishSerialJson(uint32_t nowMs) {
@@ -360,13 +540,17 @@ void publishSerialJson(uint32_t nowMs) {
                           ? "RED"
                           : (ind.driverSeverity == rules::SEV_YELLOW ? "YELLOW" : "GREEN");
     const auto* nodes = g_rules.nodes();
-    static char buf[900];
+    char fp[5] = "NONE";
+    if (g_fleetKeySet) crypto::keyFingerprint4(g_fleetKey, fp);
+
+    static char buf[1024];
     size_t pos = static_cast<size_t>(std::snprintf(
         buf, sizeof(buf),
         "{\"type\":\"techbit_main_v2\",\"n\":%lu,\"boot\":%lu,\"tMs\":%lu,\"fw\":\"%s\","
-        "\"deviceId\":\"%s\",\"role\":\"%s\",\"asset\":\"%s\",\"vin\":%.1f,\"usbOnly\":%s,"
-        "\"pfail\":%s,\"kl15\":%s,\"cjcL\":%.1f,\"cjcR\":%.1f,\"sd\":%s,\"bleTx\":%lu,"
-        "\"severity\":\"%s\",\"wheelCode\":\"%s\",\"axles\":[",
+        "\"deviceId\":\"%s\",\"role\":\"%s\",\"asset\":\"%s\",\"axleTotal\":%u,\"ax1\":%u,\"ax2\":%u,"
+        "\"fleetKey\":\"%s\",\"vin\":%.1f,\"usbOnly\":%s,\"pfail\":%s,\"kl15\":%s,"
+        "\"cjcL\":%.1f,\"cjcR\":%.1f,\"sd\":%s,\"bleTx\":%lu,\"cabRx\":%lu,\"cabRssi\":%d,"
+        "\"cabKmh\":%.1f,\"alarmId\":%u,\"cabAck\":%u,\"severity\":\"%s\",\"wheelCode\":\"%s\",\"axles\":[",
         static_cast<unsigned long>(++g_lineSeq),
         static_cast<unsigned long>(g_bootId),
         static_cast<unsigned long>(nowMs),
@@ -374,6 +558,10 @@ void publishSerialJson(uint32_t nowMs) {
         g_deviceId,
         g_role == blelr2::ROLE_TRAILER ? "trailer" : "tractor",
         g_assetId,
+        static_cast<unsigned>(g_axleTotalCount),
+        static_cast<unsigned>(g_axle1Num),
+        static_cast<unsigned>(g_axle2Num),
+        fp,
         g_vinV,
         g_usbOnly ? "true" : "false",
         g_pfailLatched ? "true" : "false",
@@ -382,6 +570,11 @@ void publishSerialJson(uint32_t nowMs) {
         g_temps.cjcRightC,
         g_sd.isMounted() ? "true" : "false",
         static_cast<unsigned long>(g_ble.txCount()),
+        static_cast<unsigned long>(g_cabRxAccepted),
+        static_cast<int>(g_pairedCabRssi),
+        g_cabSpeedValid ? g_cabSpeedKmh : -1.0f,
+        static_cast<unsigned>(g_activeAlarmId),
+        static_cast<unsigned>(g_cabAckAlarmId),
         sev,
         ind.wheelCode));
 
@@ -409,31 +602,49 @@ void publishSerialJson(uint32_t nowMs) {
 
 void printStatus() {
     const auto& cfg = g_rules.config();
-    Serial.printf("\n=== TechBIT main_module_v2 (%s) fw=%s ===\n", g_deviceId, kFirmwareVersion);
-    Serial.printf("Role=%s Asset=%s Class=%s Boot=%lu Vin=%.1fV USB=%s KL15=%s PFAIL=%s\n",
+    char fp[5] = "NONE";
+    if (g_fleetKeySet) crypto::keyFingerprint4(g_fleetKey, fp);
+
+    Serial.printf("\n=== TechBIT main_module_v2 (%s) fw=%s proto=v3(AES-CCM) ===\n",
+                  g_deviceId, kFirmwareVersion);
+    Serial.printf("Role=%s Asset=%s Axles=%u(ch1=%u,ch2=%u) Class=%s FleetKey=%s(%s) Boot=%lu\n",
                   g_role == blelr2::ROLE_TRAILER ? "TRAILER" : "TRACTOR",
                   g_assetId,
+                  static_cast<unsigned>(g_axleTotalCount),
+                  static_cast<unsigned>(g_axle1Num),
+                  static_cast<unsigned>(g_axle2Num),
                   cfg.vehicleClass == rules::VEHICLE_TRUCK ? "TRUCK" : "CROSSOVER",
-                  static_cast<unsigned long>(g_bootId),
+                  g_fleetKeySet ? "SET" : "NONE",
+                  fp,
+                  static_cast<unsigned long>(g_bootId));
+    Serial.printf("Power: Vin=%.1fV USB=%s KL15=%s PFAIL=%s | AlarmId=%u CabAck=%u\n",
                   g_vinV,
                   g_usbOnly ? "YES" : "NO",
                   g_kl15On ? "ON" : "OFF",
-                  g_pfailLatched ? "ACTIVE" : "OK");
-    Serial.printf("ADS1118 L=%s(CJC=%.1fC) R=%s(CJC=%.1fC) | PCM1808=%s | SD=%s(%lu/%luMB) | BLE_LR=%s(tx=%lu)\n",
+                  g_pfailLatched ? "ACTIVE" : "OK",
+                  static_cast<unsigned>(g_activeAlarmId),
+                  static_cast<unsigned>(g_cabAckAlarmId));
+    Serial.printf("ADS1118 L=%s(CJC=%.1fC) R=%s(CJC=%.1fC) | PCM1808=%s | SD=%s(%lu/%luMB)\n",
                   g_temps.chipLeftOk ? "OK" : "ABSENT", g_temps.cjcLeftC,
                   g_temps.chipRightOk ? "OK" : "ABSENT", g_temps.cjcRightC,
                   g_i2s.isRunning() ? "RUN" : "STOP(USB)",
                   g_sd.isMounted() ? "OK" : "ABSENT",
                   static_cast<unsigned long>(g_sd.usedMb()),
-                  static_cast<unsigned long>(g_sd.totalMb()),
+                  static_cast<unsigned long>(g_sd.totalMb()));
+    Serial.printf("BLE_LR Duplex=%s tx=%lu cabRx=%lu(rej=%lu) pairedCab=0x%06X rssi=%ddBm kmh=%.1f\n",
                   g_ble.isReady() ? "OK" : "OFF",
-                  static_cast<unsigned long>(g_ble.txCount()));
+                  static_cast<unsigned long>(g_ble.txCount()),
+                  static_cast<unsigned long>(g_cabRxAccepted),
+                  static_cast<unsigned long>(g_cabRxRejected),
+                  static_cast<unsigned>(g_pairedCabId24),
+                  static_cast<int>(g_pairedCabRssi),
+                  g_cabSpeedValid ? g_cabSpeedKmh : -1.0f);
     Serial.printf("Wheels: 1L=%.1fC(%s) 1R=%.1fC(%s) 2L=%.1fC(%s) 2R=%.1fC(%s)\n",
                   g_temps.tempC[0], g_temps.openCircuit[0] ? "OPEN" : "OK",
                   g_temps.tempC[1], g_temps.openCircuit[1] ? "OPEN" : "OK",
                   g_temps.tempC[2], g_temps.openCircuit[2] ? "OPEN" : "OK",
                   g_temps.tempC[3], g_temps.openCircuit[3] ? "OPEN" : "OK");
-    Serial.println("CLI: status | role tractor|trailer | asset <ID> | vehicle crossover|truck | cfg <json> | relearn | diag | sd | time <epoch> | json | human\n");
+    Serial.println("CLI: status | role tractor|trailer | asset <ID> | set axles <tot> <a1> <a2> | set fleetkey <32hex> | selftest crypto | vehicle crossover|truck | cfg <json> | relearn | diag | sd | time <epoch> | json | human\n");
 }
 
 void handleCli(const char* line) {
@@ -445,19 +656,56 @@ void handleCli(const char* line) {
         g_serialJson = false;
     } else if (std::strcmp(line, "role tractor") == 0) {
         g_role = blelr2::ROLE_TRACTOR;
+        applyDefaultAxlesForRole(g_role);
         assignModuleAxleSlots();
         saveConfigToNvs();
-        Serial.println("[M2] Role -> TRACTOR");
+        Serial.println("[M2] Role -> TRACTOR (axles 2: 1,2)");
     } else if (std::strcmp(line, "role trailer") == 0) {
         g_role = blelr2::ROLE_TRAILER;
+        applyDefaultAxlesForRole(g_role);
         assignModuleAxleSlots();
         saveConfigToNvs();
-        Serial.println("[M2] Role -> TRAILER");
+        Serial.println("[M2] Role -> TRAILER (axles 3: 1,3)");
     } else if (std::strncmp(line, "asset ", 6) == 0) {
         std::snprintf(g_assetId, sizeof(g_assetId), "%.7s", line + 6);
         assignModuleAxleSlots();
         saveConfigToNvs();
         Serial.printf("[M2] Asset ID -> %s\n", g_assetId);
+    } else if (std::strncmp(line, "set axles ", 10) == 0) {
+        unsigned tot = 0, a1 = 0, a2 = 0;
+        if (std::sscanf(line + 10, "%u %u %u", &tot, &a1, &a2) == 3 &&
+            tot >= 1U && tot <= 4U && a1 >= 1U && a1 <= tot && a2 <= tot && a1 != a2) {
+            g_axleTotalCount = static_cast<uint8_t>(tot);
+            g_axle1Num       = static_cast<uint8_t>(a1);
+            g_axle2Num       = static_cast<uint8_t>(a2);
+            assignModuleAxleSlots();
+            saveConfigToNvs();
+            Serial.printf("[M2] Axles -> total=%u ch1=%u ch2=%u\n", tot, a1, a2);
+        } else {
+            Serial.println("[M2] ERR usage: set axles <total 1..4> <ax1 1..tot> <ax2 0..tot>");
+        }
+    } else if (std::strncmp(line, "set fleetkey ", 13) == 0) {
+        uint8_t parsed[crypto::kKeyLen] = {};
+        if (crypto::parseHexKey16(line + 13, parsed)) {
+            std::memcpy(g_fleetKey, parsed, crypto::kKeyLen);
+            g_fleetKeySet = true;
+            g_replayGuard.reset();
+            saveFleetKeyToNvs();
+            char fp[5] = {};
+            crypto::keyFingerprint4(g_fleetKey, fp);
+            Serial.printf("[M2] Fleet key saved (fp=%s)\n", fp);
+        } else {
+            Serial.println("[M2] ERR fleetkey must be exactly 32 hex chars.");
+        }
+    } else if (std::strcmp(line, "clear fleetkey") == 0) {
+        std::memset(g_fleetKey, 0, sizeof(g_fleetKey));
+        g_fleetKeySet = false;
+        g_replayGuard.reset();
+        saveFleetKeyToNvs();
+        Serial.println("[M2] Fleet key cleared.");
+    } else if (std::strcmp(line, "selftest crypto") == 0) {
+        const bool ok = crypto::runRfc3610SelfTest();
+        Serial.printf("[M2 SELFTEST] AES-128-CCM RFC 3610: %s\n", ok ? "PASS" : "FAIL");
     } else if (std::strcmp(line, "vehicle crossover") == 0) {
         g_rules.config().vehicleClass = rules::VEHICLE_CROSSOVER;
         g_rules.resetBaselines();
@@ -481,6 +729,7 @@ void handleCli(const char* line) {
         const uint32_t epoch = static_cast<uint32_t>(std::strtoul(line + 5, nullptr, 10));
         if (epoch >= 1700000000UL) {
             g_clockSet       = true;
+            g_clockFromCab   = false;
             g_clockBaseEpoch = epoch;
             g_clockBaseMs    = millis();
             Serial.printf("[M2] UTC epoch set -> %lu\n", static_cast<unsigned long>(epoch));
@@ -555,7 +804,7 @@ void checkPowerSupervision(uint32_t nowMs) {
         g_pfailLatched = false;
         g_sd.begin(g_bootId);
         g_sd.logSystemEvent(nowMs, "PFAIL_RECOVERED");
-        g_ble.beginBroadcaster();
+        g_ble.beginDuplex(blelr2::kPktTypeCab);
         g_i2s.begin();
     }
 }
@@ -585,7 +834,7 @@ void setup() {
 
     g_ads.begin();
     g_sd.begin(g_bootId);
-    g_ble.beginBroadcaster();
+    g_ble.beginDuplex(blelr2::kPktTypeCab);
 
     // Check supply rail and start dual PCM1808 only if external 9-36 V supply is present
     g_vinV    = sampleVinVolts();
@@ -595,10 +844,11 @@ void setup() {
         g_i2s.begin();
     }
 
-    char bootMsg[96];
-    std::snprintf(bootMsg, sizeof(bootMsg), "BOOT_V2 id=%s fw=%s vin=%.1fV usb=%u ble=%s",
+    char bootMsg[112];
+    std::snprintf(bootMsg, sizeof(bootMsg), "BOOT_V2 id=%s fw=%s vin=%.1fV usb=%u ble=%s fkey=%u",
                   g_deviceId, kFirmwareVersion, g_vinV, g_usbOnly ? 1U : 0U,
-                  g_ble.isReady() ? "OK" : "ERR");
+                  g_ble.isReady() ? "DUPLEX" : "ERR",
+                  g_fleetKeySet ? 1U : 0U);
     g_sd.logSystemEvent(millis(), bootMsg);
 
     printStatus();
@@ -614,6 +864,9 @@ void loop() {
         delay(20);
         return;
     }
+
+    // 0. Drain incoming authenticated CAB packets (UTC clock, GPS speed, alarm ACK)
+    processIncomingCabPackets(nowMs);
 
     // 1. Capture synchronized 4-wheel vibration windows via dual PCM1808 (~24 ms per frame)
     if (!g_usbOnly && g_i2s.isRunning()) {
@@ -639,7 +892,7 @@ void loop() {
         }
     }
 
-    // 2. Once per second: poll ADS1118 BETWEEN vibration windows -> RuleEngine -> SD -> BLE LR
+    // 2. Once per second: poll ADS1118 BETWEEN vibration windows -> RuleEngine -> SD -> BLE LR v3
     if (nowMs - g_lastEvalMs >= 1000U) {
         g_lastEvalMs = nowMs;
 
@@ -654,13 +907,18 @@ void loop() {
         resetAccumulators();
 
         g_rules.onAxleTelemetry(ax1, isTrailer, nowMs);
-        g_rules.onAxleTelemetry(ax2, isTrailer, nowMs);
+        if (g_axle2Num > 0U) {
+            g_rules.onAxleTelemetry(ax2, isTrailer, nowMs);
+        }
 
         const uint32_t utcSec = currentUtcEpoch(nowMs);
         g_blackBox.pushSample(utcSec, ax1);
-        g_blackBox.pushSample(utcSec, ax2);
+        if (g_axle2Num > 0U) {
+            g_blackBox.pushSample(utcSec, ax2);
+        }
 
         const rules::BurstTriggerEvent trig = g_rules.update(nowMs);
+        updateActiveAlarmId();
         if (trig.triggered) {
             saveBlackBoxEvent(trig, nowMs);
         }
@@ -671,14 +929,17 @@ void loop() {
         g_sd.logTelemetrySnapshot(tsUtc, nowMs, g_vinV, g_temps.cjcLeftC, g_temps.cjcRightC,
                                   g_rules.indicator(), g_rules.nodes(), kMaxTrackedNodes);
 
-        // Spec Section 17.5: Broadcast over BLE Long Range every 5 s normal, immediately + 1 s on alarm!
+        // Spec Section 17.5 & 5.3: Broadcast AES-128-CCM ModulePacketV3 over BLE Coded PHY
+        // every 5 s normal, immediately + every 1 s on YELLOW/RED alarm (only when fleet key is provisioned)
         const bool inAlarm = (g_rules.indicator().driverSeverity >= rules::SEV_YELLOW);
         const uint32_t blePeriod = inAlarm ? kBleAlarmPeriodMs : kBleNormalPeriodMs;
-        if (g_ble.isReady() &&
+        if (g_ble.isReady() && g_fleetKeySet &&
             (trig.triggered || g_lastBleTxMs == 0U || (nowMs - g_lastBleTxMs >= blePeriod))) {
             g_lastBleTxMs = nowMs;
-            const blelr2::TelemetryPacketV2 pkt = buildBlePacket(nowMs);
-            g_ble.broadcastPacket(pkt, inAlarm ? 6U : 4U);
+            uint8_t wire[blelr2::kModuleWireSizeV3];
+            if (buildAndSealModulePacketV3(nowMs, wire)) {
+                g_ble.broadcastRaw(wire, sizeof(wire), inAlarm ? 6U : 4U);
+            }
         }
 
         if (g_serialJson) {

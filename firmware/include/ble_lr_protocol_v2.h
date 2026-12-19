@@ -5,20 +5,24 @@
 #include <cstdio>
 #include <cstring>
 
+#include "AesCcm128.h"
 #include "RuleEngine.h"
 #include "can_protocol_v2.h"
 
 // ============================================================================
-// TechBIT v2 Bluetooth 5.0 Long Range (Coded PHY, Connectionless) Protocol
-// Matches `origin/scheme:docs/comm-node-v2-spec.md` (Section 17.5 & 19)
-// and `origin/scheme:docs/cab-unit-v2-spec.md` (Section 8).
+// TechBIT v2 / v3 Bluetooth 5.0 Long Range (Coded PHY, Connectionless) Protocol
+// Matches `hardware/v2/docs/comm-node-v2-spec.md` (Section 17.5 & 19)
+// and `firmware/.plans/cab-screen-firmware-spec.md` (Section 5.3 & 14).
 //
-// Each main_module_v2 (tractor OR trailer) broadcasts a single Manufacturer
-// Specific Extended Advertising PDU over BLE Coded PHY (125 kbps):
-//   - Normal GREEN driving : every 5 s
-//   - YELLOW / RED alarm   : immediately + every 1 s
-// Payload fits cleanly into 72 bytes (BLE 5 Ext Adv supports up to 251 bytes).
-// Zero heap allocation, CRC-16/CCITT-FALSE integrity verified on receive.
+// Legacy v2 (`TelemetryPacketV2`, CRC-16, 72 B) is preserved for `cab_unit_v2`.
+// Production v3 uses AES-128-CCM (RFC 3610, 13-byte nonce, 8-byte MIC) with
+// the 16-byte fleet key for BOTH directions:
+//   - Type 0x01 (`ModulePacketV3`, 90 B): main_module_v2 -> cab_screen_v2
+//       Adds `alarmId`, axle geometry (`axleTotalCount`, `axle1Num`, `axle2Num`),
+//       wide `uint16_t vinDeciV`, and full AES-CCM authenticity + encryption.
+//   - Type 0x10 (`CabPacketV3`, 46 B): cab_screen_v2 -> main_module_v2
+//       Carries GNSS UTC time, vehicle speed, paired tractor/trailer IDs, and
+//       `ackTractorAlarmId` / `ackTrailerAlarmId`.
 // ============================================================================
 
 namespace techbit {
@@ -27,8 +31,11 @@ namespace blelr2 {
 static constexpr uint8_t  kMagic0          = 'T';
 static constexpr uint8_t  kMagic1          = 'B';
 static constexpr uint8_t  kProtocolVer     = 2;
+static constexpr uint8_t  kProtocolVerV3   = 3;
+static constexpr uint8_t  kPktTypeModule   = 0x01U;
+static constexpr uint8_t  kPktTypeCab      = 0x10U;
 static constexpr uint16_t kCompanyIdLe     = 0x5442U; // "TB" (custom dev manufacturer ID)
-static constexpr uint8_t  kMaxWheelsPerMod = 4;       // 0=1L, 1=1R, 2=2L, 3=2R
+static constexpr uint8_t  kMaxWheelsPerMod = 4;       // 0=ax1L, 1=ax1R, 2=ax2L, 3=ax2R
 
 enum ModuleRole : uint8_t {
     ROLE_TRACTOR = 0,
@@ -36,12 +43,19 @@ enum ModuleRole : uint8_t {
 };
 
 // Module-level status bitmask
-static constexpr uint8_t MOD_FLAG_SD_MOUNTED  = 0x01;
-static constexpr uint8_t MOD_FLAG_PFAIL       = 0x02;
-static constexpr uint8_t MOD_FLAG_USB_ONLY    = 0x04;
-static constexpr uint8_t MOD_FLAG_KL15_ON     = 0x08;
-static constexpr uint8_t MOD_FLAG_TRUCK_CLASS = 0x10;
-static constexpr uint8_t MOD_FLAG_DIAG_ACTIVE = 0x20;
+static constexpr uint8_t MOD_FLAG_SD_MOUNTED     = 0x01;
+static constexpr uint8_t MOD_FLAG_PFAIL          = 0x02;
+static constexpr uint8_t MOD_FLAG_USB_ONLY       = 0x04;
+static constexpr uint8_t MOD_FLAG_KL15_ON        = 0x08;
+static constexpr uint8_t MOD_FLAG_TRUCK_CLASS    = 0x10;
+static constexpr uint8_t MOD_FLAG_DIAG_ACTIVE    = 0x20;
+static constexpr uint8_t MOD_FLAG_CAB_CLOCK_SYNC = 0x40;
+static constexpr uint8_t MOD_FLAG_CAB_SPEED_OK   = 0x80;
+
+// CAB packet flags (spec Section 5.3)
+static constexpr uint8_t  CAB_FLAG_MOVING    = 0x01;
+static constexpr uint8_t  CAB_FLAG_OTA_AVAIL = 0x02;
+static constexpr uint16_t kSpeedUnknown      = 0xFFFFU;
 
 // Per-wheel status bitmask
 static constexpr uint8_t WHL_FLAG_TEMP_OK     = 0x01;
@@ -249,6 +263,269 @@ inline void populateTrackedAxlesFromBle(const TelemetryPacketV2& pkt,
     fillOne(axle1Out, slot1, pkt.wheels[0], pkt.wheels[1], 0U);
     fillOne(axle2Out, slot2, pkt.wheels[2], pkt.wheels[3], 1U);
 }
+
+// ============================================================================
+// Protocol v3 (AES-128-CCM Authenticated + Encrypted Bidirectional Coded PHY)
+// ============================================================================
+
+#pragma pack(push, 1)
+struct PacketHeaderV3 {
+    uint8_t  magic0;     // 'T'
+    uint8_t  magic1;     // 'B'
+    uint8_t  version;    // kProtocolVerV3 (3)
+    uint8_t  type;       // kPktTypeModule (0x01) or kPktTypeCab (0x10)
+    uint32_t senderId24; // Lower 24 bits of sender MAC (moduleId24 or cabId24)
+    uint32_t bootCount;  // Monotonic NVS boot counter (incremented BEFORE first TX)
+    uint32_t seq;        // Monotonic packet sequence since boot (starts at 1)
+};
+
+// Cab -> Module broadcast body (22 B encrypted; total packet = 16 + 22 + 8 = 46 B)
+struct CabPayloadV3 {
+    uint32_t utcSec;            // UTC epoch seconds, 0 = unknown
+    uint16_t utcMs;             // Milliseconds at packet build (0..999)
+    uint16_t speedKmhX10;       // Speed * 10; kSpeedUnknown (0xFFFF) = unknown
+    uint8_t  gnssQuality;       // 0 = none, 1 = 2D, 2 = 3D
+    uint8_t  flags;             // CAB_FLAG_*
+    uint32_t tractorId24;       // Paired tractor moduleId24, 0 = none
+    uint32_t trailerId24;       // Paired trailer moduleId24, 0 = none
+    uint16_t ackTractorAlarmId; // Last seen tractor alarmId
+    uint16_t ackTrailerAlarmId; // Last seen trailer alarmId
+};
+
+// Module -> Cab broadcast body (66 B encrypted; total packet = 16 + 66 + 8 = 90 B)
+struct ModulePayloadV3 {
+    uint8_t        role;           // ROLE_TRACTOR or ROLE_TRAILER
+    char           assetId[8];     // Null-padded e.g. "TR_001" or "TL_042"
+    uint8_t        driverSeverity; // rules::AlertSeverity (0=GREEN, 2=YELLOW, 3=RED)
+    uint16_t       alarmId;        // Monotonic alarm ID (0 when GREEN; increments on escalation)
+    uint8_t        reasonCode;     // ReasonCode
+    char           wheelCode[6];   // e.g. "T1-R", "P3-L", "OK"
+    uint8_t        axleTotalCount; // Total physical axles on vehicle (e.g. 2 tractor, 3 trailer)
+    uint8_t        axle1Num;       // 1-based physical axle wired to channel 1 (1L/1R), e.g. 1
+    uint8_t        axle2Num;       // 1-based physical axle wired to channel 2 (2L/2R), e.g. 2 or 3 (0=unused)
+    uint16_t       vinDeciV;       // Supply voltage * 10 (0..6553.5 V, supports 24V/28.8V truck rail)
+    uint8_t        moduleFlags;    // MOD_FLAG_*
+    uint8_t        reserved;       // 0
+    uint32_t       uptimeSec;      // Module uptime (s)
+    WheelCompactV2 wheels[kMaxWheelsPerMod]; // [0]=ax1L, [1]=ax1R, [2]=ax2L, [3]=ax2R
+};
+#pragma pack(pop)
+
+static constexpr size_t kCabWireSizeV3    = sizeof(PacketHeaderV3) + sizeof(CabPayloadV3) + crypto::kMicLen;
+static constexpr size_t kModuleWireSizeV3 = sizeof(PacketHeaderV3) + sizeof(ModulePayloadV3) + crypto::kMicLen;
+static constexpr size_t kMaxWireSizeV3    = kModuleWireSizeV3;
+
+static_assert(sizeof(PacketHeaderV3) == 16U, "V3 header must be 16 bytes");
+static_assert(sizeof(CabPayloadV3) == 22U, "CabPayloadV3 must be 22 bytes");
+static_assert(kCabWireSizeV3 == 46U, "CabPacketV3 wire size must be 46 bytes (spec 5.3)");
+static_assert(sizeof(ModulePayloadV3) == 66U, "ModulePayloadV3 must be 66 bytes");
+static_assert(kModuleWireSizeV3 == 90U, "ModulePacketV3 wire size must be 90 bytes");
+static_assert(kModuleWireSizeV3 <= 240U, "ModulePacketV3 must fit in single BLE 5 Ext Adv PDU");
+
+inline void writeLe32(uint8_t* dst, uint32_t v) {
+    dst[0] = static_cast<uint8_t>(v & 0xFFU);
+    dst[1] = static_cast<uint8_t>((v >> 8) & 0xFFU);
+    dst[2] = static_cast<uint8_t>((v >> 16) & 0xFFU);
+    dst[3] = static_cast<uint8_t>((v >> 24) & 0xFFU);
+}
+
+// Builds the 13-byte AES-CCM nonce: type(1) || senderId24(4) || bootCount(4) || seq(4)
+inline void buildNonceV3(const PacketHeaderV3& hdr, uint8_t nonceOut[crypto::kNonceLen]) {
+    nonceOut[0] = hdr.type;
+    writeLe32(nonceOut + 1, hdr.senderId24);
+    writeLe32(nonceOut + 5, hdr.bootCount);
+    writeLe32(nonceOut + 9, hdr.seq);
+}
+
+inline bool sealCabPacketV3(PacketHeaderV3 hdr,
+                            const CabPayloadV3& body,
+                            const uint8_t fleetKey[crypto::kKeyLen],
+                            uint8_t outWire[kCabWireSizeV3]) {
+    if (!fleetKey || !outWire) return false;
+    hdr.magic0  = kMagic0;
+    hdr.magic1  = kMagic1;
+    hdr.version = kProtocolVerV3;
+    hdr.type    = kPktTypeCab;
+
+    uint8_t nonce[crypto::kNonceLen];
+    buildNonceV3(hdr, nonce);
+
+    std::memcpy(outWire, &hdr, sizeof(PacketHeaderV3));
+    return crypto::aes128CcmEncrypt(
+        fleetKey, nonce, sizeof(nonce),
+        outWire, sizeof(PacketHeaderV3),
+        reinterpret_cast<const uint8_t*>(&body), sizeof(CabPayloadV3),
+        outWire + sizeof(PacketHeaderV3),
+        outWire + sizeof(PacketHeaderV3) + sizeof(CabPayloadV3),
+        crypto::kMicLen);
+}
+
+inline bool openCabPacketV3(const uint8_t* wire,
+                            size_t wireLen,
+                            const uint8_t fleetKey[crypto::kKeyLen],
+                            PacketHeaderV3& hdrOut,
+                            CabPayloadV3& bodyOut) {
+    if (!wire || !fleetKey || wireLen < kCabWireSizeV3) return false;
+    std::memcpy(&hdrOut, wire, sizeof(PacketHeaderV3));
+    if (hdrOut.magic0 != kMagic0 || hdrOut.magic1 != kMagic1 ||
+        hdrOut.version != kProtocolVerV3 || hdrOut.type != kPktTypeCab) {
+        return false;
+    }
+    uint8_t nonce[crypto::kNonceLen];
+    buildNonceV3(hdrOut, nonce);
+    return crypto::aes128CcmDecrypt(
+        fleetKey, nonce, sizeof(nonce),
+        wire, sizeof(PacketHeaderV3),
+        wire + sizeof(PacketHeaderV3), sizeof(CabPayloadV3),
+        wire + sizeof(PacketHeaderV3) + sizeof(CabPayloadV3), crypto::kMicLen,
+        reinterpret_cast<uint8_t*>(&bodyOut));
+}
+
+inline bool sealModulePacketV3(PacketHeaderV3 hdr,
+                               const ModulePayloadV3& body,
+                               const uint8_t fleetKey[crypto::kKeyLen],
+                               uint8_t outWire[kModuleWireSizeV3]) {
+    if (!fleetKey || !outWire) return false;
+    hdr.magic0  = kMagic0;
+    hdr.magic1  = kMagic1;
+    hdr.version = kProtocolVerV3;
+    hdr.type    = kPktTypeModule;
+
+    uint8_t nonce[crypto::kNonceLen];
+    buildNonceV3(hdr, nonce);
+
+    std::memcpy(outWire, &hdr, sizeof(PacketHeaderV3));
+    return crypto::aes128CcmEncrypt(
+        fleetKey, nonce, sizeof(nonce),
+        outWire, sizeof(PacketHeaderV3),
+        reinterpret_cast<const uint8_t*>(&body), sizeof(ModulePayloadV3),
+        outWire + sizeof(PacketHeaderV3),
+        outWire + sizeof(PacketHeaderV3) + sizeof(ModulePayloadV3),
+        crypto::kMicLen);
+}
+
+inline bool openModulePacketV3(const uint8_t* wire,
+                               size_t wireLen,
+                               const uint8_t fleetKey[crypto::kKeyLen],
+                               PacketHeaderV3& hdrOut,
+                               ModulePayloadV3& bodyOut) {
+    if (!wire || !fleetKey || wireLen < kModuleWireSizeV3) return false;
+    std::memcpy(&hdrOut, wire, sizeof(PacketHeaderV3));
+    if (hdrOut.magic0 != kMagic0 || hdrOut.magic1 != kMagic1 ||
+        hdrOut.version != kProtocolVerV3 || hdrOut.type != kPktTypeModule) {
+        return false;
+    }
+    uint8_t nonce[crypto::kNonceLen];
+    buildNonceV3(hdrOut, nonce);
+    return crypto::aes128CcmDecrypt(
+        fleetKey, nonce, sizeof(nonce),
+        wire, sizeof(PacketHeaderV3),
+        wire + sizeof(PacketHeaderV3), sizeof(ModulePayloadV3),
+        wire + sizeof(PacketHeaderV3) + sizeof(ModulePayloadV3), crypto::kMicLen,
+        reinterpret_cast<uint8_t*>(&bodyOut));
+}
+
+// Wraps any wire payload (v2 or v3) into BLE Extended Advertising Manufacturer Specific Data (AD 0xFF).
+inline size_t buildExtAdvRaw(const uint8_t* wire, size_t wireLen, uint8_t* outBuf, size_t outCap) {
+    if (!wire || !outBuf || wireLen == 0U) return 0U;
+    const size_t adBodyLen = 1U + 2U + wireLen;
+    const size_t totalLen  = 1U + adBodyLen;
+    if (outCap < totalLen || adBodyLen > 250U) return 0U;
+
+    outBuf[0] = static_cast<uint8_t>(adBodyLen);
+    outBuf[1] = 0xFFU;
+    outBuf[2] = static_cast<uint8_t>(kCompanyIdLe & 0xFFU);
+    outBuf[3] = static_cast<uint8_t>((kCompanyIdLe >> 8) & 0xFFU);
+    std::memcpy(outBuf + 4, wire, wireLen);
+    return totalLen;
+}
+
+// Extracts TechBIT manufacturer payload (starting with 'T','B') from raw BLE Extended Advertising data.
+inline bool extractExtAdvMfgPayload(const uint8_t* advData,
+                                    size_t advLen,
+                                    const uint8_t*& outPayload,
+                                    size_t& outLen) {
+    outPayload = nullptr;
+    outLen     = 0U;
+    if (!advData || advLen < 7U) return false;
+    size_t pos = 0;
+    while (pos < advLen) {
+        const uint8_t fieldLen = advData[pos];
+        if (fieldLen == 0U || (pos + 1U + fieldLen) > advLen) break;
+        const uint8_t adType = advData[pos + 1U];
+        if (adType == 0xFFU && fieldLen >= 6U) {
+            const uint16_t cid = static_cast<uint16_t>(advData[pos + 2U]) |
+                                 (static_cast<uint16_t>(advData[pos + 3U]) << 8);
+            const uint8_t* body = advData + pos + 4U;
+            const size_t bodyLen = static_cast<size_t>(fieldLen) - 3U;
+            if (cid == kCompanyIdLe && bodyLen >= 4U && body[0] == kMagic0 && body[1] == kMagic1) {
+                outPayload = body;
+                outLen     = bodyLen;
+                return true;
+            }
+        }
+        pos += 1U + fieldLen;
+    }
+    return false;
+}
+
+// Per-sender monotonic (bootCount, seq) anti-replay table.
+// Call `accept()` ONLY after AES-128-CCM authentication succeeds!
+class ReplayGuardV3 {
+public:
+    static constexpr size_t kCapacity = 16U;
+
+    ReplayGuardV3() { reset(); }
+
+    void reset() {
+        std::memset(entries_, 0, sizeof(entries_));
+        nextEvict_ = 0U;
+    }
+
+    // Returns true if (bootCount, seq) is strictly newer than the last accepted packet
+    // from (type, senderId24), and records it.
+    bool accept(uint8_t type, uint32_t senderId24, uint32_t bootCount, uint32_t seq) {
+        for (size_t i = 0; i < kCapacity; ++i) {
+            if (entries_[i].used && entries_[i].type == type && entries_[i].senderId24 == senderId24) {
+                const bool newer = (bootCount > entries_[i].lastBoot) ||
+                                   (bootCount == entries_[i].lastBoot && seq > entries_[i].lastSeq);
+                if (!newer) return false;
+                entries_[i].lastBoot = bootCount;
+                entries_[i].lastSeq  = seq;
+                return true;
+            }
+        }
+        // First time seeing this authenticated sender: insert into free slot or round-robin evict
+        size_t slot = kCapacity;
+        for (size_t i = 0; i < kCapacity; ++i) {
+            if (!entries_[i].used) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot == kCapacity) {
+            slot = nextEvict_;
+            nextEvict_ = (nextEvict_ + 1U) % kCapacity;
+        }
+        entries_[slot].used       = true;
+        entries_[slot].type       = type;
+        entries_[slot].senderId24 = senderId24;
+        entries_[slot].lastBoot   = bootCount;
+        entries_[slot].lastSeq    = seq;
+        return true;
+    }
+
+private:
+    struct Entry {
+        bool     used;
+        uint8_t  type;
+        uint32_t senderId24;
+        uint32_t lastBoot;
+        uint32_t lastSeq;
+    };
+    Entry  entries_[kCapacity];
+    size_t nextEvict_;
+};
 
 } // namespace blelr2
 } // namespace techbit
