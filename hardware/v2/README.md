@@ -43,12 +43,11 @@
 | Документ | Опис |
 |---|---|
 | [`comm-node-v2-spec.md`](docs/comm-node-v2-spec.md) | Специфікація зв'язкового вузла та нового основного модуля на 4 колеса (п. 19) |
-| [`v2-bom.xlsx`](docs/v2-bom.xlsx) | Актуальна таблиця закупівлі (BOM) для `main_module_v2` на автопоїзд (тягач + причіп + пристрій у кабіні) |
+| [`v2-bom.xlsx`](docs/v2-bom.xlsx) | Таблиця закупівлі (BOM) на комплект: 2 × `main_module_v2` + 1 × `cab_screen_v2`, ціни й магазини (Radiomag, Prom, AliExpress, JLCPCB), без друку корпусів. Створює `scripts/make_kit_bom.py` з переліків схем і `scripts/kit_bom_prices.json` |
 | [`v2-architecture.md`](docs/v2-architecture.md) | Загальна архітектура системи `v2`, типові схемні блоки, розподіл живлення та GPIO |
 | [`axle-node-v2-spec.md`](docs/axle-node-v2-spec.md) | Специфікація осьового вузла `v2` (`rev B`) |
 | [`cab-unit-v2-spec.md`](docs/cab-unit-v2-spec.md) | Блок у кабіні (`LTE/GNSS`, дисплейна голова) |
 | [`trailer-bridge-v2-spec.md`](docs/trailer-bridge-v2-spec.md) | Міст причепа (`ESP-NOW` ↔ `CAN`) |
-| [`v2-bom.md`](docs/v2-bom.md) | Текстовий BOM попередньої архітектури `2 + 2` (`axle_node_v2` + `comm_node_v2`) |
 | [`v2-hardware-log-and-bom.md`](docs/v2-hardware-log-and-bom.md) | Журнал інженерних рішень `v2` |
 
 ---
@@ -104,7 +103,7 @@ kicad-cli pcb drc --severity-all --schematic-parity --refill-zones kicad/main_mo
 python scripts/make_jlc_files.py main_module_v2
 python scripts/make_assembly_files.py
 python scripts/make_ibom.py
-python scripts/make_bom_clean.py docs/v2-bom.xlsx
+python scripts/make_kit_bom.py
 ```
 
 Детальні інструкції та команди для кожної окремої плати наведено у відповідних `README.md` (`kicad/main_module_v2/README.md`, `kicad/cab_screen_v2/README.md`, `kicad/archive/comm_node_v2/README.md`, `kicad/archive/axle_node_v2/README.md`).

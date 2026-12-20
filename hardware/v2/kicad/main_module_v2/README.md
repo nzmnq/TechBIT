@@ -61,7 +61,7 @@ kicad-cli sch erc --severity-all kicad/main_module_v2/main_module_v2.kicad_sch
 
 ```bash
 kicad-cli sch export bom --fields 'Reference,Value,Footprint,LCSC,MPN,${QUANTITY},${DNP}' --labels 'Refs,Value,Footprint,LCSC,MPN,Qty,DNP' --group-by 'Value,Footprint,LCSC,MPN,${DNP}' --ref-range-delimiter '-' -o kicad/main_module_v2/output/main_module_v2_bom.csv kicad/main_module_v2/main_module_v2.kicad_sch
-python scripts/make_bom_clean.py docs/v2-bom.xlsx
+python scripts/make_kit_bom.py
 ```
 
 ## Як змінювати плату
