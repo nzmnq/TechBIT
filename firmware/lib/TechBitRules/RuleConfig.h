@@ -18,6 +18,7 @@ enum VehicleClass : uint8_t {
 // Cloud-configurable threshold set (loaded from NVS or updated via JSON over LTE/USB).
 struct RuleConfig {
     VehicleClass vehicleClass    = kDefaultVehicleIsCrossover ? VEHICLE_CROSSOVER : VEHICLE_TRUCK;
+    bool     tempRulesEnabled    = (TECHBIT_ENABLE_TEMP != 0);  // false in vibration-only MVP v1
     float    tempWarnC           = kDefaultTempWarnC;
     float    tempCritC           = kDefaultTempCritC;
     float    axleTempDeltaWarnC  = kDefaultAxleTempDeltaWarnC;  // 15..20°C L vs R
@@ -108,6 +109,10 @@ inline bool applyJsonConfigUpdate(const char* json, RuleConfig& cfg) {
         changed = true;
     } else if (detail::extractStringMatch(json, "\"vehicle_class\"", "truck")) {
         cfg.vehicleClass = VEHICLE_TRUCK;
+        changed = true;
+    }
+    if (detail::extractBoolField(json, "\"temp_rules_enabled\"", bVal)) {
+        cfg.tempRulesEnabled = bVal;
         changed = true;
     }
     if (detail::extractFloatField(json, "\"temp_warn_c\"", fVal) && fVal >= 40.0f && fVal <= 140.0f) {

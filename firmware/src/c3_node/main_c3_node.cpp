@@ -7,14 +7,13 @@
 
 #include "CanBusManager.h"
 #include "MultiAdcDmaSampler.h"
-#include "Sht40Sensor.h"
 #include "VibrationDSP.h"
 #include "board_pins.h"
 #include "can_protocol_v2.h"
 #include "techbit_config.h"
 
-#ifndef ENABLE_SHT40
-#define ENABLE_SHT40 1
+#if ENABLE_SHT40
+#include "Sht40Sensor.h"
 #endif
 
 using namespace techbit;
@@ -24,7 +23,9 @@ namespace {
 MultiAdcDmaSampler  g_adc;
 dsp::VibrationDSP   g_dsp;
 CanBusManager       g_can;
+#if ENABLE_SHT40
 Sht40Sensor         g_sht40;
+#endif
 Preferences         g_prefs;
 
 enum C3LogMode : uint8_t {
@@ -82,7 +83,9 @@ size_t encodeBase64U16(const uint16_t* samples, size_t sampleCount, char* out, s
 }
 
 uint16_t g_rawLeft[kDspFftSize];
+#if TECHBIT_NODE_HAS_RIGHT_VIB
 uint16_t g_rawRight[kDspFftSize];
+#endif
 
 struct C3BurstEntry {
     uint16_t vibLeftX100;
@@ -92,7 +95,7 @@ C3BurstEntry g_burstRing[kC3BurstRingFrames];
 uint8_t      g_burstHead  = 0;
 uint8_t      g_burstCount = 0;
 
-// This board build has no right-side sensor of any kind (single piezo + single SHT40)
+// This board build has no right-side sensor of any kind (single piezo on GPIO2)
 constexpr bool kRightSideAbsent = !TECHBIT_NODE_HAS_RIGHT_VIB && !TECHBIT_NODE_HAS_NTC;
 
 uint8_t  g_txSeq        = 0;
@@ -106,32 +109,38 @@ bool     g_ledOn        = false;
 char     g_cmdBuf[128];
 size_t   g_cmdLen       = 0;
 
-// Window accumulators
+// Window accumulators (right-side accumulators compiled only when a 2nd piezo exists)
 float    g_rmsSqL    = 0.0f;
-float    g_rmsSqR    = 0.0f;
 float    g_rmsMvSqL  = 0.0f;
-float    g_rmsMvSqR  = 0.0f;
 float    g_peakL     = 0.0f;
-float    g_peakR     = 0.0f;
 float    g_crestL    = 1.0f;
-float    g_crestR    = 1.0f;
 float    g_kurtSumL  = 0.0f;
-float    g_kurtSumR  = 0.0f;
 float    g_hfSumL    = 0.0f;
-float    g_hfSumR    = 0.0f;
 float    g_lowSumL   = 0.0f;
-float    g_lowSumR   = 0.0f;
 float    g_tonalSumL = 0.0f;
-float    g_tonalSumR = 0.0f;
 float    g_dcOffsetL = 1650.0f;
-float    g_dcOffsetR = 1650.0f;
 uint16_t g_domHzL    = 0;
-uint16_t g_domHzR    = 0;
-uint16_t g_winCount  = 0;
 bool     g_clipL     = false;
-bool     g_clipR     = false;
 float    g_spec32L[32] = {};
+#if TECHBIT_NODE_HAS_RIGHT_VIB
+float    g_rmsSqR    = 0.0f;
+float    g_rmsMvSqR  = 0.0f;
+float    g_peakR     = 0.0f;
+float    g_crestR    = 1.0f;
+float    g_kurtSumR  = 0.0f;
+float    g_hfSumR    = 0.0f;
+float    g_lowSumR   = 0.0f;
+float    g_tonalSumR = 0.0f;
+float    g_dcOffsetR = 1650.0f;
+uint16_t g_domHzR    = 0;
+bool     g_clipR     = false;
 float    g_spec32R[32] = {};
+#endif
+uint16_t g_winCount  = 0;
+
+// Precomputed bin index bounds for 32-band spectrum downsampling (zero ceil/floor per frame)
+uint16_t g_specStart[32] = {};
+uint16_t g_specEnd[32]   = {};
 
 void setLed(bool on) {
 #if !ENABLE_SHT40
@@ -143,7 +152,7 @@ void setLed(bool on) {
 #endif
 }
 
-void downsampleSpectrum32(const float* mag, uint16_t halfSize, float sampleRateHz, float outBins[32]) {
+void initSpectrum32Lut(uint16_t halfSize, float sampleRateHz) {
     const float binWidth = sampleRateHz / static_cast<float>(halfSize * 2U);
     constexpr float kBucketWidthHz = 140.0f; // 32 * 140 = 4480 Hz (~Nyquist of 10 kSPS)
     for (uint8_t b = 0; b < 32; ++b) {
@@ -151,6 +160,15 @@ void downsampleSpectrum32(const float* mag, uint16_t halfSize, float sampleRateH
         uint16_t kEnd   = static_cast<uint16_t>(std::floor(((b + 1U) * kBucketWidthHz) / binWidth));
         if (kStart < 1U) kStart = 1U;
         if (kEnd >= halfSize) kEnd = static_cast<uint16_t>(halfSize - 1U);
+        g_specStart[b] = kStart;
+        g_specEnd[b]   = kEnd;
+    }
+}
+
+void downsampleSpectrum32(const float* mag, float outBins[32]) {
+    for (uint8_t b = 0; b < 32; ++b) {
+        const uint16_t kStart = g_specStart[b];
+        const uint16_t kEnd   = g_specEnd[b];
         float peak = 0.0f;
         for (uint16_t k = kStart; k <= kEnd; ++k) {
             if (mag[k] > peak) peak = mag[k];
@@ -253,17 +271,29 @@ void handleSerialCmd(const char* line) {
         Serial.printf("{\"type\":\"techbit_log_mode\",\"nodeId\":\"%s\",\"logMode\":\"%s\"}\n",
                       g_nodeName, logModeName(g_logMode));
     } else if (std::strcmp(line, "status") == 0) {
-        Serial.printf("{\"type\":\"techbit_status\",\"nodeId\":\"%s\",\"slot\":%u,\"logMode\":\"%s\",\"sampleRateHz\":%lu,\"sht40Ok\":%s,\"sda\":%d,\"scl\":%d,\"addr\":\"0x%02X\",\"err\":%u,"
+#if ENABLE_SHT40
+        const bool shtOk    = g_sht40.isValid();
+        const int  sdaPin   = g_sht40.activeSdaPin();
+        const int  sclPin   = g_sht40.activeSclPin();
+        const unsigned addr = static_cast<unsigned>(g_sht40.activeAddress());
+        const unsigned err  = static_cast<unsigned>(g_sht40.lastError());
+#else
+        const bool shtOk    = false;
+        const int  sdaPin   = -1;
+        const int  sclPin   = -1;
+        const unsigned addr = 0U;
+        const unsigned err  = 0U;
+#endif
+        Serial.printf("{\"type\":\"techbit_status\",\"nodeId\":\"%s\",\"slot\":%u,\"logMode\":\"%s\",\"sampleRateHz\":%lu,"
+                      "\"tempEnabled\":%s,\"sht40Ok\":%s,\"sda\":%d,\"scl\":%d,\"addr\":\"0x%02X\",\"err\":%u,"
                       "\"rightVib\":%s,\"ntc\":%s,\"adcOverflows\":%lu}\n",
                       g_nodeName,
                       static_cast<unsigned>(g_savedSlot),
                       logModeName(g_logMode),
                       static_cast<unsigned long>(kAdcPerChannelVibHz),
-                      g_sht40.isValid() ? "true" : "false",
-                      g_sht40.activeSdaPin(),
-                      g_sht40.activeSclPin(),
-                      static_cast<unsigned>(g_sht40.activeAddress()),
-                      static_cast<unsigned>(g_sht40.lastError()),
+                      TECHBIT_ENABLE_TEMP ? "true" : "false",
+                      shtOk ? "true" : "false",
+                      sdaPin, sclPin, addr, err,
                       TECHBIT_NODE_HAS_RIGHT_VIB ? "true" : "false",
                       TECHBIT_NODE_HAS_NTC ? "true" : "false",
                       static_cast<unsigned long>(g_adc.overflowCount()));
@@ -341,33 +371,55 @@ void publishWebSerialJson(const can2::AxleTelemetry& pkt,
     }
 
     if (pos < cap) {
+#if TECHBIT_NODE_HAS_RIGHT_VIB
+        const float dcOffsetR = g_dcOffsetR;
+#else
+        const float dcOffsetR = g_dcOffsetL;
+#endif
         pos += static_cast<size_t>(std::snprintf(
             jsonBuf + pos, cap - pos,
             "},\"right\":{\"rmsMv\":%.2f,\"rmsMmS\":%.2f,\"peakMmS\":%.2f,\"crest\":%.2f,"
             "\"kurtosis\":%.2f,\"hfEnergy\":%.3f,\"bandLow\":%.3f,\"tonality\":%.2f,\"dcOffsetMv\":%.1f,"
             "\"fDomHz\":%u,\"clip\":%s,\"tempC\":%.2f,\"rh\":%.1f,\"shtOk\":%s",
             rmsMvR, pkt.vibRmsRight, pkt.vibPeakRight, pkt.crestRight,
-            pkt.kurtosisRight, pkt.hfEnergyRight, pkt.bandLowRight, pkt.tonalityRight, g_dcOffsetR,
+            pkt.kurtosisRight, pkt.hfEnergyRight, pkt.bandLowRight, pkt.tonalityRight, dcOffsetR,
             static_cast<unsigned>(pkt.domFreqRightHz),
             (pkt.statusFlags & can2::FLAG_RIGHT_CLIP) ? "true" : "false",
             pkt.tempRightC, rhPct, shtOk ? "true" : "false"));
     }
 
     if (g_logMode >= LOG_FFT) {
+#if TECHBIT_NODE_HAS_RIGHT_VIB
         appendSpectrum32Json(jsonBuf, cap, pos, g_spec32R);
+#else
+        appendSpectrum32Json(jsonBuf, cap, pos, g_spec32L);
+#endif
     }
     if (g_logMode == LOG_RAW) {
+#if TECHBIT_NODE_HAS_RIGHT_VIB
         appendRawAdcB64Json(jsonBuf, cap, pos, g_rawRight, kDspFftSize);
+#else
+        appendRawAdcB64Json(jsonBuf, cap, pos, g_rawLeft, kDspFftSize);
+#endif
     }
 
     if (pos < cap) {
+#if ENABLE_SHT40
+        const int  sdaPin   = g_sht40.activeSdaPin();
+        const int  sclPin   = g_sht40.activeSclPin();
+        const unsigned addr = static_cast<unsigned>(g_sht40.activeAddress());
+        const unsigned err  = static_cast<unsigned>(g_sht40.lastError());
+#else
+        const int  sdaPin   = -1;
+        const int  sclPin   = -1;
+        const unsigned addr = 0U;
+        const unsigned err  = 0U;
+#endif
         pos += static_cast<size_t>(std::snprintf(
             jsonBuf + pos, cap - pos,
             "},\"i2c\":{\"sda\":%d,\"scl\":%d,\"addr\":\"0x%02X\",\"err\":%u},"
             "\"can\":{\"ready\":%s,\"tx\":%lu,\"err\":%lu}}",
-            g_sht40.activeSdaPin(), g_sht40.activeSclPin(),
-            static_cast<unsigned>(g_sht40.activeAddress()),
-            static_cast<unsigned>(g_sht40.lastError()),
+            sdaPin, sclPin, addr, err,
             g_can.isReady() ? "true" : "false",
             static_cast<unsigned long>(g_can.txCount()),
             static_cast<unsigned long>(g_can.txErrors())));
@@ -406,6 +458,7 @@ void setup() {
         Serial.println("[C3 Node] ERROR: Failed to initialize DMA ADC1!");
     }
     g_dsp.begin(static_cast<float>(kAdcPerChannelVibHz), g_adc.mvPerCount());
+    initSpectrum32Lut(dsp::kDspHalfSize, static_cast<float>(kAdcPerChannelVibHz));
 
     if (!g_can.begin(PIN_CAN_TX, PIN_CAN_RX)) {
         Serial.println("[C3 Node] ERROR: Failed to initialize TWAI CAN @ 500 kbps!");
@@ -425,7 +478,7 @@ void loop() {
 #endif
 
     // Last line of defence: if the sampler has delivered nothing for a second, rebuild the ADC
-    // driver. Telemetry (temperature included) is only sent while vibration windows arrive.
+    // driver so telemetry never stays stuck silent after a transient DMA fault.
     if (nowMs - g_lastAdcFrameMs >= 1000U) {
         g_lastAdcFrameMs = nowMs;
         g_adc.end();
@@ -434,53 +487,53 @@ void loop() {
         }
     }
 
-    if (g_adc.readAxleFrame(g_rawLeft, g_rawRight, kDspFftSize, 80)) {
+#if TECHBIT_NODE_HAS_RIGHT_VIB
+    uint16_t* const rightBufPtr = g_rawRight;
+#else
+    uint16_t* const rightBufPtr = nullptr;
+#endif
+    if (g_adc.readAxleFrame(g_rawLeft, rightBufPtr, kDspFftSize, 80)) {
         g_lastAdcFrameMs = nowMs;
         const dsp::VibrationFeatures featL = g_dsp.processRawFrame(g_rawLeft);
-        downsampleSpectrum32(g_dsp.spectrumMagnitudesMv(), dsp::kDspHalfSize,
-                             static_cast<float>(kAdcPerChannelVibHz), g_spec32L);
-
-#if TECHBIT_NODE_HAS_RIGHT_VIB
-        const dsp::VibrationFeatures featR = g_dsp.processRawFrame(g_rawRight);
-        downsampleSpectrum32(g_dsp.spectrumMagnitudesMv(), dsp::kDspHalfSize,
-                             static_cast<float>(kAdcPerChannelVibHz), g_spec32R);
-#else
-        // Single-piezo board: there is no right channel. The master's rules still compare L vs R, so
-        // the right side repeats the left one (ratio 1.0, never an L/R alarm) and FLAG_RIGHT_OPEN
-        // below marks it as "not measured". Sampling the unrouted GPIO3 instead fed noise into them.
-        const dsp::VibrationFeatures featR = featL;
-        std::memcpy(g_rawRight, g_rawLeft, sizeof(g_rawRight)); // Keeps the serial "raw" / "fft" log modes consistent
-        std::memcpy(g_spec32R, g_spec32L, sizeof(g_spec32R));
-#endif
+        if (g_serialJson && g_logMode >= LOG_FFT) {
+            downsampleSpectrum32(g_dsp.spectrumMagnitudesMv(), g_spec32L);
+        }
 
         constexpr float kMvToMmPerSec = 0.045f;
         const float vL = featL.rmsMv * kMvToMmPerSec;
-        const float vR = featR.rmsMv * kMvToMmPerSec;
         const float pL = featL.peakMv * kMvToMmPerSec;
-        const float pR = featR.peakMv * kMvToMmPerSec;
 
         g_rmsSqL    += vL * vL;
-        g_rmsSqR    += vR * vR;
         g_rmsMvSqL  += featL.rmsMv * featL.rmsMv;
-        g_rmsMvSqR  += featR.rmsMv * featR.rmsMv;
         g_dcOffsetL  = featL.dcOffsetMv;
-        g_dcOffsetR  = featR.dcOffsetMv;
         if (pL > g_peakL) g_peakL = pL;
-        if (pR > g_peakR) g_peakR = pR;
         if (featL.crestFactor > g_crestL) g_crestL = featL.crestFactor;
-        if (featR.crestFactor > g_crestR) g_crestR = featR.crestFactor;
         g_kurtSumL  += featL.kurtosis;
-        g_kurtSumR  += featR.kurtosis;
         g_hfSumL    += (featL.bandMidRatio + featL.bandHighRatio);
-        g_hfSumR    += (featR.bandMidRatio + featR.bandHighRatio);
         g_lowSumL   += featL.bandLowRatio;
-        g_lowSumR   += featR.bandLowRatio;
         g_tonalSumL += featL.tonalityRatio;
+        g_domHzL     = static_cast<uint16_t>(featL.dominantFreqHz + 0.5f);
+        g_clipL      = g_clipL || featL.surgeClipping;
+
+#if TECHBIT_NODE_HAS_RIGHT_VIB
+        const dsp::VibrationFeatures featR = g_dsp.processRawFrame(g_rawRight);
+        if (g_serialJson && g_logMode >= LOG_FFT) {
+            downsampleSpectrum32(g_dsp.spectrumMagnitudesMv(), g_spec32R);
+        }
+        const float vR = featR.rmsMv * kMvToMmPerSec;
+        const float pR = featR.peakMv * kMvToMmPerSec;
+        g_rmsSqR    += vR * vR;
+        g_rmsMvSqR  += featR.rmsMv * featR.rmsMv;
+        g_dcOffsetR  = featR.dcOffsetMv;
+        if (pR > g_peakR) g_peakR = pR;
+        if (featR.crestFactor > g_crestR) g_crestR = featR.crestFactor;
+        g_kurtSumR  += featR.kurtosis;
+        g_hfSumR    += (featR.bandMidRatio + featR.bandHighRatio);
+        g_lowSumR   += featR.bandLowRatio;
         g_tonalSumR += featR.tonalityRatio;
-        g_domHzL = static_cast<uint16_t>(featL.dominantFreqHz + 0.5f);
-        g_domHzR = static_cast<uint16_t>(featR.dominantFreqHz + 0.5f);
-        g_clipL  = g_clipL || featL.surgeClipping;
-        g_clipR  = g_clipR || featR.surgeClipping;
+        g_domHzR     = static_cast<uint16_t>(featR.dominantFreqHz + 0.5f);
+        g_clipR      = g_clipR || featR.surgeClipping;
+#endif
         ++g_winCount;
     }
 
@@ -492,61 +545,89 @@ void loop() {
     if ((canDue || jsonDue) && g_winCount > 0) {
         const float invN   = 1.0f / static_cast<float>(g_winCount);
         const float rmsMvL = std::sqrt(g_rmsMvSqL * invN);
+        const float vibL   = std::sqrt(g_rmsSqL * invN);
+#if TECHBIT_NODE_HAS_RIGHT_VIB
         const float rmsMvR = std::sqrt(g_rmsMvSqR * invN);
+        const float vibR   = std::sqrt(g_rmsSqR * invN);
+#else
+        const float rmsMvR = rmsMvL;
+        const float vibR   = vibL;
+#endif
 
+        float tL = 0.0f;
+        float tR = 0.0f;
+        float rhPct = 0.0f;
+        bool shtOk  = false;
+#if TECHBIT_ENABLE_TEMP
         bool tempOkL = false;
         bool tempOkR = false;
 #if TECHBIT_NODE_HAS_NTC
-        float tL = ntcRawToCelsius(g_adc.tempLeftRaw(), tempOkL);
-        float tR = ntcRawToCelsius(g_adc.tempRightRaw(), tempOkR);
+        tL = ntcRawToCelsius(g_adc.tempLeftRaw(), tempOkL);
+        tR = ntcRawToCelsius(g_adc.tempRightRaw(), tempOkR);
 #else
-        float tL = 25.0f; // No NTC inputs on this board: temperature comes from the SHT40 only
-        float tR = 25.0f;
+        tL = 25.0f; // No NTC inputs on this board: temperature comes from the SHT40 only
+        tR = 25.0f;
 #endif
-        float rhPct = 0.0f;
-        bool shtOk  = false;
-
 #if ENABLE_SHT40
         if (g_sht40.isValid()) {
-            shtOk = true;
-            rhPct = g_sht40.humidityPct();
-            tL    = g_sht40.tempC();
+            shtOk   = true;
+            rhPct   = g_sht40.humidityPct();
+            tL      = g_sht40.tempC();
             tempOkL = true;
             if (!tempOkR) {
-                // Single PCB bench mode: mirror SHT40 if 2nd analog NTC is absent
                 tR      = tL;
                 tempOkR = true;
             }
         }
 #endif
+#endif // TECHBIT_ENABLE_TEMP
 
         can2::AxleTelemetry pkt{};
         pkt.nodeId         = g_nodeId24;
         pkt.tempLeftC      = tL;
         pkt.tempRightC     = tR;
-        pkt.vibRmsLeft     = std::sqrt(g_rmsSqL * invN);
-        pkt.vibRmsRight    = std::sqrt(g_rmsSqR * invN);
+        pkt.vibRmsLeft     = vibL;
+        pkt.vibRmsRight    = vibR;
         pkt.vibPeakLeft    = g_peakL;
-        pkt.vibPeakRight   = g_peakR;
         pkt.crestLeft      = g_crestL;
-        pkt.crestRight     = g_crestR;
         pkt.domFreqLeftHz  = g_domHzL;
-        pkt.domFreqRightHz = g_domHzR;
         pkt.kurtosisLeft   = g_kurtSumL * invN;
-        pkt.kurtosisRight  = g_kurtSumR * invN;
         pkt.hfEnergyLeft   = g_hfSumL * invN;
-        pkt.hfEnergyRight  = g_hfSumR * invN;
         pkt.bandLowLeft    = g_lowSumL * invN;
-        pkt.bandLowRight   = g_lowSumR * invN;
         pkt.tonalityLeft   = g_tonalSumL * invN;
+#if TECHBIT_NODE_HAS_RIGHT_VIB
+        pkt.vibPeakRight   = g_peakR;
+        pkt.crestRight     = g_crestR;
+        pkt.domFreqRightHz = g_domHzR;
+        pkt.kurtosisRight  = g_kurtSumR * invN;
+        pkt.hfEnergyRight  = g_hfSumR * invN;
+        pkt.bandLowRight   = g_lowSumR * invN;
         pkt.tonalityRight  = g_tonalSumR * invN;
+#else
+        // Single-piezo board: mirror left vibration scalars on report only; FLAG_RIGHT_OPEN marks it as absent
+        pkt.vibPeakRight   = pkt.vibPeakLeft;
+        pkt.crestRight     = pkt.crestLeft;
+        pkt.domFreqRightHz = pkt.domFreqLeftHz;
+        pkt.kurtosisRight  = pkt.kurtosisLeft;
+        pkt.hfEnergyRight  = pkt.hfEnergyLeft;
+        pkt.bandLowRight   = pkt.bandLowLeft;
+        pkt.tonalityRight  = pkt.tonalityLeft;
+#endif
         pkt.seq            = g_txSeq;
 
         uint8_t flags = 0;
+#if TECHBIT_ENABLE_TEMP
         if (tempOkL) flags |= can2::FLAG_LEFT_OK; else flags |= can2::FLAG_LEFT_OPEN;
         if (tempOkR && !kRightSideAbsent) flags |= can2::FLAG_RIGHT_OK; else flags |= can2::FLAG_RIGHT_OPEN;
+#else
+        // Vibration-only MVP v1: left piezo is active; right channel stays FLAG_RIGHT_OPEN if single-piezo
+        flags |= can2::FLAG_LEFT_OK;
+        flags |= kRightSideAbsent ? can2::FLAG_RIGHT_OPEN : can2::FLAG_RIGHT_OK;
+#endif
         if (g_clipL) flags |= can2::FLAG_LEFT_CLIP;
+#if TECHBIT_NODE_HAS_RIGHT_VIB
         if (g_clipR) flags |= can2::FLAG_RIGHT_CLIP;
+#endif
         pkt.statusFlags = flags;
 
         if (jsonDue) {
@@ -571,14 +652,18 @@ void loop() {
             g_can.sendExtendedFrame(can2::makeExtId(can2::MSG_AXLE_ML_FEATURES, g_nodeId24), fMl, 8);
             g_can.sendExtendedFrame(can2::makeExtId(can2::MSG_AXLE_TEMP_META, g_nodeId24), fTemp, 8);
 
-            g_rmsSqL = g_rmsSqR = g_rmsMvSqL = g_rmsMvSqR = 0.0f;
-            g_peakL  = g_peakR  = 0.0f;
-            g_crestL = g_crestR = 1.0f;
-            g_kurtSumL = g_kurtSumR = 0.0f;
-            g_hfSumL   = g_hfSumR   = 0.0f;
-            g_lowSumL  = g_lowSumR  = 0.0f;
-            g_tonalSumL = g_tonalSumR = 0.0f;
-            g_clipL  = g_clipR  = false;
+            g_rmsSqL = g_rmsMvSqL = 0.0f;
+            g_peakL  = 0.0f;
+            g_crestL = 1.0f;
+            g_kurtSumL = g_hfSumL = g_lowSumL = g_tonalSumL = 0.0f;
+            g_clipL  = false;
+#if TECHBIT_NODE_HAS_RIGHT_VIB
+            g_rmsSqR = g_rmsMvSqR = 0.0f;
+            g_peakR  = 0.0f;
+            g_crestR = 1.0f;
+            g_kurtSumR = g_hfSumR = g_lowSumR = g_tonalSumR = 0.0f;
+            g_clipR  = false;
+#endif
             g_winCount = 0;
         }
     }

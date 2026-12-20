@@ -48,6 +48,7 @@ uint32_t                g_bootId        = 0;   // Power-cycle counter (NVS); ord
 uint32_t                g_eventSeq      = 0;
 uint32_t                g_lastEvalMs    = 0;
 uint32_t                g_lastDispMs    = 0;
+bool                    g_dispDirty     = true;
 #if TECHBIT_ENABLE_LTE
 uint32_t                g_lastLteHbMs   = 0;
 #endif
@@ -229,10 +230,14 @@ void loadStateFromNvs() {
     cfg.vehicleClass        = (g_prefs.getUChar("veh_cls", static_cast<uint8_t>(cfg.vehicleClass)) == 1)
                                   ? rules::VEHICLE_TRUCK
                                   : rules::VEHICLE_CROSSOVER;
+#if TECHBIT_ENABLE_TEMP
     cfg.tempWarnC           = g_prefs.getFloat("t_warn", cfg.tempWarnC);
     cfg.tempCritC           = g_prefs.getFloat("t_crit", cfg.tempCritC);
     cfg.axleTempDeltaWarnC  = g_prefs.getFloat("dt_warn", cfg.axleTempDeltaWarnC);
     cfg.axleTempDeltaCritC  = g_prefs.getFloat("dt_crit", cfg.axleTempDeltaCritC);
+#else
+    cfg.tempRulesEnabled    = false;
+#endif
     cfg.vibWarnRmsMmS       = g_prefs.getFloat("v_warn", cfg.vibWarnRmsMmS);
     cfg.vibCritRmsMmS       = g_prefs.getFloat("v_crit", cfg.vibCritRmsMmS);
     cfg.vibDeltaRatioWarn   = g_prefs.getFloat("v_rat", cfg.vibDeltaRatioWarn);
@@ -256,10 +261,12 @@ void saveConfigToNvs() {
     const rules::RuleConfig& cfg = g_rules.config();
     g_prefs.begin("tb_s3", false);
     g_prefs.putUChar("veh_cls", static_cast<uint8_t>(cfg.vehicleClass));
+#if TECHBIT_ENABLE_TEMP
     g_prefs.putFloat("t_warn", cfg.tempWarnC);
     g_prefs.putFloat("t_crit", cfg.tempCritC);
     g_prefs.putFloat("dt_warn", cfg.axleTempDeltaWarnC);
     g_prefs.putFloat("dt_crit", cfg.axleTempDeltaCritC);
+#endif
     g_prefs.putFloat("v_warn", cfg.vibWarnRmsMmS);
     g_prefs.putFloat("v_crit", cfg.vibCritRmsMmS);
     g_prefs.putFloat("v_rat", cfg.vibDeltaRatioWarn);
@@ -553,12 +560,21 @@ void printStatus() {
                   static_cast<unsigned long>(g_sd.loggedRows()),
                   static_cast<unsigned long>(g_sd.savedEvents()),
                   static_cast<unsigned long>(g_can.rxCount()));
+#if TECHBIT_ENABLE_TEMP
     Serial.printf("Class=%s tWarn=%.0fC dtWarn=%.0fC kurt=%.1f hf=%.2f z=%.1f/%.1f blMin=%lus yMs=%lu\n",
                   (cfg.vehicleClass == rules::VEHICLE_TRUCK) ? "TRUCK" : "CROSSOVER",
                   cfg.tempWarnC, cfg.axleTempDeltaWarnC, cfg.kurtosisWarn, cfg.hfEnergyWarn,
                   cfg.zScoreWarn, cfg.zScoreCrit,
                   static_cast<unsigned long>(cfg.baselineMinSamples),
                   static_cast<unsigned long>(cfg.yellowConfirmMs));
+#else
+    Serial.printf("Class=%s Mode=VIB_ONLY vib=%.1f/%.1f kurt=%.1f hf=%.2f z=%.1f/%.1f blMin=%lus yMs=%lu\n",
+                  (cfg.vehicleClass == rules::VEHICLE_TRUCK) ? "TRUCK" : "CROSSOVER",
+                  cfg.vibWarnRmsMmS, cfg.vibCritRmsMmS, cfg.kurtosisWarn, cfg.hfEnergyWarn,
+                  cfg.zScoreWarn, cfg.zScoreCrit,
+                  static_cast<unsigned long>(cfg.baselineMinSamples),
+                  static_cast<unsigned long>(cfg.yellowConfirmMs));
+#endif
     const auto* nodes = g_rules.nodes();
     for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
         if (!nodes[i].used) continue;
@@ -709,7 +725,11 @@ void handleSerialCmd(const char* line) {
         sim.severity      = rules::SEV_YELLOW;
         sim.triggerNodeId = 0x998877U;
         std::snprintf(sim.wheelCode, sizeof(sim.wheelCode), "P2-L");
+#if TECHBIT_ENABLE_TEMP
         std::snprintf(sim.reason, sizeof(sim.reason), "TEMP_DELTA_HIGH");
+#else
+        std::snprintf(sim.reason, sizeof(sim.reason), "ML_BEARING_IMPULSE");
+#endif
         triggerBlackBoxUpload(sim, millis());
     } else if (std::strcmp(line, "dump") == 0) {
         printStatus();
@@ -876,6 +896,7 @@ void loop() {
     // 4. Periodic 1-Hz Black Box Snapshot + Rule Engine Evaluation + Cabin LED
     if (nowMs - g_lastEvalMs >= 1000U) {
         g_lastEvalMs = nowMs;
+        g_dispDirty  = true;
 
         const uint32_t utcSec = currentUtcEpoch(nowMs);
         can2::AxleTelemetry sums[kMaxTrackedNodes];
@@ -907,10 +928,18 @@ void loop() {
         }
     }
 
-    if (g_lastDispMs == 0U || (nowMs - g_lastDispMs >= 200U)) {
+    // Adaptive display refresh: 5 Hz when animating (self-test, RED flash, searching spinner),
+    // 2 Hz / on new 1 Hz telemetry when steady GREEN — cuts idle SPI traffic ~2.5x.
+    const auto& dispInd = g_rules.indicator();
+    const bool dispAnimating = (nowMs < g_ledTestEndMs) ||
+                               (dispInd.driverSeverity == rules::SEV_RED) ||
+                               (dispInd.activeNodeCount == 0U);
+    const uint32_t dispPeriodMs = dispAnimating ? 200U : 500U;
+    if (g_lastDispMs == 0U || g_dispDirty || (nowMs - g_lastDispMs >= dispPeriodMs)) {
         g_lastDispMs = nowMs;
+        g_dispDirty  = false;
         g_display.renderDashboard(
-            g_rules.indicator(),
+            dispInd,
             g_rules.config(),
             g_rules.nodes(),
             kMaxTrackedNodes,
