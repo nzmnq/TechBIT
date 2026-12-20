@@ -1,0 +1,30 @@
+cff-version: 1.2.0
+message: "If you use this hardware or software, please cite it as below."
+type: software
+title: "WheelGuard: wheel, brake and bearing monitoring for trucks and trailers"
+abstract: >-
+  Open-source system by the TechBIT team (Lviv, Ukraine) that measures hub
+  temperature and vibration at each wheel of a truck and trailer, compares the
+  left and right wheel of every axle and warns the driver on an in-cab screen
+  about a stuck brake, a dragging brake or a failing wheel bearing. Includes
+  KiCad PCB designs, ESP32-S3 firmware (PlatformIO), an engineering workbench
+  and the product website.
+authors:
+  - name: "TechBIT"
+    city: "Lviv"
+    country: "UA"
+repository-code: "https://github.com/nzmnq/TechBIT"
+license: GPL-3.0
+keywords:
+  - truck
+  - trailer
+  - brake monitoring
+  - wheel bearing monitoring
+  - wheel hub temperature
+  - vibration analysis
+  - predictive maintenance
+  - fleet
+  - ESP32-S3
+  - KiCad
+  - PlatformIO
+  - open hardware
