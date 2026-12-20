@@ -1,93 +1,147 @@
-export interface ComparisonRow {
-  criterion: string;
-  hand: string;
-  pyrometer: string;
-  tpms: string;
-  continuous: string;
+import type { Locale } from '@/lib/site-config';
+
+interface ComparisonRow {
+  criterionUk: string;
+  criterionEn: string;
+  wheelGuardUk: string;
+  wheelGuardEn: string;
+  manualUk: string;
+  manualEn: string;
+  tpmsUk: string;
+  tpmsEn: string;
+  thermalCapsUk: string;
+  thermalCapsEn: string;
 }
 
-export const COMPARISON_ROWS_UK: ComparisonRow[] = [
+const ROWS: readonly ComparisonRow[] = [
   {
-    criterion: 'Працює під час руху',
-    hand: 'Ні, лише на зупинці або стоянці',
-    pyrometer: 'Ні, водій має зупинитися й обійти зчіпку',
-    tpms: 'Так, передає тиск і температуру повітря в шині на ходу',
-    continuous: 'Так, рамний модуль безперервно вимірює температуру й вібрацію чотирьох коліс під час руху',
+    criterionUk: 'Що саме контролює',
+    criterionEn: 'What it monitors',
+    wheelGuardUk: 'Температура + вібрація гальм, ступиць і підшипників безперервно в русі',
+    wheelGuardEn: 'Continuous brake, hub, and bearing temperature + vibration while driving',
+    manualUk: 'Вибірковий дотик/пірометр лише на зупинках',
+    manualEn: 'Spot check by hand or IR gun at stops only',
+    tpmsUk: 'Тиск і температура повітря всередині шини',
+    tpmsEn: 'Air pressure and air temperature inside tire cavity',
+    thermalCapsUk: 'Зміна кольору ковпачка на гайці після досягнення порогу',
+    thermalCapsEn: 'Visual color change on lug nut indicator after threshold',
   },
   {
-    criterion: 'Бачить заклинене гальмо й перегрів ступиці',
-    hand: 'Лише коли колесо вже гаряче на момент зупинки',
-    pyrometer: 'Так, якщо водій встиг перевірити колесо до поломки',
-    tpms: 'Опосередковано й із затримкою: датчик стоїть у камері шини та міряє повітря всередині, а не саму ступицю чи супорт; вібрацію підшипника не бачить',
-    continuous: 'Так, виносні датчики стоять біля колісних вузлів, а модуль порівнює ліве й праве колесо в парі за температурою й вібрацією',
+    criterionUk: 'Коли виявляє підклинений супорт або підшипник',
+    criterionEn: 'Detection timing for seized caliper / bearing',
+    wheelGuardUk: 'На ранній стадії росту різниці температур між лівим і правим колесом осі',
+    wheelGuardEn: 'Early stage via left/right axle-pair differential rise + vibration shift',
+    manualUk: 'Коли водій зупинився (часто вже після диму або руйнування)',
+    manualEn: 'Only after stopping — often too late',
+    tpmsUk: 'Із суттєвим запізненням: тепло має пройти через диск і нагріти повітря в шині',
+    tpmsEn: 'Delayed: heat must travel through rim into tire air volume',
+    thermalCapsUk: 'Лише під час візуального обходу на стоянці',
+    thermalCapsEn: 'Only during a walk-around inspection while parked',
   },
   {
-    criterion: 'Залежить від уважності водія',
-    hand: 'Повністю залежить від звички водія обходити машину в дощ, сніг і вночі',
-    pyrometer: 'Повністю залежить від того, чи водій вийшов і проміряв усі колеса',
-    tpms: 'Ні, попереджає на екрані в кабіні автоматично',
-    continuous: 'Ні, модулі самі визначають перегрів, подають сигнал на екран 3,5" зі звуком і пишуть журнал на карту пам’яті',
+    criterionUk: 'Відсіювання хибних тривог на затяжних спусках',
+    criterionEn: 'Handling long downhill braking',
+    wheelGuardUk: 'Так — порівнює парні колеса однієї осі, симетричний нагрів не дає хибної тривоги',
+    wheelGuardEn: 'Yes — compares opposite wheels on the same axle to ignore symmetric heating',
+    manualUk: 'Залежить від досвіду водія',
+    manualEn: 'Depends on driver judgment',
+    tpmsUk: 'Фіксований поріг без парної діагностики гальмівного вузла',
+    tpmsEn: 'Fixed threshold without hub-pair brake analysis',
+    thermalCapsUk: 'Одноразове спрацьовування за фіксованим порогом',
+    thermalCapsEn: 'One-time fixed threshold trigger',
   },
   {
-    criterion: 'Працює на причепі, який перечіплюють',
-    hand: 'Так, якщо водій перевіряє причіп на стоянці',
-    pyrometer: 'Так, але треба щоразу обходити причіп вручну',
-    tpms: 'Залежить від реалізації; часто потребує переприв’язки або окремого приймача',
-    continuous: 'Так, модуль причепа напряму без дротів передає дані в кабіну — водій просто обирає свій причіп на екрані',
+    criterionUk: 'Робота зі змінними напівпричепами',
+    criterionEn: 'Swappable semi-trailers',
+    wheelGuardUk: 'Автоматичне бездротове підключення причепа при зчепленні без додаткового кабелю',
+    wheelGuardEn: 'Automatic wireless trailer recognition on coupling, no extra cable',
+    manualUk: 'Потребує огляду кожного причепа вручну',
+    manualEn: 'Requires manual check on every trailer',
+    tpmsUk: 'Часто потребує ручної переприв’язки датчиків або окремого ретранслятора',
+    tpmsEn: 'Often needs manual sensor re-learning or extra repeater',
+    thermalCapsUk: 'Пасивна накладка залишається на колесі, в кабіну сигнал не передає',
+    thermalCapsEn: 'Passive cap stays on wheel, sends zero signal to cab',
+  },
+  {
+    criterionUk: 'Сповіщення водія і диспетчера',
+    criterionEn: 'Driver & dispatcher alerts',
+    wheelGuardUk: '3.5" дисплей + зумер у кабіні з точною позицією колеса + 1 SIM/GNSS диспетчеру',
+    wheelGuardEn: '3.5" cab display + buzzer with exact wheel ID + 1 SIM/GNSS to dispatch',
+    manualUk: 'Немає в русі',
+    manualEn: 'None while driving',
+    tpmsUk: 'Показ тиску в кабіні (залежно від моделі)',
+    tpmsEn: 'Pressure readout in cab (varies by model)',
+    thermalCapsUk: 'Немає — лише огляд зовні',
+    thermalCapsEn: 'None — exterior visual inspection only',
+  },
+  {
+    criterionUk: 'Живлення та обслуговування на колесах',
+    criterionEn: 'Wheel-end power & maintenance',
+    wheelGuardUk: 'Живлення від 24 В рами (1 модуль на 4 колеса), без батарейок у колесах',
+    wheelGuardEn: '24V frame power (1 module per 4 wheels), zero wheel batteries',
+    manualUk: 'Залежить від дисципліни на маршруті',
+    manualEn: 'Relies on driver discipline',
+    tpmsUk: 'Батарейки в кожному датчику, ризик пошкодження при шиномонтажі',
+    tpmsEn: 'Coin batteries in every sensor; vulnerable during tire service',
+    thermalCapsUk: 'Потрібна заміна після кожного перегріву, забруднюються в дорозі',
+    thermalCapsEn: 'Must be replaced after overheat; dirt obscures visual check',
   },
 ];
 
-interface ComparisonTableProps {
-  caption?: string;
-}
+export function ComparisonTable({ locale }: { locale: Locale }) {
+  const isUk = locale === 'uk';
 
-export function ComparisonTable({
-  caption = 'Порівняння чотирьох способів контролю перегріву коліс на тягачі та напівпричепі',
-}: ComparisonTableProps) {
   return (
-    <div className="overflow-x-auto rounded-2xl border border-[#e2dfd7] bg-white shadow-xs">
-      <table className="w-full min-w-[740px] border-collapse text-left text-[15px]">
-        <caption className="border-b border-[#e2dfd7] bg-[#f8f7f4] px-5 py-3.5 text-left text-sm font-semibold text-[#475261]">
-          {caption}
-        </caption>
-        <thead>
-          <tr className="border-b border-[#e2dfd7] bg-[#f0eee8] text-sm font-semibold text-[#141920]">
-            <th scope="col" className="w-[20%] px-4 py-3.5">
-              Властивість
-            </th>
-            <th scope="col" className="w-[18%] px-4 py-3.5">
-              Рука на ступицю на стоянці
-            </th>
-            <th scope="col" className="w-[18%] px-4 py-3.5">
-              Пірометр
-            </th>
-            <th scope="col" className="w-[22%] px-4 py-3.5">
-              Датчики тиску в шинах
-            </th>
-            <th scope="col" className="w-[22%] bg-[#fff2eb] px-4 py-3.5 text-[#9a3412]">
-              Постійний контроль температури й вібрації
-            </th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-[#e2dfd7] text-[#2d3642]">
-          {COMPARISON_ROWS_UK.map((row) => (
-            <tr key={row.criterion}>
-              <th
-                scope="row"
-                className="bg-[#faf9f6] px-4 py-4 align-top font-semibold text-[#141920]"
-              >
-                {row.criterion}
+    <div className="surface-card overflow-hidden rounded-2xl">
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[740px] border-collapse text-left text-sm">
+          <caption className="sr-only">
+            {isUk
+              ? 'Порівняння WheelGuard із ручним оглядом, шинною TPMS та термоіндикаторними накладками'
+              : 'Comparison of WheelGuard versus manual checks, tire TPMS, and passive thermal lug caps'}
+          </caption>
+          <thead>
+            <tr className="border-b border-[#11161C]/10 bg-[#F1F4F8] text-xs font-semibold uppercase tracking-wide text-[#3F4B5B]">
+              <th scope="col" className="w-[22%] px-5 py-4">
+                {isUk ? 'Критерій' : 'Criterion'}
               </th>
-              <td className="px-4 py-4 align-top">{row.hand}</td>
-              <td className="px-4 py-4 align-top">{row.pyrometer}</td>
-              <td className="px-4 py-4 align-top">{row.tpms}</td>
-              <td className="bg-[#fff9f5] px-4 py-4 align-top font-semibold text-[#141920]">
-                {row.continuous}
-              </td>
+              <th scope="col" className="w-[26%] bg-[#11161C] px-5 py-4 text-white">
+                WheelGuard (TechBIT)
+              </th>
+              <th scope="col" className="w-[17%] px-5 py-4">
+                {isUk ? 'Ручний огляд / пірометр' : 'Manual / IR gun'}
+              </th>
+              <th scope="col" className="w-[18%] px-5 py-4">
+                {isUk ? 'Шинна TPMS' : 'Tire TPMS'}
+              </th>
+              <th scope="col" className="w-[17%] px-5 py-4">
+                {isUk ? 'Термоковпачки' : 'Thermal lug caps'}
+              </th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody className="divide-y divide-[#11161C]/8">
+            {ROWS.map((row) => (
+              <tr key={row.criterionUk} className="align-top">
+                <th scope="row" className="px-5 py-4 font-semibold text-[#11161C]">
+                  {isUk ? row.criterionUk : row.criterionEn}
+                </th>
+                <td className="bg-[#FFF7ED] px-5 py-4 font-semibold text-[#11161C]">
+                  {isUk ? row.wheelGuardUk : row.wheelGuardEn}
+                </td>
+                <td className="px-5 py-4 text-[#3F4B5B]">
+                  {isUk ? row.manualUk : row.manualEn}
+                </td>
+                <td className="px-5 py-4 text-[#3F4B5B]">
+                  {isUk ? row.tpmsUk : row.tpmsEn}
+                </td>
+                <td className="px-5 py-4 text-[#3F4B5B]">
+                  {isUk ? row.thermalCapsUk : row.thermalCapsEn}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

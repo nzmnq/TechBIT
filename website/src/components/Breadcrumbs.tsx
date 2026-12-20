@@ -1,39 +1,27 @@
 import Link from 'next/link';
-import type { BreadcrumbItem } from '@/lib/seo';
-import type { Locale } from '@/lib/site-config';
 
-interface BreadcrumbsProps {
-  items: BreadcrumbItem[];
-  locale: Locale;
+export interface BreadcrumbItem {
+  name: string;
+  href?: string;
 }
 
-export function Breadcrumbs({ items, locale }: BreadcrumbsProps) {
+export function Breadcrumbs({ items }: { items: readonly BreadcrumbItem[] }) {
   return (
-    <nav
-      aria-label={locale === 'uk' ? 'Навігаційний ланцюжок' : 'Breadcrumb'}
-      className="mb-6 text-sm text-[#5d6878]"
-    >
-      <ol className="flex flex-wrap items-center gap-x-2 gap-y-1">
+    <nav aria-label="Breadcrumb" className="mb-6">
+      <ol className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-[#5A6779]">
         {items.map((item, idx) => {
           const isLast = idx === items.length - 1;
           return (
-            <li key={item.path} className="inline-flex items-center gap-2">
-              {idx > 0 && (
-                <span aria-hidden="true" className="text-[#a39e93]">
-                  /
-                </span>
-              )}
-              {isLast ? (
-                <span aria-current="page" className="font-semibold text-[#141920]">
-                  {item.name}
-                </span>
-              ) : (
-                <Link
-                  href={item.path}
-                  className="underline decoration-[#c8c3b8] underline-offset-4 hover:text-[#c2410c]"
-                >
+            <li key={`${item.name}-${idx}`} className="inline-flex items-center gap-1.5">
+              {idx > 0 && <span aria-hidden="true">/</span>}
+              {item.href && !isLast ? (
+                <Link href={item.href} className="hover:text-[#11161C]">
                   {item.name}
                 </Link>
+              ) : (
+                <span aria-current={isLast ? 'page' : undefined} className="text-[#11161C]">
+                  {item.name}
+                </span>
               )}
             </li>
           );

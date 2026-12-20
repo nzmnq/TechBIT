@@ -1,61 +1,67 @@
-import { buildMetadata, getBreadcrumbJsonLd, getFaqJsonLd } from '@/lib/seo';
-import { SITE_CONFIG } from '@/lib/site-config';
-import { FAQ_ITEMS_UK } from '@/content/faq-uk';
-import { JsonLd } from '@/components/JsonLd';
+import Link from 'next/link';
+import { buildBreadcrumbJsonLd, buildFaqJsonLd, buildPageMetadata } from '@/lib/seo';
+import { FAQ_UK } from '@/lib/faq-data';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
+import { JsonLd } from '@/components/JsonLd';
 import { FaqList } from '@/components/FaqList';
 import { ContactActions } from '@/components/ContactActions';
 
-export const metadata = buildMetadata({
+export const metadata = buildPageMetadata({
   locale: 'uk',
   path: '/pytannia/',
-  title: `Питання й відповіді про систему ${SITE_CONFIG.productName.uk}`,
+  title: 'Часті питання про WheelGuard (FAQ)',
   description:
-    'Чесні відповіді на запитання перевізників: скільки модулів на зчіпку, хибні тривоги на спусках, перечіплювання причепа, живлення 12/24 В і USB 5 В, робота без покриття та обмеження системи.',
+    'Відповіді на практичні питання перевізників і механіків про WheelGuard: кількість модулів, підйомна вісь, перечеплення напівпричепів, живлення, 1 SIM-картка та ціна за запитом.',
 });
 
-const BREADCRUMBS = [
-  { name: 'Головна', path: '/' },
-  { name: 'Питання й відповіді', path: '/pytannia/' },
-];
-
-export default function FaqUkPage() {
+export default function FaqPage() {
   return (
-    <>
-      <JsonLd data={getBreadcrumbJsonLd(BREADCRUMBS)} />
-      <JsonLd data={getFaqJsonLd(FAQ_ITEMS_UK)} />
+    <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6 lg:px-8">
+      <JsonLd
+        data={[
+          buildBreadcrumbJsonLd([
+            { name: 'Головна', path: '/' },
+            { name: 'Часті питання', path: '/pytannia/' },
+          ]),
+          buildFaqJsonLd(FAQ_UK),
+        ]}
+      />
 
-      <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6 sm:py-14">
-        <Breadcrumbs items={BREADCRUMBS} locale="uk" />
+      <Breadcrumbs items={[{ name: 'Головна', href: '/' }, { name: 'Часті питання' }]} />
 
-        <header className="max-w-3xl">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#c2410c]">
-            Часті запитання
-          </p>
-          <h1 className="mt-2 text-3xl font-semibold leading-tight tracking-tight text-[#141920] sm:text-4xl">
-            Питання й відповіді про контроль гальм і коліс
-          </h1>
-          <p className="mt-4 text-lg leading-relaxed text-[#475261]">
-            Зібрали запитання, які власники автопарків і механіки ставлять найчастіше під час розмови, включно з чесним переліком того, чого система не робить.
-          </p>
-        </header>
+      <header>
+        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[#B84309]">
+          Відповіді інженерів TechBIT
+        </p>
+        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-[#11161C] sm:text-4xl">
+          Часті питання про систему контролю коліс WheelGuard
+        </h1>
+        <p className="mt-3 text-base leading-relaxed text-[#3F4B5B]">
+          Зібрали ключові технічні та комерційні питання, які найчастіше ставлять власники автопарків, механіки й логісти перед встановленням системи.
+        </p>
+      </header>
 
-        <section aria-label="Список питань і відповідей" className="mt-10">
-          <FaqList items={FAQ_ITEMS_UK} headingLevel="h2" />
-        </section>
+      <section className="mt-8">
+        <FaqList items={FAQ_UK} />
+      </section>
 
-        <section className="mt-12 rounded-2xl bg-[#11161d] p-6 text-white sm:p-8">
-          <h2 className="text-xl font-semibold text-white">
-            Не знайшли відповідь на своє питання?
-          </h2>
-          <p className="mt-2 max-w-2xl text-[15px] text-[#cbd5e1]">
-            Зателефонуйте або напишіть у Viber чи Telegram — {SITE_CONFIG.contact.personName.uk} відповість по суті, без шаблонних скриптів.
-          </p>
-          <div className="mt-5">
-            <ContactActions locale="uk" placement="faq_uk" tone="dark" showPhoneNumber />
-          </div>
-        </section>
-      </div>
-    </>
+      <section className="mt-12 surface-card rounded-[20px] p-6 sm:p-8">
+        <h2 className="text-xl font-semibold text-[#11161C]">Не знайшли відповідь на своє питання?</h2>
+        <p className="mt-2 text-sm text-[#3F4B5B]">
+          Напишіть або зателефонуйте нам напряму, або перегляньте{' '}
+          <Link href="/yak-pratsiuie/" className="font-semibold text-[#B84309] underline">
+            інтерактивну схему WheelGuard
+          </Link>{' '}
+          та{' '}
+          <Link href="/statti/" className="font-semibold text-[#B84309] underline">
+            технічні статті
+          </Link>
+          .
+        </p>
+        <div className="mt-5">
+          <ContactActions locale="uk" />
+        </div>
+      </section>
+    </div>
   );
 }

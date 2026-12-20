@@ -1,34 +1,30 @@
+import { ChevronDownIcon } from './Icons';
+
 export interface FaqItem {
   question: string;
   answer: string;
 }
 
-interface FaqListProps {
-  items: ReadonlyArray<FaqItem>;
-  headingLevel?: 'h2' | 'h3';
-}
-
-/**
- * Усі відповіді одразу присутні у видимій розмітці HTML:
- * легко читати з телефону та цитувати пошуковими системами й ШІ.
- */
-export function FaqList({ items, headingLevel = 'h2' }: FaqListProps) {
-  const Heading = headingLevel;
-
+export function FaqList({ items }: { items: readonly FaqItem[] }) {
   return (
-    <div className="space-y-4">
-      {items.map((item) => (
-        <article
+    <div className="space-y-3">
+      {items.map((item, index) => (
+        <details
           key={item.question}
-          className="surface-card rounded-2xl p-5 sm:p-6"
+          open={index === 0}
+          className="surface-card group rounded-2xl px-5 py-4 sm:px-6"
         >
-          <Heading className="text-lg font-semibold leading-snug text-[#141920]">
-            {item.question}
-          </Heading>
-          <p className="mt-2.5 text-[15.5px] leading-relaxed text-[#475261]">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-4 text-base font-semibold text-[#11161C] [&::-webkit-details-marker]:hidden">
+            <span>{item.question}</span>
+            <ChevronDownIcon
+              size={18}
+              className="shrink-0 text-[#5A6779] transition-transform duration-150 ease-out group-open:rotate-180"
+            />
+          </summary>
+          <p className="mt-3 border-t border-[#11161C]/8 pt-3 text-sm leading-relaxed text-[#3F4B5B] sm:text-[15px]">
             {item.answer}
           </p>
-        </article>
+        </details>
       ))}
     </div>
   );

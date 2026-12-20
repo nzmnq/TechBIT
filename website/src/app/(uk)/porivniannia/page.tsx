@@ -1,124 +1,101 @@
 import Link from 'next/link';
-import { buildMetadata, getBreadcrumbJsonLd } from '@/lib/seo';
-import { SITE_CONFIG } from '@/lib/site-config';
-import { JsonLd } from '@/components/JsonLd';
+import { buildBreadcrumbJsonLd, buildPageMetadata } from '@/lib/seo';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
+import { JsonLd } from '@/components/JsonLd';
 import { ComparisonTable } from '@/components/ComparisonTable';
 import { ContactActions } from '@/components/ContactActions';
 import { ArrowRightIcon } from '@/components/Icons';
 
-export const metadata = buildMetadata({
+export const metadata = buildPageMetadata({
   locale: 'uk',
   path: '/porivniannia/',
-  title: 'Порівняння способів контролю перегріву коліс на фурі',
+  title: 'Порівняння WheelGuard із TPMS, пірометром і термоковпачками',
   description:
-    'Чим постійний контроль температури й вібрації чотирьох коліс одним рамним модулем відрізняється від перевірки ступиці рукою, пірометра та датчиків тиску в шинах.',
+    'Об’єктивне порівняння системи контролю гальм і ступиць WheelGuard із ручним оглядом пірометром, шинною TPMS та термоіндикаторними накладками на гайки.',
 });
 
-const BREADCRUMBS = [
-  { name: 'Головна', path: '/' },
-  { name: 'Порівняння', path: '/porivniannia/' },
-];
-
-export default function ComparisonUkPage() {
+export default function ComparisonPage() {
   return (
-    <>
-      <JsonLd data={getBreadcrumbJsonLd(BREADCRUMBS)} />
+    <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
+      <JsonLd
+        data={buildBreadcrumbJsonLd([
+          { name: 'Головна', path: '/' },
+          { name: 'Порівняння підходів', path: '/porivniannia/' },
+        ])}
+      />
 
-      <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 sm:py-14">
-        <Breadcrumbs items={BREADCRUMBS} locale="uk" />
+      <Breadcrumbs items={[{ name: 'Головна', href: '/' }, { name: 'Порівняння' }]} />
 
-        <header className="max-w-3xl">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#c2410c]">
-            Порівняння підходів
-          </p>
-          <h1 className="mt-2 text-3xl font-semibold leading-tight tracking-tight text-[#141920] sm:text-4xl">
-            Чим постійний контроль коліс відрізняється від того, що перевізники роблять зараз
-          </h1>
-          <p className="mt-4 text-lg leading-relaxed text-[#475261]">
-            Більшість автопарків перевіряє нагрів коліс рукою на стоянці, пірометром або частково покладається на датчики тиску в шинах. Нижче — чесне порівняння чотирьох способів без прив’язки до конкретних брендів.
-          </p>
-        </header>
+      <header className="max-w-3xl">
+        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[#B84309]">
+          Вибір підходу для автопарку
+        </p>
+        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-[#11161C] sm:text-4xl">
+          Порівняння WheelGuard із ручним оглядом, шинною TPMS і термоковпачками
+        </h1>
+        <p className="mt-4 text-base leading-relaxed text-[#3F4B5B] sm:text-lg">
+          Різні засоби контролю закривають різні ризики. Шинна TPMS стежить за тиском повітря в шині, пірометр дає точковий зріз на зупинці, а <strong className="font-semibold text-[#11161C]">WheelGuard</strong> безперервно контролює самі гальмівні та ступичні вузли на тягачі й напівпричепі в русі.
+        </p>
+      </header>
 
-        <section aria-labelledby="comparison-table-heading" className="mt-10">
-          <h2 id="comparison-table-heading" className="sr-only">
-            Таблиця порівняння чотирьох способів перевірки коліс
+      <section aria-labelledby="table-heading" className="mt-10">
+        <h2 id="table-heading" className="mb-4 text-xl font-semibold text-[#11161C]">
+          Зведена таблиця характеристик
+        </h2>
+        <ComparisonTable locale="uk" />
+      </section>
+
+      <section aria-labelledby="when-what-heading" className="mt-12 grid gap-4 md:grid-cols-3">
+        <article className="surface-card rounded-2xl p-6">
+          <h2 id="when-what-heading" className="text-lg font-semibold text-[#11161C]">
+            Коли достатньо TPMS?
           </h2>
-          <ComparisonTable />
-        </section>
+          <p className="mt-2 text-sm leading-relaxed text-[#3F4B5B]">
+            Якщо головна задача — економія ресурсу шин, контроль тиску та раннє виявлення повільного проколу. Проте для гальмівних супортів і підшипників ступиць TPMS реагує із запізненням. Детальніше — у{' '}
+            <Link href="/statti/tpms-chy-kontrol-temperatury-halm/" className="font-semibold text-[#B84309] underline">
+              статті про різницю між TPMS і контролем гальм
+            </Link>
+            .
+          </p>
+        </article>
 
-        <section aria-labelledby="details-heading" className="mt-12 grid gap-5 md:grid-cols-2">
-          <h2 id="details-heading" className="sr-only">
-            Пояснення до кожного способу
-          </h2>
+        <article className="surface-card rounded-2xl p-6">
+          <h3 className="text-lg font-semibold text-[#11161C]">Коли потрібен WheelGuard?</h3>
+          <p className="mt-2 text-sm leading-relaxed text-[#3F4B5B]">
+            Коли потрібно попереджати перегрів супорта, руйнування підшипника ступиці та ризик пожежі в дорозі на тягачах і змінних напівпричепах — без батарейок у колесах і без ручної переприв’язки причепа.
+          </p>
+        </article>
 
-          <article className="surface-card rounded-2xl p-6">
-            <h3 className="text-lg font-semibold text-[#141920]">
-              Рука на ступицю на стоянці
-            </h3>
-            <p className="mt-2 text-[15px] leading-relaxed text-[#475261]">
-              Найпоширеніша звичка досвідчених водіїв. Не коштує нічого, але працює лише після зупинки: якщо супорт почав клинити через 20 кілометрів після виїзду, до наступної стоянки колесо може їхати перегрітим кілька годин.
-            </p>
-          </article>
+        <article className="surface-card rounded-2xl p-6">
+          <h3 className="text-lg font-semibold text-[#11161C]">Чи можна поєднати?</h3>
+          <p className="mt-2 text-sm leading-relaxed text-[#3F4B5B]">
+            Так. WheelGuard монтується на рамі й ступицях і не займає вентиль чи порожнину шини, тому вільно працює поруч із наявною шинною TPMS або штатною GPS-телематикою тягача.
+          </p>
+        </article>
+      </section>
 
-          <article className="surface-card rounded-2xl p-6">
-            <h3 className="text-lg font-semibold text-[#141920]">
-              Інфрачервоний пірометр
-            </h3>
-            <p className="mt-2 text-[15px] leading-relaxed text-[#475261]">
-              Дає точне число на зупинці й дозволяє порівняти температуру лівого та правого колеса без ризику обпектися. Обмеження те саме: пірометр не працює в русі й повністю залежить від дисципліни водія.
-            </p>
-          </article>
-
-          <article className="surface-card rounded-2xl p-6">
-            <h3 className="text-lg font-semibold text-[#141920]">
-              Датчики тиску в шинах
-            </h3>
-            <p className="mt-2 text-[15px] leading-relaxed text-[#475261]">
-              Частина систем контролю тиску в шинах також показує температуру повітря всередині шини. Вони добре стежать за проколами й спущеним колесом, але сам датчик стоїть у повітряній камері шини, а не біля ступиці чи супорта — тепло від гальм доходить туди через диск із затримкою, а вібрацію підшипника такі датчики не вимірюють.
-            </p>
-          </article>
-
-          <article className="surface-card rounded-2xl border-[#fed7aa] bg-[#fffaf6] p-6">
-            <h3 className="text-lg font-semibold text-[#9a3412]">
-              Постійний контроль температури й вібрації
-            </h3>
-            <p className="mt-2 text-[15px] leading-relaxed text-[#2d3642]">
-              {SITE_CONFIG.productName.uk} використовує по одному захищеному модулю на рамі тягача й причепа (по чотири колеса на кожен модуль), вимірює температуру й вібрацію біля коліс під час руху та порівнює парні колеса. Система не замінює контроль тиску в шинах, а закриває саме вузол гальм і ступиць.
-            </p>
-          </article>
-        </section>
-
-        <div className="mt-10 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#e2dfd7] bg-white p-5">
+      <section className="mt-12 surface-card rounded-[20px] p-6 sm:p-8">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <p className="text-base font-semibold text-[#141920]">
-              Хочете прочитати розгорнутий розбір усіх чотирьох методів?
-            </p>
-            <p className="mt-1 text-sm text-[#475261]">
-              Окрема стаття з практичними сценаріями рейсу й обмеженнями кожного підходу.
+            <h2 className="text-xl font-semibold text-[#11161C]">
+              Хочете перевірити сумісність із вашими тягачами та причепами?
+            </h2>
+            <p className="mt-1 text-sm text-[#3F4B5B]">
+              Зв’яжіться з інженерами TechBIT напряму — без посередників і нав’язливих дзвінків.
             </p>
           </div>
           <Link
-            href="/statti/iak-pereviriaiut-perehriv-kolis-chotyry-sposoby/"
-            className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#c2410c] hover:text-[#9a3412]"
+            href="/yak-pratsiuie/"
+            className="pressable inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl bg-white ps-4 pe-3.5 text-sm font-semibold text-[#11161C] ring-1 ring-[#11161C]/12 hover:bg-[#F1F4F8]"
           >
-            <span>Читати статтю</span>
-            <ArrowRightIcon className="h-4 w-4 shrink-0" />
+            <span>Дивитись схему роботи</span>
+            <ArrowRightIcon size={15} />
           </Link>
         </div>
-
-        <section className="mt-10 rounded-2xl bg-[#11161d] p-6 text-white sm:p-8">
-          <h2 className="text-xl font-semibold text-white">
-            Підкажемо, чи підходить система під ваш режим роботи
-          </h2>
-          <p className="mt-2 max-w-2xl text-[15px] text-[#cbd5e1]">
-            Відповідає {SITE_CONFIG.contact.personName.uk}. Без нав’язування — чесно скажемо, що система вирішує, а чого не робить.
-          </p>
-          <div className="mt-5">
-            <ContactActions locale="uk" placement="comparison_uk" tone="dark" />
-          </div>
-        </section>
-      </div>
-    </>
+        <div className="mt-5">
+          <ContactActions locale="uk" />
+        </div>
+      </section>
+    </div>
   );
 }

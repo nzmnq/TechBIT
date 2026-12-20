@@ -1,40 +1,46 @@
-# Осьовик — система контролю гальм і коліс від TechBIT
+# WheelGuard by TechBIT
 
-> Осьовик — система контролю гальм і коліс від TechBIT: один захищений модуль на рамі машини безперервно вимірює температуру й вібрацію чотирьох коліс (двох пар) і напряму передає попередження про перегрів на екран у кабіні.
+> WheelGuard is a continuous wheel, brake, and hub-bearing temperature and vibration monitoring system for heavy trucks and semi-trailers, engineered by TechBIT in Lviv, Ukraine. It pairs 1 compact frame-mounted module per 4 wheels (2 axles) on both the tractor and the semi-trailer with a 3.5-inch cab display unit that warns the driver and dispatcher before a seized brake caliper or failing wheel bearing escalates into roadside breakdown or fire.
 
-Osovyk is a wheel and brake monitoring system by TechBIT where one frame-mounted module per vehicle continuously measures temperature and vibration across four wheels (two pairs) and sends overheating alerts directly to an in-cab display unit.
+## Core Architecture
 
-## Коротко про продукт
+- **Frame-mounted modules (1 per 4 wheels / 2 axle pairs):** One sealed module on the tractor chassis monitors all 4 tractor wheels (front + drive axles). A second module on the semi-trailer chassis monitors 4 working wheels (2 working axles; the middle lift axle is not monitored).
+- **Axle-pair asymmetry detection:** Each wheel is continuously compared against its opposite wheel on the same axle pair using both temperature and vibration channels. Symmetric heating on long mountain descents is separated from single-wheel anomalies such as a sticking caliper or failing hub bearing.
+- **Automatic trailer recognition:** When a tractor couples to another equipped semi-trailer, the cab unit automatically pairs with the trailer module over a dedicated wireless link — no manual pairing or extra trailer cable plug.
+- **Cab display unit (3.5-inch display):** Mounted in the cab on USB 5V power with a rotary control knob, one button, an audible buzzer, and a single cellular SIM + GNSS location channel for fleet dispatcher alerts.
+- **Commercial terms:** Price on request (depends on fleet size, axle layout, and tractor/trailer ratio). No recurring software fees are forced by default; telemetry connectivity uses one standard SIM card in the cab unit.
 
-- Архітектура: лише три блоки на зчіпку — один рамний модуль на тягачі (4 колеса / 2 пари), один такий самий модуль на причепі (4 колеса на двох робочих осях) і один кабінний прилад із екраном 3,5" та поворотною ручкою.
-- Принцип роботи: виносні датчики біля коліс вимірюють температуру й вібрацію; кожен рамний модуль сам порівнює ліве й праве колесо в парі та автономно веде журнал на вбудовану карту пам’яті.
-- Зв’язок і живлення: рамні модулі працюють від бортової мережі 12/24 В і напряму без дротів передають дані в кабіну (без перекидних кабелів і без окремого шлюзу). Прилад у кабіні живиться від звичайної зарядки USB 5 В, має звуковий сигнал і одну спільну SIM-картку з визначенням координат для сповіщень власнику.
-- Ціна: ціна за запитом (залежить від кількості модулів у парку).
-- Команда: TechBIT, Львів, Україна (Назарій Доскочинський, Тарас Недовіз, Матвій Івков).
+## Key Pages (Ukrainian — Primary)
 
-## Основні сторінки українською
+- [Головна сторінка WheelGuard](https://wheelguard.com.ua/): Огляд системи, 3D-рендери встановлення на автопоїзді, інтерактивна архітектурна схема та перехід до консультації.
+- [Як працює WheelGuard](https://wheelguard.com.ua/yak-pratsiuie/): Принцип парного порівняння осі, 1 рамний модуль на 4 колеса, 3.5-дюймовий екран у кабіні та сценарії тривог.
+- [Порівняння підходів](https://wheelguard.com.ua/porivniannia/): Порівняння WheelGuard із ручним оглядом, шинною TPMS, термоіндикаторними накладками та штатною телематикою тягача.
+- [Часті питання (FAQ)](https://wheelguard.com.ua/pytannia/): Відповіді щодо встановлення, обслуговування, заміни напівпричепа, підйомних осей, живлення, роботи без зв'язку та вартості.
+- [Команда TechBIT](https://wheelguard.com.ua/pro-nas/): Хто розробляє WheelGuard у Львові (Назарій Доскочинський, Тарас Недовіз, Матвій Івков) і як зв'язатися напряму.
+- [Контакти](https://wheelguard.com.ua/kontakty/): Прямий телефон, Viber, Telegram і пошта для узгодження комплектації.
+- [Статті та технічна база](https://wheelguard.com.ua/statti/): Практичні розбори вартості простою, причин загоряння коліс, діагностики ступиць, змінних причепів і відмінностей від TPMS.
+- [Політика конфіденційності](https://wheelguard.com.ua/polityka-konfidentsiinosti/): Сайт не використовує cookies і не збирає персональні дані через форми.
 
-- Головна: /
-- Як працює система: /yak-pratsiuie/
-- Порівняння способів контролю перегріву коліс: /porivniannia/
-- Питання й відповіді: /pytannia/
-- Команда TechBIT: /pro-nas/
-- Контакти: /kontakty/
-- Статті: /statti/
-- Політика конфіденційності: /polityka-konfidentsiinosti/
+## Key Pages (English — International / Partners)
 
-## Статті (українською)
+- [WheelGuard Overview (EN)](https://wheelguard.com.ua/en/): Product architecture, 3D visual renders, and value proposition for commercial fleets and partners.
+- [How WheelGuard Works (EN)](https://wheelguard.com.ua/en/how-it-works/): Frame-mounted 4-wheel modules, axle-pair differential analysis, wireless trailer handoff, and 3.5-inch cab display.
+- [Market & Risk Context (EN)](https://wheelguard.com.ua/en/market/): Verified fire, breakdown, and downtime benchmarks (TT Club, TMC/FleetNet America, ATRI, Ukrainian carrier interviews).
+- [TechBIT Team (EN)](https://wheelguard.com.ua/en/team/): Engineering founders in Lviv, Ukraine.
+- [Contact TechBIT (EN)](https://wheelguard.com.ua/en/contact/): Direct engineering and commercial contact details.
 
-- Чому гріється ступиця на причепі й чим це закінчується: /statti/chomu-hriietsia-stupytsia-na-prychepi/
-- Скільки коштує одне заклинене колесо: /statti/skilky-koshtuie-odne-zaklynene-koleso/
-- Як перевіряють перегрів коліс: чотири способи: /statti/iak-pereviriaiut-perehriv-kolis-chotyry-sposoby/
-- Чому різниця між лівим і правим колесом важить більше, ніж сама температура: /statti/chomu-riznytsia-mizh-livym-i-pravym-kolesom-vazhyt-bilshe/
-- Пожежі фур і причепів: звідки вони починаються: /statti/pozhezhi-fur-i-prychepiv-zvidky-vony-pochynaiutsia/
+## Technical Articles (Ukrainian)
 
-## English pages
+- [Скільки коштує одне заклинене колесо на трасі](https://wheelguard.com.ua/statti/skilky-koshtuie-odne-zaklynene-koleso/)
+- [Чому горять колеса і гальма у вантажівок та напівпричепів](https://wheelguard.com.ua/statti/chomu-horiat-kolesa-i-halma-u-vantazhivok/)
+- [Як вчасно помітити перегрів ступиці та підшипника колеса](https://wheelguard.com.ua/statti/iak-vchasno-pomityty-perehriv-stupytci/)
+- [Контроль коліс напівпричепа, коли тягачі змінюються](https://wheelguard.com.ua/statti/kontrol-koles-prychipa-koli-tiagachi-zminiuiutsia/)
+- [TPMS чи контроль температури гальм і ступиць: у чому різниця](https://wheelguard.com.ua/statti/tpms-chy-kontrol-temperatury-halm/)
 
-- Home: /en/
-- How it works: /en/how-it-works/
-- Problem and market: /en/market/
-- Team: /en/team/
-- Contact: /en/contact/
+## Direct Contact
+
+- Contact person: Назарій Доскочинський (Nazarii Doskochynskyi), TechBIT, Lviv, Ukraine
+- Phone: +380 (96) 923-04-68 (`tel:+380969230468`)
+- Viber: `viber://chat?number=%2B380969230468`
+- Telegram: https://t.me/Techbitcorp (`@Techbitcorp`)
+- Email: techbit.corp@gmail.com

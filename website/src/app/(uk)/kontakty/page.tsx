@@ -1,123 +1,140 @@
-import { buildMetadata, getBreadcrumbJsonLd } from '@/lib/seo';
-import { SITE_CONFIG } from '@/lib/site-config';
-import { JsonLd } from '@/components/JsonLd';
+import Link from 'next/link';
+import { CONTACTS, TEAM_MEMBERS } from '@/lib/site-config';
+import { buildBreadcrumbJsonLd, buildPageMetadata } from '@/lib/seo';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
+import { JsonLd } from '@/components/JsonLd';
 import { ContactActions } from '@/components/ContactActions';
-import { MailIcon, MapPinIcon, PhoneIcon } from '@/components/Icons';
 
-export const metadata = buildMetadata({
+export const metadata = buildPageMetadata({
   locale: 'uk',
   path: '/kontakty/',
-  title: `Контакти ${SITE_CONFIG.teamName} — дзвінок, Viber, Telegram`,
-  description: `Прямий контакт команди TechBIT у Львові: ${SITE_CONFIG.contact.personName.uk}. Телефон, Viber, Telegram і пошта для запитань про систему ${SITE_CONFIG.productName.uk}.`,
+  title: 'Контакти TechBIT — замовити розрахунок WheelGuard',
+  description:
+    'Прямі контакти розробників WheelGuard (TechBIT, Львів): телефон +380 (96) 923-04-68, Viber, Telegram @Techbitcorp та email techbit.corp@gmail.com. Ціна за запитом.',
 });
 
-const BREADCRUMBS = [
-  { name: 'Головна', path: '/' },
-  { name: 'Контакти', path: '/kontakty/' },
-];
-
-export default function ContactUkPage() {
+export default function ContactsUkPage() {
   return (
-    <>
-      <JsonLd data={getBreadcrumbJsonLd(BREADCRUMBS)} />
+    <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
+      <JsonLd
+        data={buildBreadcrumbJsonLd([
+          { name: 'Головна', path: '/' },
+          { name: 'Контакти', path: '/kontakty/' },
+        ])}
+      />
 
-      <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6 sm:py-14">
-        <Breadcrumbs items={BREADCRUMBS} locale="uk" />
+      <Breadcrumbs items={[{ name: 'Головна', href: '/' }, { name: 'Контакти' }]} />
 
-        <header className="max-w-3xl">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#c2410c]">
-            Контакти
-          </p>
-          <h1 className="mt-2 text-3xl font-semibold leading-tight tracking-tight text-[#141920] sm:text-4xl">
-            Зв’язатися з командою {SITE_CONFIG.teamName}
-          </h1>
-          <p className="mt-4 text-lg leading-relaxed text-[#475261]">
-            На сайті немає форм зворотного зв’язку — подзвоніть або напишіть у зручний месенджер. Так швидше й простіше відповісти на технічні питання та зорієнтувати по вартості.
-          </p>
-        </header>
+      <header className="max-w-3xl">
+        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[#B84309]">
+          Прямий зв’язок • без форм і посередників
+        </p>
+        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-[#11161C] sm:text-4xl">
+          Контакти TechBIT (WheelGuard)
+        </h1>
+        <p className="mt-4 text-base leading-relaxed text-[#3F4B5B] sm:text-lg">
+          Ми не ховаємо контакти за формами зворотного зв’язку. Зателефонуйте або напишіть напряму — обговоримо технічні деталі, кількість тягачів та напівпричепів і підготуємо комерційну специфікацію.
+        </p>
+      </header>
 
-        <div className="mt-10 grid gap-6 lg:grid-cols-12">
-          <section className="surface-elevated rounded-2xl p-6 sm:p-8 lg:col-span-7">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#c2410c]">
-              Відповідає особисто
-            </p>
-            <h2 className="mt-2 text-2xl font-semibold text-[#141920]">
-              {SITE_CONFIG.contact.personName.uk}
-            </h2>
-            <p className="mt-1 text-sm text-[#5d6878]">
-              {SITE_CONFIG.contact.personRole.uk}
-            </p>
-
-            <dl className="mt-6 space-y-4 border-y border-[#ece9e1] py-5 text-[15px]">
-              <div className="flex items-start gap-3">
-                <PhoneIcon className="mt-0.5 h-5 w-5 shrink-0 text-[#c2410c]" />
-                <div>
-                  <dt className="text-xs font-semibold uppercase tracking-wide text-[#5d6878]">
-                    Телефон
-                  </dt>
-                  <dd className="mt-0.5">
-                    <a
-                      href={SITE_CONFIG.contact.phoneHref}
-                      className="text-lg font-semibold text-[#141920] hover:text-[#c2410c]"
-                    >
-                      {SITE_CONFIG.contact.phoneDisplay}
-                    </a>
-                  </dd>
-                </div>
-              </div>
-
-              <div className="flex items-start gap-3">
-                <MailIcon className="mt-0.5 h-5 w-5 shrink-0 text-[#c2410c]" />
-                <div>
-                  <dt className="text-xs font-semibold uppercase tracking-wide text-[#5d6878]">
-                    Електронна пошта
-                  </dt>
-                  <dd className="mt-0.5">
-                    <a
-                      href={`mailto:${SITE_CONFIG.contact.email}`}
-                      className="font-semibold text-[#1e3a5f] underline decoration-[#cbd5e1] underline-offset-4 hover:text-[#c2410c]"
-                    >
-                      {SITE_CONFIG.contact.email}
-                    </a>
-                  </dd>
-                </div>
-              </div>
-
-              <div className="flex items-start gap-3">
-                <MapPinIcon className="mt-0.5 h-5 w-5 shrink-0 text-[#c2410c]" />
-                <div>
-                  <dt className="text-xs font-semibold uppercase tracking-wide text-[#5d6878]">
-                    Місто
-                  </dt>
-                  <dd className="mt-0.5 font-semibold text-[#141920]">
-                    {SITE_CONFIG.city.uk}
-                  </dd>
-                </div>
-              </div>
-            </dl>
-
-            <div className="mt-6">
-              <ContactActions locale="uk" placement="contact_page_uk" />
+      <div className="mt-10 grid gap-6 lg:grid-cols-12">
+        <section className="surface-card rounded-[20px] p-6 sm:p-8 lg:col-span-7">
+          <h2 className="text-xl font-semibold text-[#11161C]">Основний контакт</h2>
+          <dl className="mt-5 divide-y divide-[#11161C]/8 text-sm">
+            <div className="grid gap-1 py-3.5 sm:grid-cols-3">
+              <dt className="font-semibold text-[#5A6779]">Контактна особа</dt>
+              <dd className="font-semibold text-[#11161C] sm:col-span-2">{CONTACTS.contactPersonUk}</dd>
             </div>
-          </section>
+            <div className="grid gap-1 py-3.5 sm:grid-cols-3">
+              <dt className="font-semibold text-[#5A6779]">Місто</dt>
+              <dd className="text-[#11161C] sm:col-span-2">{CONTACTS.locationUk}</dd>
+            </div>
+            <div className="grid gap-1 py-3.5 sm:grid-cols-3">
+              <dt className="font-semibold text-[#5A6779]">Телефон / Viber</dt>
+              <dd className="sm:col-span-2">
+                <a
+                  href={CONTACTS.phoneHref}
+                  className="tabular-nums text-base font-semibold text-[#B84309] hover:text-[#EA580C]"
+                >
+                  {CONTACTS.phoneDisplay}
+                </a>
+              </dd>
+            </div>
+            <div className="grid gap-1 py-3.5 sm:grid-cols-3">
+              <dt className="font-semibold text-[#5A6779]">Telegram</dt>
+              <dd className="sm:col-span-2">
+                <a
+                  href={CONTACTS.telegramHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold text-[#11161C] underline hover:text-[#B84309]"
+                >
+                  {CONTACTS.telegramHandle}
+                </a>
+              </dd>
+            </div>
+            <div className="grid gap-1 py-3.5 sm:grid-cols-3">
+              <dt className="font-semibold text-[#5A6779]">Електронна пошта</dt>
+              <dd className="sm:col-span-2">
+                <a
+                  href={CONTACTS.emailHref}
+                  className="font-semibold text-[#11161C] underline hover:text-[#B84309]"
+                >
+                  {CONTACTS.email}
+                </a>
+              </dd>
+            </div>
+            <div className="grid gap-1 py-3.5 sm:grid-cols-3">
+              <dt className="font-semibold text-[#5A6779]">Вартість</dt>
+              <dd className="text-[#3F4B5B] sm:col-span-2">
+                Ціна за запитом — залежить від кількості тягачів, напівпричепів і конфігурації осей.
+              </dd>
+            </div>
+          </dl>
 
-          <aside className="surface-card rounded-2xl p-6 sm:p-7 lg:col-span-5">
-            <h2 className="text-lg font-semibold text-[#141920]">
-              Що варто коротко назвати під час розмови
+          <div className="mt-6 border-t border-[#11161C]/8 pt-6">
+            <ContactActions locale="uk" />
+          </div>
+        </section>
+
+        <aside className="space-y-4 lg:col-span-5">
+          <div className="surface-card rounded-[20px] p-6">
+            <h2 className="text-lg font-semibold text-[#11161C]">
+              Що варто підготувати перед розмовою?
             </h2>
-            <p className="mt-2 text-sm leading-relaxed text-[#475261]">
-              Це допоможе одразу зорієнтувати вас щодо комплектації й вартості (ціна за запитом):
+            <p className="mt-2 text-sm text-[#3F4B5B]">
+              Щоб ми могли швидко порахувати склад комплекту під ваш парк, достатньо чотирьох відповідей:
             </p>
-            <ul className="mt-4 list-disc space-y-2.5 pl-5 text-[15px] text-[#2d3642]">
-              <li>Скільки тягачів і напівпричепів ви плануєте оснастити (1 модуль контролює 4 колеса).</li>
-              <li>Скільки робочих осей на причепах і чи є підйомна вісь.</li>
-              <li>Чи часто перечіплюєте причепи між різними тягачами.</li>
-              <li>Чи маєте власний гараж або знайоме СТО для монтажу.</li>
+            <ol className="mt-4 list-decimal space-y-2 pl-5 text-sm text-[#3F4B5B]">
+              <li>Скільки тягачів і скільки напівпричепів плануєте оснастити.</li>
+              <li>Які типи осей переважають (наприклад, 2-вісний тягач + 3-вісний напівпричіп із підйомною віссю).</li>
+              <li>Чи відбувається регулярне перечеплення причепів між тягачами.</li>
+              <li>Чи потрібні сповіщення диспетчеру з геолокацією (через 1 SIM у кабіні).</li>
+            </ol>
+          </div>
+
+          <div className="surface-card rounded-[20px] p-6">
+            <h2 className="text-lg font-semibold text-[#11161C]">Інженерна команда</h2>
+            <ul className="mt-3 space-y-2.5 text-sm text-[#3F4B5B]">
+              {TEAM_MEMBERS.map((m) => (
+                <li key={m.id} className="flex flex-col">
+                  <span className="font-semibold text-[#11161C]">{m.nameUk}</span>
+                  <a href={`mailto:${m.email}`} className="text-xs text-[#5A6779] hover:text-[#B84309]">
+                    {m.email}
+                  </a>
+                </li>
+              ))}
             </ul>
-          </aside>
-        </div>
+            <p className="mt-4 text-xs text-[#5A6779]">
+              Докладніше про ролі — на сторінці{' '}
+              <Link href="/pro-nas/" className="font-semibold text-[#B84309] underline">
+                Команда TechBIT
+              </Link>
+              .
+            </p>
+          </div>
+        </aside>
       </div>
-    </>
+    </div>
   );
 }

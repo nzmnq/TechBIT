@@ -3,17 +3,16 @@ import { SITE_URL } from '@/lib/site-config';
 
 export const dynamic = 'force-static';
 
-/**
- * Політика доступу ботів (розділ 11 плану):
- * пошуковим і ШІ-пошуковим ботам дозволено, навчальним заборонено.
- */
 export default function robots(): MetadataRoute.Robots {
   return {
     rules: [
       {
+        userAgent: ['Googlebot', 'Bingbot', 'Applebot'],
+        allow: '/',
+      },
+      {
+        // Allow AI search indexing & live user-initiated citation fetchers (GEO + Agentic SEO)
         userAgent: [
-          'Googlebot',
-          'Bingbot',
           'OAI-SearchBot',
           'ChatGPT-User',
           'PerplexityBot',
@@ -24,6 +23,7 @@ export default function robots(): MetadataRoute.Robots {
         allow: '/',
       },
       {
+        // Disallow bulk foundation-model training scrapers
         userAgent: [
           'GPTBot',
           'ClaudeBot',

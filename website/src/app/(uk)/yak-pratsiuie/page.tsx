@@ -1,150 +1,156 @@
 import Link from 'next/link';
-import { buildMetadata, getBreadcrumbJsonLd, getProductJsonLd } from '@/lib/seo';
-import { SITE_CONFIG } from '@/lib/site-config';
-import { JsonLd } from '@/components/JsonLd';
+import {
+  buildBreadcrumbJsonLd,
+  buildPageMetadata,
+  buildProductJsonLd,
+  buildVideoObjectJsonLd,
+} from '@/lib/seo';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
-import { TruckSchematicSvg } from '@/components/TruckSchematicSvg';
+import { JsonLd } from '@/components/JsonLd';
+import { WheelGuardSchematic } from '@/components/WheelGuardSchematic';
+import { RenderShowcase } from '@/components/RenderShowcase';
+import { KitVisuals } from '@/components/KitVisuals';
 import { ContactActions } from '@/components/ContactActions';
 import { ArrowRightIcon } from '@/components/Icons';
 
-export const metadata = buildMetadata({
+export const metadata = buildPageMetadata({
   locale: 'uk',
   path: '/yak-pratsiuie/',
-  title: `Як працює ${SITE_CONFIG.productName.uk} — один модуль на 4 колеса і прилад у кабіні`,
+  title: 'Як працює система контролю коліс і гальм WheelGuard',
   description:
-    'Принцип роботи системи контролю гальм і коліс: один захищений модуль на рамі контролює чотири колеса (дві пари), порівнює ліве з правим і передає дані напряму на екран 3,5" у кабіні.',
+    'Технічний розбір архітектури WheelGuard: 1 рамний модуль на 4 колеса, парне порівняння лівого й правого колеса осі, авторозпізнавання причепів та 3.5-дюймовий блок у кабіні водія.',
 });
-
-const BREADCRUMBS = [
-  { name: 'Головна', path: '/' },
-  { name: 'Як працює', path: '/yak-pratsiuie/' },
-];
 
 export default function HowItWorksUkPage() {
   return (
-    <>
-      <JsonLd data={getBreadcrumbJsonLd(BREADCRUMBS)} />
-      <JsonLd data={getProductJsonLd('uk')} />
+    <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
+      <JsonLd
+        data={[
+          buildBreadcrumbJsonLd([
+            { name: 'Головна', path: '/' },
+            { name: 'Як працює WheelGuard', path: '/yak-pratsiuie/' },
+          ]),
+          buildProductJsonLd('uk'),
+          buildVideoObjectJsonLd('truckZoom', 'uk', '/yak-pratsiuie/'),
+        ]}
+      />
 
-      <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6 sm:py-14">
-        <Breadcrumbs items={BREADCRUMBS} locale="uk" />
+      <Breadcrumbs items={[{ name: 'Головна', href: '/' }, { name: 'Як працює' }]} />
 
-        <header className="max-w-3xl">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#c2410c]">
-            Принцип роботи · 1 модуль = 4 колеса
-          </p>
-          <h1 className="mt-2 text-3xl font-semibold leading-tight tracking-tight text-[#141920] sm:text-4xl">
-            Як працює система контролю гальм і коліс на тягачі та причепі
-          </h1>
-          <p className="mt-4 text-lg leading-relaxed text-[#475261]">
-            {SITE_CONFIG.canonicalDescription.uk} Замість десятка розрізнених блоків на осях і перекидних дротів на зчіпці весь автопоїзд обслуговують лише три елементи: два однакові рамні модулі (по одному на тягач і причіп) та один прилад у кабіні.
-          </p>
-        </header>
+      <header className="max-w-3xl">
+        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[#B84309]">
+          Архітектура системи WheelGuard
+        </p>
+        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-[#11161C] sm:text-4xl">
+          Як працює контроль гальм, коліс і підшипників у WheelGuard
+        </h1>
+        <p className="mt-4 text-base leading-relaxed text-[#3F4B5B] sm:text-lg">
+          <strong className="font-semibold text-[#11161C]">WheelGuard</strong> побудований навколо трьох інженерних рішень: один компактний рамний модуль на 4 колеса, парний аналіз асиметрії температури й вібрації по осі та автоматичне бездротове підключення будь-якого оснащеного напівпричепа до 3.5-дюймового дисплея в кабіні.
+        </p>
+      </header>
 
-        <div className="mt-8">
-          <TruckSchematicSvg
+      <section aria-labelledby="interactive-schema-heading" className="mt-10">
+        <h2 id="interactive-schema-heading" className="mb-4 text-2xl font-semibold tracking-tight text-[#11161C]">
+          Інтерактивна схема автопоїзда та сценарії тривог
+        </h2>
+        <WheelGuardSchematic locale="uk" />
+      </section>
+
+      <section aria-labelledby="zoom-render-heading" className="mt-14 grid items-center gap-8 lg:grid-cols-12">
+        <div className="lg:col-span-7">
+          <RenderShowcase
+            variant="truckZoom"
             locale="uk"
-            caption="Один модуль на рамі тягача (4 колеса), один модуль на рамі напівпричепа (4 колеса двох робочих осей), прямий бездротовий зв’язок і прилад 3,5&quot; у кабіні."
+            eyebrow="3D-деталізація • рамний модуль WheelGuard"
+            caption="Один модуль на рамі об’єднує 4 колісні канали, живлення 24 В і виносну радіоантену зв’язку з кабіною."
           />
         </div>
-
-        <div className="mt-12 space-y-8">
-          <section className="surface-card rounded-2xl p-6 sm:p-8">
-            <h2 className="text-2xl font-semibold text-[#141920]">
-              Чому один модуль на рамі обслуговує чотири колеса (дві пари)?
-            </h2>
-            <p className="mt-3 text-base leading-relaxed text-[#2d3642]">
-              <strong className="font-semibold text-[#141920]">
-                Один захищений модуль ставиться на раму між двома осями й приймає сигнали від чотирьох виносних датчиків біля коліс — по два на кожну вісь.
-              </strong>{' '}
-              Не потрібно прокладати між-осьові кабельні шини або тримати електроніку під ударами каміння й солі прямо на кожній балці.
-            </p>
-            <p className="mt-3 text-[15.5px] leading-relaxed text-[#475261]">
-              Модуль на тягачі і модуль на причепі повністю однакові за конструкцією й працюють від бортової мережі 12/24 В. На стандартній зчіпці один модуль перекриває чотири колеса тягача, а другий — чотири колеса двох робочих осей напівпричепа (без датчиків на підйомній осі).
-            </p>
-          </section>
-
-          <section className="surface-card rounded-2xl p-6 sm:p-8">
-            <h2 className="text-2xl font-semibold text-[#141920]">
-              Що вимірюється біля кожного колеса і чому порівнюється ліве з правим?
-            </h2>
-            <p className="mt-3 text-base leading-relaxed text-[#2d3642]">
-              <strong className="font-semibold text-[#141920]">
-                Біля кожного з чотирьох коліс система безперервно вимірює температуру в зоні ступиці й гальм та характер вібрації, а модуль одразу порівнює ліве й праве колесо в кожній парі.
-              </strong>{' '}
-              Обидві сторони однієї осі їдуть по тій самій дорозі, у ту саму погоду й під тим самим вантажем.
-            </p>
-            <p className="mt-3 text-[15.5px] leading-relaxed text-[#475261]">
-              Під час довгого гальмування на спуску рівномірно гріються обидва колеса осі, тому парне порівняння не має викликати хибну тривогу. Натомість коли клинить супорт або зношується підшипник однієї ступиці, різниця між лівим і правим колесом швидко стає помітною.
-            </p>
-            <p className="mt-3 text-sm">
-              <Link
-                href="/statti/chomu-riznytsia-mizh-livym-i-pravym-kolesom-vazhyt-bilshe/"
-                className="inline-flex items-center gap-1.5 font-semibold text-[#c2410c] hover:text-[#9a3412]"
-              >
-                <span>Детальніше в статті про різницю між лівим і правим колесом</span>
-                <ArrowRightIcon className="h-4 w-4 shrink-0" />
-              </Link>
-            </p>
-          </section>
-
-          <section className="surface-card rounded-2xl p-6 sm:p-8">
-            <h2 className="text-2xl font-semibold text-[#141920]">
-              Як причіп і тягач зв’язуються з кабіною без додаткових дротів?
-            </h2>
-            <p className="mt-3 text-base leading-relaxed text-[#2d3642]">
-              <strong className="font-semibold text-[#141920]">
-                Обидва рамні модулі передають стан коліс і тривоги бездротовим каналом напряму на прилад у кабіні — без перекидного кабелю на зчіпці й без окремого шлюзу на причепі.
-              </strong>{' '}
-              У нормальному режимі модулі регулярно оновлюють стан, а при перегріві чи аномальній вібрації надсилають тривогу одразу.
-            </p>
-            <p className="mt-3 text-[15.5px] leading-relaxed text-[#475261]">
-              Якщо в парку тягачі змінюють напівпричепи, водієві не потрібно нічого перепідключати під рамою — достатньо обрати потрібний причіп на екрані в кабіні. Якщо зв’язок із будь-яким модулем обірвався, система показує окремий статус «немає зв’язку», а не приховує проблему.
-            </p>
-          </section>
-
-          <section className="surface-card rounded-2xl p-6 sm:p-8">
-            <h2 className="text-2xl font-semibold text-[#141920]">
-              Що бачить водій на приладі в кабіні та як ним керує?
-            </h2>
-            <p className="mt-3 text-base leading-relaxed text-[#2d3642]">
-              <strong className="font-semibold text-[#141920]">
-                У кабіні на панелі стоїть компактний прилад із екраном 3,5&quot;, великою поворотною ручкою, кнопкою та звуковим сповіщувачем, який живиться від звичайної USB-зарядки 5 В.
-              </strong>{' '}
-              На екрані видно стан усіх восьми коліс, конкретне проблемне колесо або втрату зв’язку з модулем.
-            </p>
-            <p className="mt-3 text-[15.5px] leading-relaxed text-[#475261]">
-              Керування зроблене під реальну кабіну без сенсорного екрана, у який важко влучити на ходу: натискання поворотної ручки підтверджує тривогу («почув») і вимикає звук, обертання перемикає екрани й регулює яскравість, а окрема кнопка слугує для повернення назад і самоперевірки.
-            </p>
-          </section>
-
-          <section className="surface-card rounded-2xl p-6 sm:p-8">
-            <h2 className="text-2xl font-semibold text-[#141920]">
-              Що записується і як дані потрапляють власнику?
-            </h2>
-            <p className="mt-3 text-base leading-relaxed text-[#2d3642]">
-              <strong className="font-semibold text-[#141920]">
-                Кожен модуль на рамі автономно зберігає докладний журнал вимірювань на власну карту пам’яті, а кабінний прилад передає тривоги, стан зв’язку й координати власнику через одну спільну SIM-картку на автопоїзд.
-              </strong>
-            </p>
-            <p className="mt-3 text-[15.5px] leading-relaxed text-[#475261]">
-              Навіть якщо на ділянці траси тимчасово немає мобільного зв’язку, екран у кабіні продовжує попереджати водія, а події стають у чергу й надсилаються після відновлення покриття. Якщо ж причіп поїхав із чужим тягачем без кабінного приладу, його модуль продовжує писати дані на свою карту пам’яті для подальшого огляду в гаражі.
-            </p>
-          </section>
-        </div>
-
-        <section className="mt-12 rounded-2xl bg-[#11161d] p-6 text-white sm:p-8">
-          <h2 className="text-xl font-semibold text-white sm:text-2xl">
-            Маєте запитання щодо ваших тягачів або причепів?
+        <div className="lg:col-span-5">
+          <h2 id="zoom-render-heading" className="text-2xl font-semibold tracking-tight text-[#11161C]">
+            Чому датчики підключені дротами до рами, а зв’язок із кабіною — бездротовий?
           </h2>
-          <p className="mt-2 max-w-2xl text-[15px] text-[#cbd5e1]">
-            Зателефонуйте або напишіть у месенджер — відповідає {SITE_CONFIG.contact.personName.uk}. Розкажемо про розміщення модулів і порахуємо комплектацію під ваш парк.
+          <p className="mt-3 text-sm leading-relaxed text-[#3F4B5B] sm:text-base">
+            На самій ступиці важкі умови: вібрація, мороз, нагрів до високих температур, вода та реагенти. Розміщення батарейки всередині колісного датчика означає регулярну заміну елементів і втрату сигналу взимку.
           </p>
-          <div className="mt-5">
-            <ContactActions locale="uk" placement="how_it_works_uk" tone="dark" />
+          <p className="mt-3 text-sm leading-relaxed text-[#3F4B5B] sm:text-base">
+            У WheelGuard чотири датчики під’єднані до одного герметичного модуля на рамі, який живиться від бортової мережі 24 В. Водночас між причепом і кабіною немає жодного додаткового кабелю — зв’язок іде захищеним радіоканалом, тому перечеплення займає нуль секунд налаштування.
+          </p>
+        </div>
+      </section>
+
+      <section aria-labelledby="algorithm-heading" className="mt-14">
+        <h2 id="algorithm-heading" className="text-2xl font-semibold tracking-tight text-[#11161C]">
+          Чотири рівні діагностики в русі
+        </h2>
+        <div className="mt-6 grid gap-4 md:grid-cols-2">
+          {[
+            {
+              step: '01',
+              title: 'Парне порівняння лівого і правого колеса осі',
+              body: 'Обидва колеса однієї осі працюють за однакової погоди, швидкості та інтенсивності гальмування. На затяжному спуску обидві сторони гріються симетрично — система не відволікає водія. Коли підклинює один супорт, різниця ΔT стрімко зростає.',
+            },
+            {
+              step: '02',
+              title: 'Поєднання температури з вібраційним каналом',
+              body: 'Руйнування підшипника ступиці часто починається зі зміни вібрації вузла ще до різкого стрибка температури. Спільний аналіз двох фізичних величин підвищує точність раннього попередження.',
+            },
+            {
+              step: '03',
+              title: 'Точна локалізація колеса на 3.5" екрані в кабіні',
+              body: 'Під час тривоги спрацьовує звуковий зумер, а на дисплеї підсвічується конкретна позиція (наприклад, «Причіп • Пара 2 • Праве») разом із поточною температурою та різницею по осі. Керування — поворотний енкодер і одна кнопка.',
+            },
+            {
+              step: '04',
+              title: 'Сповіщення диспетчера через 1 SIM + GNSS',
+              body: 'У кабінному блоці встановлена одна SIM-картка та приймач геолокації GNSS. При критичній події диспетчер отримує дані про конкретний автопоїзд, проблемне колесо і координати, щоб завчасно спланувати сервіс.',
+            },
+          ].map((card) => (
+            <article key={card.step} className="surface-card rounded-2xl p-6">
+              <span className="tabular-nums text-xs font-semibold text-[#B84309]">Етап {card.step}</span>
+              <h3 className="mt-1.5 text-lg font-semibold text-[#11161C]">{card.title}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-[#3F4B5B]">{card.body}</p>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section aria-labelledby="components-heading" className="mt-14">
+        <h2 id="components-heading" className="mb-5 text-2xl font-semibold tracking-tight text-[#11161C]">
+          Вузли комплекту на автопоїзд
+        </h2>
+        <KitVisuals locale="uk" />
+      </section>
+
+      <section className="mt-14 surface-card rounded-[20px] p-6 sm:p-8">
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+          <div className="max-w-2xl">
+            <h2 className="text-xl font-semibold text-[#11161C]">
+              Маєте нестандартну схему осей або кілька причепів на один тягач?
+            </h2>
+            <p className="mt-2 text-sm text-[#3F4B5B]">
+              Обговоримо вашу конфігурацію, кількість робочих і підйомних осей та надамо специфікацію. Також перегляньте{' '}
+              <Link href="/porivniannia/" className="font-semibold text-[#B84309] underline">
+                порівняння з TPMS та іншими підходами
+              </Link>{' '}
+              або{' '}
+              <Link href="/pytannia/" className="font-semibold text-[#B84309] underline">
+                відповіді на часті питання
+              </Link>
+              .
+            </p>
           </div>
-        </section>
-      </div>
-    </>
+          <Link
+            href="/kontakty/"
+            className="pressable inline-flex min-h-12 shrink-0 items-center gap-2 rounded-xl bg-[#EA580C] ps-5 pe-4 text-sm font-semibold text-white hover:bg-[#C2410C]"
+          >
+            <span>Зв’язатися з інженером</span>
+            <ArrowRightIcon size={16} />
+          </Link>
+        </div>
+        <div className="mt-5 border-t border-[#11161C]/8 pt-5">
+          <ContactActions locale="uk" compact />
+        </div>
+      </section>
+    </div>
   );
 }

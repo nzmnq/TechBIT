@@ -1,112 +1,81 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import matter from 'gray-matter';
-import { evaluate } from '@mdx-js/mdx';
-import * as runtime from 'react/jsx-runtime';
-import remarkGfm from 'remark-gfm';
-import type { ComponentType } from 'react';
-import { getTeamMemberById, type TeamMember } from './site-config';
-
-const ARTICLES_DIR = path.join(process.cwd(), 'src', 'content', 'articles');
 
 export interface ArticleMeta {
   slug: string;
-  order: number;
   title: string;
   description: string;
-  shortLead: string;
+  lead: string;
   category: string;
-  publishedAt: string;
-  updatedAt: string;
+  datePublished: string;
+  dateModified: string;
   readingTimeMinutes: number;
-  authorId: TeamMember['id'];
-  author: TeamMember;
+  authorId: string;
+  keywords: string[];
+  wordCount: number;
 }
 
-export interface CompiledArticle extends ArticleMeta {
-  Content: ComponentType<{ components?: Record<string, ComponentType<Record<string, unknown>>> }>;
+export interface ArticleData extends ArticleMeta {
+  content: string;
 }
 
-function parseArticleFile(filename: string): { meta: ArticleMeta; content: string } {
-  const fullPath = path.join(ARTICLES_DIR, filename);
-  const raw = fs.readFileSync(fullPath, 'utf-8');
-  const { data, content } = matter(raw);
+const ARTICLES_DIR = path.join(process.cwd(), 'src', 'content', 'articles');
 
-  const slug = String(data.slug || filename.replace(/\.mdx$/, ''));
-  const authorId = (data.authorId as TeamMember['id']) || 'nazarii';
-
-  return {
-    meta: {
-      slug,
-      order: Number(data.order || 99),
-      title: String(data.title),
-      description: String(data.description),
-      shortLead: String(data.shortLead || data.description),
-      category: String(data.category || 'Аналітика'),
-      publishedAt: String(data.publishedAt),
-      updatedAt: String(data.updatedAt || data.publishedAt),
-      readingTimeMinutes: Number(data.readingTimeMinutes || 4),
-      authorId,
-      author: getTeamMemberById(authorId),
-    },
-    content,
-  };
+function countWords(text: string): number {
+  return text
+    .replace(/[#>*`_\[\]\(\)\-|]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean).length;
 }
 
 export function getAllArticles(): ArticleMeta[] {
   if (!fs.existsSync(ARTICLES_DIR)) return [];
-  const files = fs
-    .readdirSync(ARTICLES_DIR)
-    .filter((file) => file.endsWith('.mdx'));
+  const files = fs.readdirSync(ARTICLES_DIR).filter((f) => f.endsWith('.mdx'));
 
-  return files
-    .map((file) => parseArticleFile(file).meta)
-    .sort((a, b) => a.order - b.order);
+  const items = files.map((file) => {
+    const slug = file.replace(/\.mdx$/, '');
+    const raw = fs.readFileSync(path.join(ARTICLES_DIR, file), 'utf8');
+    const { data, content } = matter(raw);
+    const words = countWords(content);
+
+    return {
+      slug,
+      title: String(data.title ?? ''),
+      description: String(data.description ?? ''),
+      lead: String(data.lead ?? ''),
+      category: String(data.category ?? 'Технічний розбір'),
+      datePublished: String(data.datePublished ?? '2026-12-10'),
+      dateModified: String(data.dateModified ?? data.datePublished ?? '2026-12-20'),
+      readingTimeMinutes: Number(data.readingTimeMinutes ?? Math.max(3, Math.ceil(words / 180))),
+      authorId: String(data.authorId ?? 'nazarii'),
+      keywords: Array.isArray(data.keywords) ? data.keywords.map(String) : [],
+      wordCount: words,
+    } satisfies ArticleMeta;
+  });
+
+  return items.sort((a, b) => (a.datePublished < b.datePublished ? 1 : -1));
 }
 
-export function getAllArticleSlugs(): string[] {
-  return getAllArticles().map((article) => article.slug);
-}
+export function getArticleBySlug(slug: string): ArticleData | null {
+  const fullPath = path.join(ARTICLES_DIR, `${slug}.mdx`);
+  if (!fs.existsSync(fullPath)) return null;
+  const raw = fs.readFileSync(fullPath, 'utf8');
+  const { data, content } = matter(raw);
+  const words = countWords(content);
 
-export async function getArticleBySlug(slug: string): Promise<CompiledArticle | null> {
-  if (!fs.existsSync(ARTICLES_DIR)) return null;
-  const files = fs
-    .readdirSync(ARTICLES_DIR)
-    .filter((file) => file.endsWith('.mdx'));
-
-  for (const file of files) {
-    const parsed = parseArticleFile(file);
-    if (parsed.meta.slug === slug) {
-      const evaluated = await evaluate(parsed.content, {
-        ...runtime,
-        remarkPlugins: [remarkGfm],
-      });
-      return {
-        ...parsed.meta,
-        Content: evaluated.default as CompiledArticle['Content'],
-      };
-    }
-  }
-
-  return null;
-}
-
-export function formatUkDate(isoDate: string): string {
-  const [year, month, day] = isoDate.split('-').map(Number);
-  const months = [
-    'січня',
-    'лютого',
-    'березня',
-    'квітня',
-    'травня',
-    'червня',
-    'липня',
-    'серпня',
-    'вересня',
-    'жовтня',
-    'листопада',
-    'грудня',
-  ];
-  if (!year || !month || !day) return isoDate;
-  return `${day} ${months[month - 1]} ${year} року`;
+  return {
+    slug,
+    title: String(data.title ?? ''),
+    description: String(data.description ?? ''),
+    lead: String(data.lead ?? ''),
+    category: String(data.category ?? 'Технічний розбір'),
+    datePublished: String(data.datePublished ?? '2026-12-10'),
+    dateModified: String(data.dateModified ?? data.datePublished ?? '2026-12-20'),
+    readingTimeMinutes: Number(data.readingTimeMinutes ?? Math.max(3, Math.ceil(words / 180))),
+    authorId: String(data.authorId ?? 'nazarii'),
+    keywords: Array.isArray(data.keywords) ? data.keywords.map(String) : [],
+    wordCount: words,
+    content,
+  };
 }
