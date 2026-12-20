@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { ArrowRightIcon } from '@/components/Icons';
 import { BRAND, CONTACTS } from '@/lib/site-config';
 
 export const metadata: Metadata = {
@@ -79,9 +80,10 @@ const NOT_FOUND_STYLES = `
     font-size: 14px;
     font-weight: 600;
     text-decoration: none;
+    gap: 8px;
   }
   .wg-404-btn-primary {
-    background: #ea580c;
+    background: #c2410c;
     color: #ffffff;
   }
   .wg-404-btn-secondary {
@@ -108,7 +110,6 @@ export default function NotFound() {
               {BRAND.productName} • {BRAND.companyName}
             </span>
           </div>
-          <p className="wg-404-eyebrow">Помилка 404 • Page Not Found</p>
           <h1 className="wg-404-title">Сторінку не знайдено</h1>
           <p className="wg-404-text">
             Ймовірно, адреса застаріла або містить помилку. Поверніться на головну сторінку WheelGuard або зателефонуйте нам напряму:{' '}
@@ -117,7 +118,8 @@ export default function NotFound() {
 
           <div className="wg-404-actions">
             <Link href="/" className="wg-404-btn-primary">
-              На головну (UA) →
+              <span>На головну (UA)</span>
+              <ArrowRightIcon size={16} />
             </Link>
             <Link href="/en/" className="wg-404-btn-secondary">
               English Home (EN)

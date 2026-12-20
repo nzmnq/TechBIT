@@ -9,17 +9,6 @@ function strokeFor(weight: 'regular' | 'semibold') {
   return weight === 'semibold' ? 2 : 1.5;
 }
 
-export function BrandMark({ className = 'h-7 w-7' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
-      <rect width="32" height="32" rx="8" fill="#11161C" />
-      <circle cx="16" cy="16" r="10" stroke="#F1F5F9" strokeWidth="2.2" />
-      <circle cx="16" cy="16" r="5.2" stroke="#EA580C" strokeWidth="2" />
-      <circle cx="16" cy="16" r="2.2" fill="#EA580C" />
-    </svg>
-  );
-}
-
 export function ArrowRightIcon({ size = 16, weight = 'semibold', className = '', ...props }: IconProps) {
   return (
     <svg
@@ -32,7 +21,7 @@ export function ArrowRightIcon({ size = 16, weight = 'semibold', className = '',
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
-      className={className}
+      className={`nudge-arrow ${className}`.trim()}
       {...props}
     >
       <path d="M4.5 10h11M11 5.5 15.5 10 11 14.5" vectorEffect="non-scaling-stroke" />

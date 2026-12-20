@@ -27,19 +27,16 @@ export default function ComparisonPage() {
       <Breadcrumbs items={[{ name: 'Головна', href: '/' }, { name: 'Порівняння' }]} />
 
       <header className="max-w-3xl">
-        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[#B84309]">
-          Вибір підходу для автопарку
-        </p>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-[#11161C] sm:text-4xl">
+        <h1 className="ds-display text-[2rem] text-ink sm:text-[2.75rem]">
           Порівняння WheelGuard із ручним оглядом, шинною TPMS і термоковпачками
         </h1>
-        <p className="mt-4 text-base leading-relaxed text-[#3F4B5B] sm:text-lg">
-          Різні засоби контролю закривають різні ризики. Шинна TPMS стежить за тиском повітря в шині, пірометр дає точковий зріз на зупинці, а <strong className="font-semibold text-[#11161C]">WheelGuard</strong> безперервно контролює самі гальмівні та ступичні вузли на тягачі й напівпричепі в русі.
+        <p className="mt-4 text-base leading-relaxed text-ink-secondary sm:text-lg">
+          Різні засоби контролю закривають різні ризики. Шинна TPMS стежить за тиском повітря в шині, пірометр дає точковий зріз на зупинці, а <strong className="font-semibold text-ink">WheelGuard</strong> безперервно контролює самі гальмівні та ступичні вузли на тягачі й напівпричепі в русі.
         </p>
       </header>
 
       <section aria-labelledby="table-heading" className="mt-10">
-        <h2 id="table-heading" className="mb-4 text-xl font-semibold text-[#11161C]">
+        <h2 id="table-heading" className="mb-4 text-xl font-semibold text-ink">
           Зведена таблиця характеристик
         </h2>
         <ComparisonTable locale="uk" />
@@ -47,12 +44,12 @@ export default function ComparisonPage() {
 
       <section aria-labelledby="when-what-heading" className="mt-12 grid gap-4 md:grid-cols-3">
         <article className="surface-card rounded-2xl p-6">
-          <h2 id="when-what-heading" className="text-lg font-semibold text-[#11161C]">
+          <h2 id="when-what-heading" className="text-lg font-semibold text-ink">
             Коли достатньо TPMS?
           </h2>
-          <p className="mt-2 text-sm leading-relaxed text-[#3F4B5B]">
+          <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
             Якщо головна задача — економія ресурсу шин, контроль тиску та раннє виявлення повільного проколу. Проте для гальмівних супортів і підшипників ступиць TPMS реагує із запізненням. Детальніше — у{' '}
-            <Link href="/statti/tpms-chy-kontrol-temperatury-halm/" className="font-semibold text-[#B84309] underline">
+            <Link href="/statti/tpms-chy-kontrol-temperatury-halm/" className="font-semibold text-accent-text underline">
               статті про різницю між TPMS і контролем гальм
             </Link>
             .
@@ -60,33 +57,33 @@ export default function ComparisonPage() {
         </article>
 
         <article className="surface-card rounded-2xl p-6">
-          <h3 className="text-lg font-semibold text-[#11161C]">Коли потрібен WheelGuard?</h3>
-          <p className="mt-2 text-sm leading-relaxed text-[#3F4B5B]">
+          <h3 className="text-lg font-semibold text-ink">Коли потрібен WheelGuard?</h3>
+          <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
             Коли потрібно попереджати перегрів супорта, руйнування підшипника ступиці та ризик пожежі в дорозі на тягачах і змінних напівпричепах — без батарейок у колесах і без ручної переприв’язки причепа.
           </p>
         </article>
 
         <article className="surface-card rounded-2xl p-6">
-          <h3 className="text-lg font-semibold text-[#11161C]">Чи можна поєднати?</h3>
-          <p className="mt-2 text-sm leading-relaxed text-[#3F4B5B]">
+          <h3 className="text-lg font-semibold text-ink">Чи можна поєднати?</h3>
+          <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
             Так. WheelGuard монтується на рамі й ступицях і не займає вентиль чи порожнину шини, тому вільно працює поруч із наявною шинною TPMS або штатною GPS-телематикою тягача.
           </p>
         </article>
       </section>
 
-      <section className="mt-12 surface-card rounded-[20px] p-6 sm:p-8">
+      <section className="mt-12 surface-card rounded-none p-6 sm:p-8">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-xl font-semibold text-[#11161C]">
+            <h2 className="text-xl font-semibold text-ink">
               Хочете перевірити сумісність із вашими тягачами та причепами?
             </h2>
-            <p className="mt-1 text-sm text-[#3F4B5B]">
+            <p className="mt-1 text-sm text-ink-secondary">
               Зв’яжіться з інженерами TechBIT напряму — без посередників і нав’язливих дзвінків.
             </p>
           </div>
           <Link
             href="/yak-pratsiuie/"
-            className="pressable inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl bg-white ps-4 pe-3.5 text-sm font-semibold text-[#11161C] ring-1 ring-[#11161C]/12 hover:bg-[#F1F4F8]"
+            className="pressable inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl bg-white ps-4 pe-3.5 text-sm font-semibold text-ink ring-1 ring-ink/12 hover:bg-surface-subtle"
           >
             <span>Дивитись схему роботи</span>
             <ArrowRightIcon size={15} />

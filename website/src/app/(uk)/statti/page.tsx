@@ -28,13 +28,10 @@ export default function ArticlesIndexPage() {
       <Breadcrumbs items={[{ name: 'Головна', href: '/' }, { name: 'Статті' }]} />
 
       <header className="max-w-3xl">
-        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[#B84309]">
-          Технічна база знань WheelGuard
-        </p>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-[#11161C] sm:text-4xl">
+        <h1 className="ds-display text-[2rem] text-ink sm:text-[2.75rem]">
           Статті про безпеку коліс, гальм і ходової вантажівок
         </h1>
-        <p className="mt-3 text-base leading-relaxed text-[#3F4B5B]">
+        <p className="mt-3 text-base leading-relaxed text-ink-secondary">
           Практичні матеріали з перевіреними цифрами для власників автопарків, головних механіків і логістів.
         </p>
       </header>
@@ -46,8 +43,8 @@ export default function ArticlesIndexPage() {
             className="surface-card surface-card-interactive flex flex-col justify-between rounded-2xl p-6"
           >
             <div>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-[#5A6779]">
-                <span className="rounded-md bg-[#F1F4F8] px-2.5 py-1 font-semibold text-[#3F4B5B]">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                <span className="rounded-md bg-surface-subtle px-2.5 py-1 font-semibold text-ink-secondary">
                   {article.category}
                 </span>
                 <time dateTime={article.datePublished} className="tabular-nums">
@@ -56,18 +53,18 @@ export default function ArticlesIndexPage() {
                 <span aria-hidden="true">·</span>
                 <span className="tabular-nums">{article.readingTimeMinutes} хв читання</span>
               </div>
-              <h2 className="mt-3 text-xl font-semibold leading-snug text-[#11161C]">
-                <Link href={`/statti/${article.slug}/`} className="hover:text-[#B84309]">
+              <h2 className="mt-3 text-xl font-semibold leading-snug text-ink">
+                <Link href={`/statti/${article.slug}/`} className="hover:text-accent-text">
                   {article.title}
                 </Link>
               </h2>
-              <p className="mt-2.5 text-sm leading-relaxed text-[#3F4B5B]">{article.lead}</p>
+              <p className="mt-2.5 text-sm leading-relaxed text-ink-secondary">{article.lead}</p>
             </div>
 
-            <div className="mt-5 border-t border-[#11161C]/8 pt-4">
+            <div className="mt-5 border-t border-ink/8 pt-2">
               <Link
                 href={`/statti/${article.slug}/`}
-                className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#B84309] hover:text-[#EA580C]"
+                className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-accent-text hover:text-accent-hover"
               >
                 <span>Читати повністю</span>
                 <ArrowRightIcon size={15} />

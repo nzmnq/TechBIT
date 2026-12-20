@@ -23,10 +23,10 @@ export default function PrivacyPage() {
 
       <Breadcrumbs items={[{ name: 'Головна', href: '/' }, { name: 'Політика конфіденційності' }]} />
 
-      <h1 className="text-3xl font-semibold tracking-tight text-[#11161C]">
+      <h1 className="ds-display text-[2rem] text-ink sm:text-[2.75rem]">
         Політика конфіденційності
       </h1>
-      <p className="mt-2 text-xs text-[#5A6779]">Останнє оновлення: 20 грудня 2026 року</p>
+      <p className="mt-2 text-xs text-ink-muted">Останнє оновлення: 20 грудня 2026 року</p>
 
       <div className="prose-wg mt-6">
         <p>

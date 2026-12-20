@@ -30,13 +30,10 @@ export default function FaqPage() {
       <Breadcrumbs items={[{ name: 'Головна', href: '/' }, { name: 'Часті питання' }]} />
 
       <header>
-        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[#B84309]">
-          Відповіді інженерів TechBIT
-        </p>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-[#11161C] sm:text-4xl">
+        <h1 className="ds-display text-[2rem] text-ink sm:text-[2.75rem]">
           Часті питання про систему контролю коліс WheelGuard
         </h1>
-        <p className="mt-3 text-base leading-relaxed text-[#3F4B5B]">
+        <p className="mt-3 text-base leading-relaxed text-ink-secondary">
           Зібрали ключові технічні та комерційні питання, які найчастіше ставлять власники автопарків, механіки й логісти перед встановленням системи.
         </p>
       </header>
@@ -45,15 +42,15 @@ export default function FaqPage() {
         <FaqList items={FAQ_UK} />
       </section>
 
-      <section className="mt-12 surface-card rounded-[20px] p-6 sm:p-8">
-        <h2 className="text-xl font-semibold text-[#11161C]">Не знайшли відповідь на своє питання?</h2>
-        <p className="mt-2 text-sm text-[#3F4B5B]">
+      <section className="mt-12 surface-card rounded-none p-6 sm:p-8">
+        <h2 className="text-xl font-semibold text-ink">Не знайшли відповідь на своє питання?</h2>
+        <p className="mt-2 text-sm text-ink-secondary">
           Напишіть або зателефонуйте нам напряму, або перегляньте{' '}
-          <Link href="/yak-pratsiuie/" className="font-semibold text-[#B84309] underline">
+          <Link href="/yak-pratsiuie/" className="font-semibold text-accent-text underline">
             інтерактивну схему WheelGuard
           </Link>{' '}
           та{' '}
-          <Link href="/statti/" className="font-semibold text-[#B84309] underline">
+          <Link href="/statti/" className="font-semibold text-accent-text underline">
             технічні статті
           </Link>
           .

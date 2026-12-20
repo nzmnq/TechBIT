@@ -1,39 +1,67 @@
 @import "tailwindcss";
 
+/*
+ * Datasheet world: white paper, ink rules, beige bands for tab bars and table
+ * heads, one heat-orange band for the header. Square corners everywhere.
+ */
 @theme inline {
-  --font-sans: var(--font-ibm-plex-sans), "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --color-canvas: #f7f8fa;
+  --font-sans: var(--font-roboto-flex), "Helvetica Neue", Arial, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+  /* Square corners: every rounded-* utility resolves to 0 except rounded-full. */
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+  --radius-2xl: 0px;
+  --radius-3xl: 0px;
+  --radius-4xl: 0px;
+
+  --color-canvas: #ffffff;
   --color-surface: #ffffff;
-  --color-surface-subtle: #f1f4f8;
-  --color-obsidian: #090c10;
-  --color-ink: #11161c;
-  --color-ink-secondary: #3f4b5b;
-  --color-ink-muted: #5a6779;
-  --color-accent: #ea580c;
-  --color-accent-hover: #c2410c;
-  --color-accent-text: #b84309;
-  --color-signal-blue: #2563eb;
-  --color-signal-green: #059669;
+  --color-surface-subtle: #f4f4f1;
+  --color-band: #e6e6e1;
+  --color-hair: #c9c9c2;
+  --color-obsidian: #121212;
+  --color-ink: #121212;
+  --color-ink-secondary: #3d3d3a;
+  --color-ink-muted: #63635d;
+  --color-ink-hover: #2e2e2b;
+  --color-schematic: #0b1016;
+
+  /* Heat orange: the header band, section numbers, the preview stamp, heat data. */
+  --color-accent: #c2410c;
+  --color-accent-hover: #9a3412;
+  --color-accent-text: #b13c0b;
+  --color-accent-tint: #fbece4;
+  --color-accent-on-dark: #fb923c;
+
+  /* System nodes: one colour per part of the kit, shared by the schematic,
+     the render legends and the kit table. */
+  --color-node-sensor: #b13c0b;
+  --color-node-sensor-tint: #fbece4;
+  --color-node-module: #1d4ed8;
+  --color-node-module-tint: #eaf0ff;
+  --color-node-module-on-dark: #60a5fa;
+  --color-node-cab: #047857;
+  --color-node-cab-tint: #e7f7f0;
+  --color-node-cab-on-dark: #34d399;
+  --color-node-link: #0369a1;
+  --color-node-link-tint: #e6f4fb;
+  --color-node-link-on-dark: #38bdf8;
+
+  --color-heat-warm: #d97706;
+  --color-heat-alert: #dc2626;
+  --color-heat-offline: #64748b;
+
   --color-danger: #dc2626;
 }
 
 :root {
-  --shadow-border:
-    0 0 0 1px rgb(17 22 28 / 0.08),
-    0 1px 2px -0.5px rgb(17 22 28 / 0.05),
-    0 3px 6px -2px rgb(17 22 28 / 0.04);
-  --shadow-border-hover:
-    0 0 0 1px rgb(17 22 28 / 0.14),
-    0 3px 8px -2px rgb(17 22 28 / 0.08),
-    0 8px 18px -6px rgb(17 22 28 / 0.06);
-  --shadow-elevated:
-    0 0 0 1px rgb(17 22 28 / 0.08),
-    0 4px 12px -2px rgb(17 22 28 / 0.08),
-    0 16px 32px -8px rgb(17 22 28 / 0.09);
-  --shadow-dark-ring:
-    0 0 0 1px oklch(1 0 0 / 0.11),
-    0 14px 36px -12px rgb(0 0 0 / 0.55);
   --ease-press: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  interpolate-size: allow-keywords;
 }
 
 html {
@@ -42,6 +70,53 @@ html {
   scroll-behavior: smooth;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
+  accent-color: var(--color-accent);
+  caret-color: var(--color-accent);
+  scrollbar-color: rgb(18 18 18 / 0.35) transparent;
+}
+
+::selection {
+  background-color: rgb(194 65 12 / 0.2);
+  color: var(--color-ink);
+}
+
+.surface-obsidian ::selection,
+.surface-dark ::selection {
+  background-color: rgb(251 146 60 / 0.35);
+  color: #ffffff;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+p,
+li,
+dd {
+  text-wrap: pretty;
+}
+
+a {
+  text-underline-offset: 3px;
+}
+
+/* Secondary text links: ink with an orange underline. */
+.text-link {
+  color: var(--color-ink);
+  text-decoration: underline;
+  text-decoration-color: rgb(194 65 12 / 0.55);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+  transition: color 150ms ease-out, text-decoration-color 150ms ease-out;
+}
+
+@media (hover: hover) {
+  .text-link:hover {
+    color: var(--color-accent-text);
+    text-decoration-color: currentColor;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -54,23 +129,26 @@ body {
   background-color: var(--color-canvas);
   color: var(--color-ink);
   font-family: var(--font-sans);
-  line-height: 1.6;
+  line-height: 1.55;
   text-rendering: optimizeLegibility;
   overflow-x: clip;
 }
 
-/* Tabular numerals for specs, temperatures, phone numbers, and tables */
+/* Numbers, codes, temperatures and document identifiers set in mono. */
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* Skip link for keyboard and screen-reader users */
+.font-mono {
+  font-family: var(--font-mono);
+  font-feature-settings: "zero" 1;
+}
+
 .skip-link {
   position: absolute;
   left: 16px;
   top: -80px;
   z-index: 100;
-  border-radius: 10px;
   background: var(--color-ink);
   color: #ffffff;
   padding: 12px 18px;
@@ -85,67 +163,255 @@ body {
   outline-offset: 2px;
 }
 
-/* Visible accessible focus ring */
 :where(a, button, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
 
-/* better-ui surfaces: layered border-shadow + transparent forced-colors fallback */
+/* Surfaces: hairline frames instead of soft shadows. */
 .surface-card {
   background-color: var(--color-surface);
-  border: 1px solid transparent;
-  box-shadow: var(--shadow-border);
-  transition: box-shadow 180ms ease-out, transform 150ms var(--ease-press);
+  border: 1px solid var(--color-hair);
+  transition: border-color 150ms ease-out;
 }
 
 @media (hover: hover) {
   .surface-card-interactive:hover {
-    box-shadow: var(--shadow-border-hover);
+    border-color: var(--color-ink);
   }
 }
 
 .surface-dark {
   background-color: #000000;
-  border: 1px solid transparent;
-  box-shadow: var(--shadow-dark-ring);
+  border: 1px solid var(--color-ink);
 }
 
 .surface-obsidian {
   background-color: var(--color-obsidian);
-  border: 1px solid transparent;
-  box-shadow: var(--shadow-dark-ring);
+  color: #ffffff;
 }
 
-/* better-ui content media outline */
 .media-outline-light {
-  outline: 1px solid oklch(0 0 0 / 0.08);
+  outline: 1px solid var(--color-hair);
   outline-offset: -1px;
 }
 
 .media-outline-dark {
-  outline: 1px solid oklch(1 0 0 / 0.1);
+  outline: 1px solid rgb(255 255 255 / 0.12);
   outline-offset: -1px;
 }
 
-/* better-ui tactile press feedback, strictly gated on reduced motion + enabled state */
 .pressable {
   transition:
     transform 150ms var(--ease-press),
     background-color 150ms ease-out,
     color 150ms ease-out,
-    box-shadow 180ms ease-out,
     border-color 150ms ease-out;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .pressable:active:not(:disabled):not([aria-disabled="true"]) {
-    transform: scale(0.96);
+    transform: translateY(1px);
   }
+}
+
+/* ---------------- Datasheet vocabulary ---------------- */
+
+/* Buttons: black primary, ink-outline secondary, both square. */
+.btn {
+  display: inline-flex;
+  min-height: 3rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding-inline: 1.25rem;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.btn-primary {
+  background-color: var(--color-ink);
+  color: #ffffff;
+  border: 1.5px solid var(--color-ink);
+}
+
+.btn-primary:hover {
+  background-color: var(--color-ink-hover);
+}
+
+.btn-secondary {
+  background-color: #ffffff;
+  color: var(--color-ink);
+  border: 1.5px solid var(--color-ink);
+}
+
+.btn-secondary:hover {
+  background-color: var(--color-surface-subtle);
+}
+
+.btn-on-dark {
+  background-color: transparent;
+  color: #ffffff;
+  border: 1.5px solid rgb(255 255 255 / 0.55);
+}
+
+.btn-on-dark:hover {
+  background-color: rgb(255 255 255 / 0.08);
+  border-color: #ffffff;
+}
+
+/* Section heading: orange section number, bold heading. */
+.ds-h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6em;
+  font-size: clamp(1.625rem, 1.2rem + 1.6vw, 2.25rem);
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+  font-variation-settings: "wdth" 88;
+  font-stretch: 88%;
+  color: var(--color-ink);
+}
+
+.ds-h2-sm {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5em;
+  font-size: 1.1875rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--color-ink);
+}
+
+.ds-num {
+  color: var(--color-accent-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Display headline */
+.ds-display {
+  font-stretch: 84%;
+  font-weight: 800;
+  line-height: 0.98;
+  letter-spacing: -0.03em;
+  font-variation-settings: "wdth" 84;
+}
+
+/* Square bullets */
+.ds-list > li {
+  position: relative;
+  padding-left: 1.4rem;
+}
+
+.ds-list > li::before {
+  content: "";
+  position: absolute;
+  left: 0.15rem;
+  top: 0.58em;
+  width: 0.45rem;
+  height: 0.45rem;
+  background-color: var(--color-ink);
+}
+
+/* Captions: "Рисунок 1." and "Таблиця 1." */
+.ds-caption {
+  text-wrap: balance;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--color-ink-secondary);
+}
+
+.ds-caption b {
+  color: var(--color-ink);
+  font-weight: 700;
+}
+
+.ds-table-title {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--color-ink);
+}
+
+.ds-table-title b {
+  color: var(--color-accent-text);
+}
+
+/* Tables: beige head band, hairline rows, ink rule on top. */
+.ds-table {
+  width: 100%;
+  border-collapse: collapse;
+  border-top: 2px solid var(--color-ink);
+  font-size: 0.9375rem;
+}
+
+.ds-table th {
+  background-color: var(--color-band);
+  padding: 0.7rem 0.9rem;
+  text-align: left;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-ink);
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+
+.ds-table td {
+  padding: 0.8rem 0.9rem;
+  border-bottom: 1px solid var(--color-hair);
+  vertical-align: top;
+  color: var(--color-ink-secondary);
+}
+
+.ds-table td.ds-strong {
+  color: var(--color-ink);
+  font-weight: 700;
+}
+
+.ds-table tr.ds-row-hot td {
+  background-color: var(--color-accent-tint);
+}
+
+/* Placeholder data the team still has to confirm. */
+.ds-tbd {
+  color: var(--color-ink-muted);
+  font-style: italic;
+}
+
+.ds-dagger {
+  color: var(--color-accent-text);
+  font-weight: 700;
+  font-style: normal;
+}
+
+/* Preview stamp */
+.ds-stamp {
+  display: inline-flex;
+  align-items: center;
+  border: 1.5px solid var(--color-accent);
+  padding: 0.25rem 0.6rem;
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--color-accent-text);
+}
+
+/* Faint drafting grid behind figures */
+.ds-grid {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(to right, rgb(18 18 18 / 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(18 18 18 / 0.05) 1px, transparent 1px);
+  background-size: 24px 24px;
 }
 
 /* Editorial prose styles for MDX technical articles */
 .prose-wg {
+  max-width: 68ch;
   color: var(--color-ink);
   font-size: 1.0625rem;
   line-height: 1.72;
@@ -156,12 +422,13 @@ body {
 }
 
 .prose-wg h2 {
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  font-variation-settings: "wdth" 88;
   margin-top: 2.5rem;
   margin-bottom: 0.75rem;
   font-size: 1.5rem;
-  line-height: 1.3;
-  font-weight: 600;
-  letter-spacing: -0.015em;
+  line-height: 1.2;
   color: var(--color-ink);
 }
 
@@ -216,11 +483,13 @@ body {
 }
 
 .prose-wg blockquote {
-  border-left: 3px solid var(--color-accent);
-  background-color: var(--color-surface);
-  border-radius: 0 12px 12px 0;
+  border: 1.5px solid var(--color-accent);
+  background-color: var(--color-accent-tint);
   padding: 1rem 1.25rem;
-  box-shadow: var(--shadow-border);
+  color: var(--color-ink);
+}
+
+.prose-wg blockquote p {
   color: var(--color-ink);
 }
 
@@ -229,23 +498,24 @@ body {
   border-collapse: collapse;
   font-size: 0.9375rem;
   background-color: var(--color-surface);
-  border-radius: 12px;
-  overflow: hidden;
-  box-shadow: var(--shadow-border);
+  border-top: 2px solid var(--color-ink);
 }
 
 .prose-wg th,
 .prose-wg td {
   padding: 0.75rem 0.95rem;
   text-align: left;
-  border-bottom: 1px solid rgb(17 22 28 / 0.08);
+  border-bottom: 1px solid var(--color-hair);
   vertical-align: top;
 }
 
 .prose-wg th {
-  background-color: var(--color-surface-subtle);
+  background-color: var(--color-band);
   color: var(--color-ink);
-  font-weight: 600;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .prose-wg tr:last-child td {
@@ -256,4 +526,111 @@ body {
   border: 0;
   border-top: 1px solid rgb(17 22 28 / 0.1);
   margin: 2rem 0;
+}
+
+/* ------------------------------------------------------------------
+   Motion
+   One authored moment lives in the schematic (heat states). Everything
+   else is quiet feedback: arrows that lean toward their target and
+   disclosures that open instead of jumping.
+   ------------------------------------------------------------------ */
+
+/* Arrow leans toward the destination on hover; the link itself stays put. */
+.nudge-arrow {
+  transition: transform 220ms var(--ease-out-expo);
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :is(a, button):hover .nudge-arrow,
+  :is(a, button):focus-visible .nudge-arrow,
+  .nudge-group:hover .nudge-arrow {
+    transform: translateX(3px);
+  }
+}
+
+/* FAQ disclosure: animate height where the browser supports ::details-content. */
+.faq-item::details-content {
+  block-size: 0;
+  overflow-y: clip;
+  opacity: 0;
+  transition:
+    block-size 320ms var(--ease-out-expo),
+    opacity 220ms ease-out,
+    content-visibility 320ms allow-discrete;
+}
+
+.faq-item[open]::details-content {
+  block-size: auto;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .faq-item::details-content {
+    transition: opacity 150ms ease-out, content-visibility 150ms allow-discrete;
+  }
+}
+
+/* Schematic: wheel tiles change state by cross-fading colour, never by jumping. */
+.wg-tile {
+  transition:
+    background-color 360ms var(--ease-out-expo),
+    border-color 360ms var(--ease-out-expo),
+    color 360ms var(--ease-out-expo),
+    opacity 300ms ease-out;
+}
+
+/* The one alarm signal: the overheated wheel's outline blinks like a warning lamp. */
+@keyframes wg-alert-blink {
+  0%,
+  100% {
+    outline-color: rgb(220 38 38 / 0.85);
+  }
+  50% {
+    outline-color: rgb(220 38 38 / 0);
+  }
+}
+
+.wg-alert {
+  outline: 2px solid rgb(220 38 38 / 0.85);
+  outline-offset: 3px;
+  animation: wg-alert-blink 1.2s steps(2, jump-none) infinite;
+}
+
+.wg-schematic:not(.is-visible) .wg-alert {
+  animation-play-state: paused;
+}
+
+/* Cab screen and summary copy settle in after a scenario change. */
+@keyframes wg-settle {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.wg-settle {
+  animation: wg-settle 380ms var(--ease-out-expo) both;
+}
+
+@keyframes wg-settle-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wg-alert {
+    animation: none;
+  }
+
+  .wg-settle {
+    animation: wg-settle-fade 200ms ease-out both;
+  }
 }

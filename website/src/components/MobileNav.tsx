@@ -5,13 +5,13 @@ import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
-  BRAND,
   CONTACTS,
   getLocaleSwitchHref,
   type Locale,
   type NavItem,
 } from '@/lib/site-config';
-import { BrandMark, CloseIcon, MenuIcon, PhoneIcon, TelegramIcon } from './Icons';
+import { Wordmark } from './Wordmark';
+import { CloseIcon, MenuIcon, PhoneIcon, TelegramIcon } from './Icons';
 
 interface MobileNavProps {
   locale: Locale;
@@ -55,21 +55,20 @@ export function MobileNav({ locale, items }: MobileNavProps) {
             role="dialog"
             aria-modal="true"
             aria-label={locale === 'uk' ? 'Мобільна навігація' : 'Mobile navigation'}
-            className="fixed inset-0 z-[100] flex h-[100dvh] w-screen flex-col bg-[#F7F8FA] overscroll-contain lg:hidden"
+            className="fixed inset-0 z-[100] flex h-[100dvh] w-screen flex-col bg-canvas overscroll-contain lg:hidden"
           >
-            <div className="flex h-16 shrink-0 items-center justify-between border-b border-[#11161C]/10 bg-white px-4">
+            <div className="flex h-16 shrink-0 items-center justify-between bg-accent px-4 text-white">
               <Link
                 href={locale === 'uk' ? '/' : '/en/'}
-                className="inline-flex items-center gap-2.5 text-base font-semibold tracking-tight text-[#11161C]"
+                className="inline-flex items-center text-white"
               >
-                <BrandMark className="h-7 w-7" />
-                <span>{BRAND.productName}</span>
+                <Wordmark className="text-[25px]" hotClassName="text-ink" />
               </Link>
               <button
                 type="button"
                 onClick={() => setIsOpen(false)}
                 aria-label={locale === 'uk' ? 'Закрити меню' : 'Close menu'}
-                className="pressable inline-flex h-12 w-12 items-center justify-center rounded-xl text-[#11161C] ring-1 ring-[#11161C]/12"
+                className="pressable inline-flex h-11 w-11 items-center justify-center text-white ring-1 ring-inset ring-white/60"
               >
                 <CloseIcon size={20} />
               </button>
@@ -85,8 +84,8 @@ export function MobileNav({ locale, items }: MobileNavProps) {
                     href={locale === 'uk' ? '/' : '/en/'}
                     className={`pressable flex min-h-12 items-center rounded-xl px-4 text-base font-semibold ${
                       pathname === (locale === 'uk' ? '/' : '/en/')
-                        ? 'bg-[#11161C] text-white'
-                        : 'bg-white text-[#11161C] ring-1 ring-[#11161C]/8'
+                        ? 'bg-ink text-white'
+                        : 'bg-white text-ink ring-1 ring-inset ring-hair'
                     }`}
                   >
                     {locale === 'uk' ? 'Головна' : 'Home'}
@@ -102,8 +101,8 @@ export function MobileNav({ locale, items }: MobileNavProps) {
                         href={item.href}
                         className={`pressable flex min-h-12 items-center rounded-xl px-4 text-base font-semibold ${
                           active
-                            ? 'bg-[#11161C] text-white'
-                            : 'bg-white text-[#11161C] ring-1 ring-[#11161C]/8'
+                            ? 'bg-ink text-white'
+                            : 'bg-white text-ink ring-1 ring-inset ring-hair'
                         }`}
                       >
                         {item.label}
@@ -113,10 +112,10 @@ export function MobileNav({ locale, items }: MobileNavProps) {
                 })}
               </ul>
 
-              <div className="mt-6 space-y-2.5 border-t border-[#11161C]/10 pt-5">
+              <div className="mt-6 space-y-2.5 border-t border-ink/10 pt-5">
                 <a
                   href={CONTACTS.phoneHref}
-                  className="pressable flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#EA580C] ps-3.5 pe-4 text-sm font-semibold text-white"
+                  className="pressable btn btn-primary w-full"
                 >
                   <PhoneIcon size={16} />
                   <span className="tabular-nums">{CONTACTS.phoneDisplay}</span>
@@ -126,7 +125,7 @@ export function MobileNav({ locale, items }: MobileNavProps) {
                     href={CONTACTS.telegramHref}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="pressable flex min-h-12 items-center justify-center gap-2 rounded-xl bg-white ps-3.5 pe-4 text-sm font-semibold text-[#11161C] ring-1 ring-[#11161C]/12"
+                    className="pressable flex min-h-12 items-center justify-center gap-2 bg-white ps-3.5 pe-4 text-sm font-semibold text-ink ring-1 ring-inset ring-ink"
                   >
                     <TelegramIcon size={16} />
                     <span>Telegram</span>
@@ -134,7 +133,7 @@ export function MobileNav({ locale, items }: MobileNavProps) {
                   <Link
                     href={switchHref}
                     hrefLang={locale === 'uk' ? 'en' : 'uk'}
-                    className="pressable flex min-h-12 items-center justify-center rounded-xl bg-white px-4 text-sm font-semibold text-[#11161C] ring-1 ring-[#11161C]/12"
+                    className="pressable flex min-h-12 items-center justify-center bg-white px-4 text-sm font-semibold text-ink ring-1 ring-inset ring-ink"
                   >
                     {locale === 'uk' ? 'English (EN)' : 'Українська (UA)'}
                   </Link>
@@ -162,7 +161,7 @@ export function MobileNav({ locale, items }: MobileNavProps) {
               ? 'Close navigation menu'
               : 'Open navigation menu'
         }
-        className="pressable inline-flex h-12 w-12 items-center justify-center rounded-xl text-[#11161C] ring-1 ring-[#11161C]/12 hover:bg-[#11161C]/5"
+        className="pressable inline-flex h-11 w-11 items-center justify-center text-white ring-1 ring-inset ring-white/60 hover:bg-white/10"
       >
         {isOpen ? <CloseIcon size={20} /> : <MenuIcon size={20} />}
       </button>

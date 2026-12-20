@@ -33,14 +33,11 @@ export default function EnTeamPage() {
       <Breadcrumbs items={[{ name: 'Home', href: '/en/' }, { name: 'Team' }]} />
 
       <header className="max-w-3xl">
-        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[#B84309]">
-          TechBIT • Lviv, Ukraine
-        </p>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-[#11161C] sm:text-4xl">
+        <h1 className="ds-display text-[2rem] text-ink sm:text-[2.75rem]">
           The engineers building WheelGuard
         </h1>
-        <p className="mt-4 text-base leading-relaxed text-[#3F4B5B] sm:text-lg">
-          <strong className="font-semibold text-[#11161C]">TechBIT</strong> is an engineering team based in Lviv, Ukraine. We design the hardware modules, axle-pair diagnostic logic, wireless tractor–trailer pairing, and cab display interface end to end.
+        <p className="mt-4 text-base leading-relaxed text-ink-secondary sm:text-lg">
+          <strong className="font-semibold text-ink">TechBIT</strong> is an engineering team based in Lviv, Ukraine. We design the hardware modules, axle-pair diagnostic logic, wireless tractor–trailer pairing, and cab display interface end to end.
         </p>
       </header>
 
@@ -55,9 +52,9 @@ export default function EnTeamPage() {
         </div>
       </section>
 
-      <section className="mt-12 surface-card rounded-[20px] p-6 sm:p-8">
-        <h2 className="text-xl font-semibold text-[#11161C]">Direct engineering dialogue</h2>
-        <p className="mt-2 text-sm text-[#3F4B5B]">
+      <section className="mt-12 surface-card rounded-none p-6 sm:p-8">
+        <h2 className="text-xl font-semibold text-ink">Direct engineering dialogue</h2>
+        <p className="mt-2 text-sm text-ink-secondary">
           Reach out directly to review technical requirements, axle layouts, or fleet rollouts.
         </p>
         <div className="mt-5">

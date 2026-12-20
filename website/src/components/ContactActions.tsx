@@ -1,5 +1,6 @@
 import { CONTACTS, type Locale } from '@/lib/site-config';
-import { MailIcon, PhoneIcon, TelegramIcon, ViberIcon } from './Icons';
+import { CallButton } from './CallButton';
+import { MailIcon, TelegramIcon, ViberIcon } from './Icons';
 
 interface ContactActionsProps {
   locale: Locale;
@@ -7,30 +8,33 @@ interface ContactActionsProps {
   dark?: boolean;
 }
 
+/* One primary action (call), the other channels as quiet outline buttons.
+   Phones get a full-width stack instead of a ragged wrap. */
 export function ContactActions({ locale, compact = false, dark = false }: ContactActionsProps) {
   const isUk = locale === 'uk';
 
+  const base =
+    'pressable inline-flex min-h-12 w-full items-center justify-center gap-2 border-[1.5px] ps-3.5 pe-4 text-[15px] font-bold sm:w-auto';
+  const primaryStyle = dark
+    ? 'border-white bg-white text-ink hover:bg-accent-tint'
+    : 'border-ink bg-ink text-white hover:bg-ink-hover';
   const secondaryStyle = dark
-    ? 'bg-white/10 text-white ring-1 ring-white/18 hover:bg-white/16'
-    : 'bg-white text-[#11161C] ring-1 ring-[#11161C]/12 hover:bg-[#F1F4F8]';
+    ? 'border-white/55 bg-transparent text-white hover:border-white hover:bg-white/8'
+    : 'border-ink bg-white text-ink hover:bg-surface-subtle';
 
   return (
-    <div className="flex flex-wrap items-center gap-2.5">
-      <a
-        href={CONTACTS.phoneHref}
-        className="pressable inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#EA580C] ps-3.5 pe-4 text-sm font-semibold text-white hover:bg-[#C2410C]"
-      >
-        <PhoneIcon size={16} />
-        <span className="tabular-nums">
-          {compact ? CONTACTS.phoneDisplay : isUk ? `Подзвонити: ${CONTACTS.phoneDisplay}` : `Call: ${CONTACTS.phoneDisplay}`}
-        </span>
-      </a>
+    <div className="grid gap-2.5 sm:flex sm:flex-wrap sm:items-center">
+      <CallButton
+        locale={locale}
+        label={compact ? CONTACTS.phoneDisplay : isUk ? `Подзвонити: ${CONTACTS.phoneDisplay}` : `Call: ${CONTACTS.phoneDisplay}`}
+        className={`${base} ${primaryStyle}`}
+      />
 
       <a
         href={CONTACTS.telegramHref}
         target="_blank"
         rel="noopener noreferrer"
-        className={`pressable inline-flex min-h-12 items-center justify-center gap-2 rounded-xl ps-3.5 pe-4 text-sm font-semibold ${secondaryStyle}`}
+        className={`${base} ${secondaryStyle}`}
       >
         <TelegramIcon size={16} />
         <span>Telegram ({CONTACTS.telegramHandle})</span>
@@ -38,17 +42,15 @@ export function ContactActions({ locale, compact = false, dark = false }: Contac
 
       <a
         href={CONTACTS.viberHref}
-        className={`pressable inline-flex min-h-12 items-center justify-center gap-2 rounded-xl ps-3.5 pe-4 text-sm font-semibold ${secondaryStyle}`}
+        title={isUk ? `Відкриє Viber. Номер: ${CONTACTS.phoneDisplay}` : `Opens Viber. Number: ${CONTACTS.phoneDisplay}`}
+        className={`${base} ${secondaryStyle}`}
       >
         <ViberIcon size={16} />
-        <span>Viber</span>
+        <span>{isUk ? 'Viber, той самий номер' : 'Viber, same number'}</span>
       </a>
 
       {!compact && (
-        <a
-          href={CONTACTS.emailHref}
-          className={`pressable inline-flex min-h-12 items-center justify-center gap-2 rounded-xl ps-3.5 pe-4 text-sm font-semibold ${secondaryStyle}`}
-        >
+        <a href={CONTACTS.emailHref} className={`${base} ${secondaryStyle}`}>
           <MailIcon size={16} />
           <span>{CONTACTS.email}</span>
         </a>
