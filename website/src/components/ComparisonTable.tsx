@@ -101,11 +101,11 @@ export function ComparisonTable({ locale }: { locale: Locale }) {
               : 'Comparison of WheelGuard versus manual checks, tire TPMS, and passive thermal lug caps'}
           </caption>
           <thead>
-            <tr className="border-b border-[#11161C]/10 bg-[#F1F4F8] text-xs font-semibold uppercase tracking-wide text-[#3F4B5B]">
+            <tr className="border-b border-ink/10 bg-surface-subtle text-xs font-semibold uppercase tracking-wide text-ink-secondary">
               <th scope="col" className="w-[22%] px-5 py-4">
                 {isUk ? 'Критерій' : 'Criterion'}
               </th>
-              <th scope="col" className="w-[26%] bg-[#11161C] px-5 py-4 text-white">
+              <th scope="col" className="w-[26%] bg-ink px-5 py-4 text-white">
                 WheelGuard (TechBIT)
               </th>
               <th scope="col" className="w-[17%] px-5 py-4">
@@ -119,22 +119,22 @@ export function ComparisonTable({ locale }: { locale: Locale }) {
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#11161C]/8">
+          <tbody className="divide-y divide-ink/8">
             {ROWS.map((row) => (
               <tr key={row.criterionUk} className="align-top">
-                <th scope="row" className="px-5 py-4 font-semibold text-[#11161C]">
+                <th scope="row" className="px-5 py-4 font-semibold text-ink">
                   {isUk ? row.criterionUk : row.criterionEn}
                 </th>
-                <td className="bg-[#FFF7ED] px-5 py-4 font-semibold text-[#11161C]">
+                <td className="bg-[#FFF7ED] px-5 py-4 font-semibold text-ink">
                   {isUk ? row.wheelGuardUk : row.wheelGuardEn}
                 </td>
-                <td className="px-5 py-4 text-[#3F4B5B]">
+                <td className="px-5 py-4 text-ink-secondary">
                   {isUk ? row.manualUk : row.manualEn}
                 </td>
-                <td className="px-5 py-4 text-[#3F4B5B]">
+                <td className="px-5 py-4 text-ink-secondary">
                   {isUk ? row.tpmsUk : row.tpmsEn}
                 </td>
-                <td className="px-5 py-4 text-[#3F4B5B]">
+                <td className="px-5 py-4 text-ink-secondary">
                   {isUk ? row.thermalCapsUk : row.thermalCapsEn}
                 </td>
               </tr>

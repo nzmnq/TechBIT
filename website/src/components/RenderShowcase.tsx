@@ -8,18 +8,22 @@ interface RenderShowcaseProps {
   variant: 'truck360' | 'truckZoom';
   locale: Locale;
   priority?: boolean;
-  eyebrow?: string;
   caption?: string;
   showLegend?: boolean;
+  /** Datasheet figure label, e.g. "Рисунок 1." */
+  figureLabel?: string;
+  /** Autoplay when in view on wide screens. Off by default for the heavy close-up clip. */
+  autoPlay?: boolean;
 }
 
 export function RenderShowcase({
   variant,
   locale,
   priority = false,
-  eyebrow,
   caption,
   showLegend = true,
+  figureLabel,
+  autoPlay = variant === 'truck360',
 }: RenderShowcaseProps) {
   const asset = MEDIA[variant];
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -45,7 +49,10 @@ export function RenderShowcase({
   useEffect(() => {
     const video = videoRef.current;
     const container = containerRef.current;
-    if (!video || !container || prefersReducedMotion || userPaused) return;
+    if (!video || !container || prefersReducedMotion || userPaused || !autoPlay) return;
+    // Phones and data-saver connections get the poster and a Play button instead of autoplay.
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (window.matchMedia('(max-width: 767px)').matches || connection?.saveData) return;
 
     const tryPlay = () => {
       const playPromise = video.play();
@@ -72,7 +79,7 @@ export function RenderShowcase({
 
     observer.observe(container);
     return () => observer.disconnect();
-  }, [prefersReducedMotion, userPaused]);
+  }, [prefersReducedMotion, userPaused, autoPlay]);
 
   const togglePlayback = () => {
     const video = videoRef.current;
@@ -90,15 +97,6 @@ export function RenderShowcase({
       setIsPlaying(false);
     }
   };
-
-  const defaultEyebrow =
-    locale === 'uk'
-      ? variant === 'truck360'
-        ? '3D-огляд автопоїзда • 360°'
-        : '3D-деталізація • рамний модуль на 4 колеса'
-      : variant === 'truck360'
-        ? '3D Full-Rig Overview • 360°'
-        : '3D Close-Up • 4-Wheel Frame Module';
 
   const defaultCaption =
     locale === 'uk'
@@ -122,34 +120,30 @@ export function RenderShowcase({
     locale === 'uk'
       ? variant === 'truck360'
         ? [
-            { dot: 'bg-[#FB923C]', text: 'Датчики на 8 колесах (температура + вібрація)' },
-            { dot: 'bg-[#38BDF8]', text: '2 модулі на рамі (1 на 4 колеса) та антени' },
-            { dot: 'bg-[#34D399]', text: 'Блок 3.5" у кабіні водія' },
+            { dot: 'bg-accent-on-dark', text: 'Датчики на 8 колесах' },
+            { dot: 'bg-node-module-on-dark', text: '2 рамні модулі з антенами' },
+            { dot: 'bg-node-cab-on-dark', text: 'Кабінний блок 3.5"' },
           ]
         : [
-            { dot: 'bg-[#34D399]', text: 'Плата 4-канального рамного модуля' },
-            { dot: 'bg-[#FB923C]', text: '4 кабельні траси до колісних вузлів' },
-            { dot: 'bg-[#38BDF8]', text: 'Виносна радіоантена та живлення' },
+            { dot: 'bg-node-module-on-dark', text: 'Корпус рамного модуля' },
+            { dot: 'bg-accent-on-dark', text: '4 кабелі до датчиків на ступицях' },
+            { dot: 'bg-node-link-on-dark', text: 'Кабель радіоантени' },
           ]
       : variant === 'truck360'
         ? [
-            { dot: 'bg-[#FB923C]', text: '8 wheel sensors (temperature + vibration)' },
-            { dot: 'bg-[#38BDF8]', text: '2 frame modules (1 per 4 wheels) & antennas' },
-            { dot: 'bg-[#34D399]', text: '3.5" driver cab display unit' },
+            { dot: 'bg-accent-on-dark', text: '8 wheel sensors' },
+            { dot: 'bg-node-module-on-dark', text: '2 frame modules with antennas' },
+            { dot: 'bg-node-cab-on-dark', text: '3.5" cab unit' },
           ]
         : [
-            { dot: 'bg-[#34D399]', text: '4-channel frame module board' },
-            { dot: 'bg-[#FB923C]', text: '4 armored wheel-end sensor cables' },
-            { dot: 'bg-[#38BDF8]', text: 'External wireless antenna & 24V feed' },
+            { dot: 'bg-node-module-on-dark', text: 'Frame module housing' },
+            { dot: 'bg-accent-on-dark', text: '4 cables to the hub sensors' },
+            { dot: 'bg-node-link-on-dark', text: 'Radio antenna cable' },
           ];
 
   return (
-    <figure
-      ref={containerRef}
-      className="surface-dark rounded-[20px] p-2 text-white"
-    >
-      {/* Concentric inner frame: outer 20px - padding 8px = inner 12px */}
-      <div className="media-outline-dark relative overflow-hidden rounded-xl bg-black">
+    <figure ref={containerRef}>
+      <div className="border border-ink bg-black text-white">
         <div className="relative aspect-[16/9] w-full bg-black">
           <video
             ref={videoRef}
@@ -168,22 +162,12 @@ export function RenderShowcase({
             <source src={asset.videoUrl} type="video/mp4" />
           </video>
 
-          {/* Subtle top-left technical badge */}
-          <div className="pointer-events-none absolute left-3 top-3 flex items-center gap-2 rounded-lg bg-black/75 px-2.5 py-1.5 text-xs font-semibold tracking-wide text-slate-100 ring-1 ring-white/15 backdrop-blur-sm">
-            <span
-              className={`h-2 w-2 rounded-full ${isPlaying ? 'bg-[#34D399]' : 'bg-[#FB923C]'}`}
-              aria-hidden="true"
-            />
-            <span>{eyebrow ?? defaultEyebrow}</span>
-          </div>
-
-          {/* Accessible Pause / Play button (>= 44x44px, WCAG 2.2.2 + better-ui press) */}
           <button
             type="button"
             onClick={togglePlayback}
             aria-label={playLabel}
             aria-pressed={isPlaying}
-            className="pressable absolute bottom-3 right-3 inline-flex h-11 min-w-11 items-center justify-center gap-2 rounded-xl bg-black/80 px-3.5 text-xs font-semibold text-white ring-1 ring-white/20 backdrop-blur-sm hover:bg-white/15"
+            className="pressable absolute right-3 top-3 inline-flex h-11 min-w-11 items-center justify-center gap-2 border border-white/40 bg-black/85 px-3.5 text-xs font-bold text-white hover:bg-white hover:text-ink"
           >
             {isPlaying ? <PauseIcon size={14} /> : <PlayIcon size={14} />}
             <span className="hidden sm:inline">
@@ -191,21 +175,22 @@ export function RenderShowcase({
             </span>
           </button>
         </div>
-      </div>
 
-      {/* Seamless dark footer bar with caption and color-coded legend */}
-      <figcaption className="px-2.5 pb-1.5 pt-3">
-        <p className="text-sm leading-relaxed text-slate-200">{caption ?? defaultCaption}</p>
         {showLegend && (
-          <ul className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1.5 border-t border-white/10 pt-2.5 text-xs text-slate-300">
+          <ul className="flex flex-wrap gap-x-5 gap-y-1.5 border-t border-white/15 px-3.5 py-2.5 text-xs text-slate-200">
             {legendItems.map((item) => (
               <li key={item.text} className="inline-flex items-center gap-1.5">
-                <span className={`h-2 w-2 shrink-0 rounded-full ${item.dot}`} aria-hidden="true" />
+                <span className={`h-2 w-2 shrink-0 ${item.dot}`} aria-hidden="true" />
                 <span>{item.text}</span>
               </li>
             ))}
           </ul>
         )}
+      </div>
+
+      <figcaption className="ds-caption mt-2.5 text-center">
+        {figureLabel && <b>{figureLabel} </b>}
+        {caption ?? defaultCaption}
       </figcaption>
     </figure>
   );

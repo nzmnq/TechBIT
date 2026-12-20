@@ -128,7 +128,6 @@ export function buildOrganizationJsonLd(locale: Locale) {
       '@id': `${SITE_URL}/#person-${m.id}`,
       name: locale === 'uk' ? m.nameUk : m.nameEn,
       jobTitle: locale === 'uk' ? m.roleUk : m.roleEn,
-      email: m.email,
     })),
   };
 }
@@ -310,7 +309,6 @@ export function buildTeamPersonsJsonLd(locale: Locale) {
         name: locale === 'uk' ? m.nameUk : m.nameEn,
         jobTitle: locale === 'uk' ? m.roleUk : m.roleEn,
         description: locale === 'uk' ? m.bioUk : m.bioEn,
-        email: m.email,
         worksFor: { '@id': ORG_ID },
       },
     })),

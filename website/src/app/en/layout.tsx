@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next';
-import { IBM_Plex_Sans } from 'next/font/google';
+import { JetBrains_Mono, Roboto_Flex } from 'next/font/google';
 import { BRAND, SITE_URL } from '@/lib/site-config';
 import { buildOrganizationJsonLd, buildWebSiteJsonLd } from '@/lib/seo';
 import { SiteHeader } from '@/components/SiteHeader';
@@ -8,17 +8,24 @@ import { JsonLd } from '@/components/JsonLd';
 import { SpeculationRules } from '@/components/SpeculationRules';
 import '../globals.css';
 
-const ibmPlexSans = IBM_Plex_Sans({
+const robotoFlex = Roboto_Flex({
   subsets: ['latin', 'cyrillic'],
-  weight: ['400', '600'],
+  axes: ['wdth'],
   display: 'swap',
-  variable: '--font-ibm-plex-sans',
+  variable: '--font-roboto-flex',
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ['latin', 'cyrillic'],
+  weight: ['400', '500', '700'],
+  display: 'swap',
+  variable: '--font-jetbrains-mono',
 });
 
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  themeColor: '#11161C',
+  themeColor: '#C2410C',
 };
 
 export const metadata: Metadata = {
@@ -29,7 +36,11 @@ export const metadata: Metadata = {
   },
   description: BRAND.taglineEn,
   icons: {
-    icon: [{ url: '/favicon.svg', type: 'image/svg+xml' }],
+    icon: [
+      { url: '/favicon.svg', type: 'image/svg+xml' },
+      { url: '/icon-32.png', sizes: '32x32', type: 'image/png' },
+    ],
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180' }],
   },
   robots: {
     index: true,
@@ -39,8 +50,8 @@ export const metadata: Metadata = {
 
 export default function EnLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={ibmPlexSans.variable}>
-      <body className="flex min-h-screen flex-col bg-[#F7F8FA] text-[#11161C] antialiased">
+    <html lang="en" className={`${robotoFlex.variable} ${jetbrainsMono.variable}`}>
+      <body className="flex min-h-screen flex-col bg-canvas text-ink antialiased">
         <a href="#main-content" className="skip-link">
           Skip to main content
         </a>

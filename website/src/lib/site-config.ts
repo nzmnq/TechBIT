@@ -36,8 +36,8 @@ export const MEDIA = {
 } as const;
 
 export const CONTACTS = {
-  contactPersonUk: 'Назарій Доскочинський',
-  contactPersonEn: 'Nazarii Doskochynskyi',
+  contactPersonUk: 'Матвій Івков',
+  contactPersonEn: 'Matvii Ivkov',
   phoneDisplay: '+380 (96) 923-04-68',
   phoneHref: 'tel:+380969230468',
   phoneE164: '+380969230468',
@@ -58,7 +58,6 @@ export interface TeamMember {
   roleEn: string;
   bioUk: string;
   bioEn: string;
-  email: string;
   initials: string;
   photoPath?: string;
 }
@@ -74,7 +73,6 @@ export const TEAM_MEMBERS: readonly TeamMember[] = [
       'Відповідає за конструкцію рамних модулів, вузлів кріплення датчиків на ступицях, стендові випробування та технічний супровід автопарків.',
     bioEn:
       'Leads frame-module hardware architecture, hub sensor mounting mechanics, bench validation, and technical deployment with commercial fleets.',
-    email: 'nazar.doskochynskyi@gmail.com',
     initials: 'НД',
   },
   {
@@ -87,7 +85,6 @@ export const TEAM_MEMBERS: readonly TeamMember[] = [
       'Розробляє логіку збору сигналів температури та вібрації, алгоритм парного порівняння осей, бездротовий канал тягач–причіп і логіку тривог.',
     bioEn:
       'Builds temperature and vibration acquisition, axle-pair differential detection, wireless tractor–trailer pairing, and alert reliability logic.',
-    email: 'nedovizt26@gmail.com',
     initials: 'ТН',
   },
   {
@@ -100,7 +97,6 @@ export const TEAM_MEMBERS: readonly TeamMember[] = [
       'Проєктує інтерфейс 3.5-дюймового дисплея для водія, сценарії сповіщень диспетчеру, тестовий веб-стенд і технічну документацію.',
     bioEn:
       'Designs the 3.5-inch driver display interface, dispatcher alert workflows, test workbench software, and technical documentation.',
-    email: 'matviyivk3@gmail.com',
     initials: 'МІ',
   },
 ] as const;
@@ -141,14 +137,14 @@ export const BILINGUAL_PAIRS: ReadonlyArray<{ uk: string; en: string }> = [
 export const VERIFIED_STATS = {
   ttClubFireShare: {
     value: '~60%',
-    sourceUk: 'TT Club (TT Talk, 2021, міжнародна статистика страхування вантажоперевезень)',
-    sourceEn: 'TT Club (TT Talk, 2021, international freight insurance data)',
+    sourceUk: 'TT Club (TT Talk, 2024, міжнародна статистика страхування вантажоперевезень)',
+    sourceEn: 'TT Club (TT Talk, 2024, international freight insurance data)',
   },
   ukraineBreakdownCost: {
-    value: 'від $800',
-    valueEn: 'from $800',
-    sourceUk: 'інтерв’ю TechBIT з українськими перевізниками (Україна): орієнтовно $500 ступиця + від $300 робота, ще до врахування простою',
-    sourceEn: 'TechBIT carrier interviews (Ukraine): ~$500 hub assembly + from $300 roadside/workshop labor, before downtime costs',
+    value: 'від $600',
+    valueEn: 'from $600',
+    sourceUk: 'інтерв’ю TechBIT з українськими перевізниками (Україна): орієнтовно $500 ступиця + $100 робота, ще до врахування простою',
+    sourceEn: 'TechBIT carrier interviews (Ukraine): ~$500 hub assembly + $100 roadside/workshop labor, before downtime costs',
   },
   downtimeDaily: {
     value: '$448–$760 / добу',
@@ -157,10 +153,10 @@ export const VERIFIED_STATS = {
     sourceEn: 'TMC / FleetNet America (since 2018, USA — direct unplanned commercial truck downtime)',
   },
   atriMarginalCost: {
-    value: '$2.336 / милю',
-    valueEn: '$2.336 / mile',
-    sourceUk: 'ATRI (Operational Costs of Trucking, дані 2025 року, опубліковано у 2026, США; $1.854/милю без пального)',
-    sourceEn: 'ATRI (Operational Costs of Trucking, 2025 data published 2026, USA; $1.854/mile excluding fuel)',
+    value: '$1.452 / км',
+    valueEn: '$1.452 / km',
+    sourceUk: 'ATRI (Operational Costs of Trucking, дані 2025 року, опубліковано у 2026, США; $1.152/км без пального; перераховано з $/милю)',
+    sourceEn: 'ATRI (Operational Costs of Trucking, 2025 data published 2026, USA; $1.152/km excluding fuel; converted from $/mile)',
   },
 } as const;
 

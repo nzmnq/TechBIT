@@ -35,14 +35,11 @@ export default function TeamUkPage() {
       <Breadcrumbs items={[{ name: 'Головна', href: '/' }, { name: 'Команда TechBIT' }]} />
 
       <header className="max-w-3xl">
-        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[#B84309]">
-          TechBIT • Львів, Україна
-        </p>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-[#11161C] sm:text-4xl">
+        <h1 className="ds-display text-[2rem] text-ink sm:text-[2.75rem]">
           Інженерна команда, яка розробляє WheelGuard
         </h1>
-        <p className="mt-4 text-base leading-relaxed text-[#3F4B5B] sm:text-lg">
-          <strong className="font-semibold text-[#11161C]">TechBIT</strong> — українська інженерна команда зі Львова. Ми проєктуємо апаратну частину, алгоритми парного порівняння осей та кабінний інтерфейс WheelGuard з орієнтацією на реальні умови українських і європейських вантажоперевезень.
+        <p className="mt-4 text-base leading-relaxed text-ink-secondary sm:text-lg">
+          <strong className="font-semibold text-ink">TechBIT</strong> — українська інженерна команда зі Львова. Ми проєктуємо апаратну частину, алгоритми парного порівняння осей та кабінний інтерфейс WheelGuard з орієнтацією на реальні умови українських і європейських вантажоперевезень.
         </p>
       </header>
 
@@ -73,23 +70,23 @@ export default function TeamUkPage() {
           },
         ].map((item) => (
           <article key={item.title} className="surface-card rounded-2xl p-6">
-            <h3 className="text-base font-semibold text-[#11161C]">{item.title}</h3>
-            <p className="mt-2 text-sm leading-relaxed text-[#3F4B5B]">{item.body}</p>
+            <h3 className="text-base font-semibold text-ink">{item.title}</h3>
+            <p className="mt-2 text-sm leading-relaxed text-ink-secondary">{item.body}</p>
           </article>
         ))}
       </section>
 
-      <section className="mt-12 surface-card rounded-[20px] p-6 sm:p-8">
+      <section className="mt-12 surface-card rounded-none p-6 sm:p-8">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-xl font-semibold text-[#11161C]">Зв’яжіться з нами напряму</h2>
-            <p className="mt-1 text-sm text-[#3F4B5B]">
+            <h2 className="text-xl font-semibold text-ink">Зв’яжіться з нами напряму</h2>
+            <p className="mt-1 text-sm text-ink-secondary">
               Готові відповісти на технічні питання, показати архітектуру й розрахувати комплектацію під ваш парк.
             </p>
           </div>
           <Link
             href="/kontakty/"
-            className="pressable inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl bg-white ps-4 pe-3.5 text-sm font-semibold text-[#11161C] ring-1 ring-[#11161C]/12 hover:bg-[#F1F4F8]"
+            className="pressable inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl bg-white ps-4 pe-3.5 text-sm font-semibold text-ink ring-1 ring-ink/12 hover:bg-surface-subtle"
           >
             <span>Сторінка контактів</span>
             <ArrowRightIcon size={15} />

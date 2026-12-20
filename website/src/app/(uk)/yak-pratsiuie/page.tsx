@@ -38,19 +38,16 @@ export default function HowItWorksUkPage() {
       <Breadcrumbs items={[{ name: 'Головна', href: '/' }, { name: 'Як працює' }]} />
 
       <header className="max-w-3xl">
-        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[#B84309]">
-          Архітектура системи WheelGuard
-        </p>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-[#11161C] sm:text-4xl">
+        <h1 className="ds-display text-[2rem] text-ink sm:text-[2.75rem]">
           Як працює контроль гальм, коліс і підшипників у WheelGuard
         </h1>
-        <p className="mt-4 text-base leading-relaxed text-[#3F4B5B] sm:text-lg">
-          <strong className="font-semibold text-[#11161C]">WheelGuard</strong> побудований навколо трьох інженерних рішень: один компактний рамний модуль на 4 колеса, парний аналіз асиметрії температури й вібрації по осі та автоматичне бездротове підключення будь-якого оснащеного напівпричепа до 3.5-дюймового дисплея в кабіні.
+        <p className="mt-4 max-w-[64ch] text-base leading-relaxed text-ink-secondary sm:text-lg">
+          <strong className="font-semibold text-ink">WheelGuard</strong> побудований навколо трьох інженерних рішень: один компактний рамний модуль на 4 колеса, парний аналіз асиметрії температури й вібрації по осі та автоматичне бездротове підключення будь-якого оснащеного напівпричепа до 3.5-дюймового дисплея в кабіні.
         </p>
       </header>
 
       <section aria-labelledby="interactive-schema-heading" className="mt-10">
-        <h2 id="interactive-schema-heading" className="mb-4 text-2xl font-semibold tracking-tight text-[#11161C]">
+        <h2 id="interactive-schema-heading" className="mb-4 text-2xl font-semibold tracking-tight text-ink">
           Інтерактивна схема автопоїзда та сценарії тривог
         </h2>
         <WheelGuardSchematic locale="uk" />
@@ -61,25 +58,24 @@ export default function HowItWorksUkPage() {
           <RenderShowcase
             variant="truckZoom"
             locale="uk"
-            eyebrow="3D-деталізація • рамний модуль WheelGuard"
             caption="Один модуль на рамі об’єднує 4 колісні канали, живлення 24 В і виносну радіоантену зв’язку з кабіною."
           />
         </div>
         <div className="lg:col-span-5">
-          <h2 id="zoom-render-heading" className="text-2xl font-semibold tracking-tight text-[#11161C]">
+          <h2 id="zoom-render-heading" className="text-2xl font-semibold tracking-tight text-ink">
             Чому датчики підключені дротами до рами, а зв’язок із кабіною — бездротовий?
           </h2>
-          <p className="mt-3 text-sm leading-relaxed text-[#3F4B5B] sm:text-base">
+          <p className="mt-3 text-sm leading-relaxed text-ink-secondary sm:text-base">
             На самій ступиці важкі умови: вібрація, мороз, нагрів до високих температур, вода та реагенти. Розміщення батарейки всередині колісного датчика означає регулярну заміну елементів і втрату сигналу взимку.
           </p>
-          <p className="mt-3 text-sm leading-relaxed text-[#3F4B5B] sm:text-base">
+          <p className="mt-3 text-sm leading-relaxed text-ink-secondary sm:text-base">
             У WheelGuard чотири датчики під’єднані до одного герметичного модуля на рамі, який живиться від бортової мережі 24 В. Водночас між причепом і кабіною немає жодного додаткового кабелю — зв’язок іде захищеним радіоканалом, тому перечеплення займає нуль секунд налаштування.
           </p>
         </div>
       </section>
 
       <section aria-labelledby="algorithm-heading" className="mt-14">
-        <h2 id="algorithm-heading" className="text-2xl font-semibold tracking-tight text-[#11161C]">
+        <h2 id="algorithm-heading" className="text-2xl font-semibold tracking-tight text-ink">
           Чотири рівні діагностики в русі
         </h2>
         <div className="mt-6 grid gap-4 md:grid-cols-2">
@@ -106,34 +102,34 @@ export default function HowItWorksUkPage() {
             },
           ].map((card) => (
             <article key={card.step} className="surface-card rounded-2xl p-6">
-              <span className="tabular-nums text-xs font-semibold text-[#B84309]">Етап {card.step}</span>
-              <h3 className="mt-1.5 text-lg font-semibold text-[#11161C]">{card.title}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-[#3F4B5B]">{card.body}</p>
+              <span className="tabular-nums text-xs font-semibold text-accent-text">Етап {card.step}</span>
+              <h3 className="mt-1.5 text-lg font-semibold text-ink">{card.title}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-ink-secondary">{card.body}</p>
             </article>
           ))}
         </div>
       </section>
 
       <section aria-labelledby="components-heading" className="mt-14">
-        <h2 id="components-heading" className="mb-5 text-2xl font-semibold tracking-tight text-[#11161C]">
+        <h2 id="components-heading" className="mb-5 text-2xl font-semibold tracking-tight text-ink">
           Вузли комплекту на автопоїзд
         </h2>
         <KitVisuals locale="uk" />
       </section>
 
-      <section className="mt-14 surface-card rounded-[20px] p-6 sm:p-8">
+      <section className="mt-14 surface-card rounded-none p-6 sm:p-8">
         <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
           <div className="max-w-2xl">
-            <h2 className="text-xl font-semibold text-[#11161C]">
+            <h2 className="text-xl font-semibold text-ink">
               Маєте нестандартну схему осей або кілька причепів на один тягач?
             </h2>
-            <p className="mt-2 text-sm text-[#3F4B5B]">
+            <p className="mt-2 text-sm text-ink-secondary">
               Обговоримо вашу конфігурацію, кількість робочих і підйомних осей та надамо специфікацію. Також перегляньте{' '}
-              <Link href="/porivniannia/" className="font-semibold text-[#B84309] underline">
+              <Link href="/porivniannia/" className="font-semibold text-accent-text underline">
                 порівняння з TPMS та іншими підходами
               </Link>{' '}
               або{' '}
-              <Link href="/pytannia/" className="font-semibold text-[#B84309] underline">
+              <Link href="/pytannia/" className="font-semibold text-accent-text underline">
                 відповіді на часті питання
               </Link>
               .
@@ -141,13 +137,13 @@ export default function HowItWorksUkPage() {
           </div>
           <Link
             href="/kontakty/"
-            className="pressable inline-flex min-h-12 shrink-0 items-center gap-2 rounded-xl bg-[#EA580C] ps-5 pe-4 text-sm font-semibold text-white hover:bg-[#C2410C]"
+            className="pressable inline-flex min-h-12 shrink-0 items-center gap-2 border-[1.5px] border-ink bg-ink ps-5 pe-4 text-[15px] font-bold text-white hover:bg-ink-hover"
           >
             <span>Зв’язатися з інженером</span>
             <ArrowRightIcon size={16} />
           </Link>
         </div>
-        <div className="mt-5 border-t border-[#11161C]/8 pt-5">
+        <div className="mt-5 border-t border-ink/8 pt-5">
           <ContactActions locale="uk" compact />
         </div>
       </section>

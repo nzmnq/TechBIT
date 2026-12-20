@@ -80,9 +80,9 @@ export default async function ArticleDetailPage({ params }: PageProps) {
       />
 
       <article>
-        <header className="border-b border-[#11161C]/10 pb-6">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-[#5A6779]">
-            <span className="rounded-md bg-[#F1F4F8] px-2.5 py-1 font-semibold text-[#3F4B5B]">
+        <header className="border-b border-ink/10 pb-6">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+            <span className="rounded-md bg-surface-subtle px-2.5 py-1 font-semibold text-ink-secondary">
               {article.category}
             </span>
             <time dateTime={article.datePublished} className="tabular-nums">
@@ -96,24 +96,24 @@ export default async function ArticleDetailPage({ params }: PageProps) {
             <span className="tabular-nums">{article.readingTimeMinutes} хв читання</span>
           </div>
 
-          <h1 className="mt-3 text-3xl font-semibold leading-tight tracking-tight text-[#11161C] sm:text-4xl">
+          <h1 className="ds-display mt-3 text-[2rem] text-ink sm:text-[2.6rem]">
             {article.title}
           </h1>
 
-          <p className="mt-4 rounded-2xl bg-white p-5 text-base leading-relaxed text-[#11161C] shadow-[0_0_0_1px_rgb(17_22_28/0.08)]">
+          <p className="mt-4 max-w-[68ch] rounded-2xl bg-white p-5 text-base leading-relaxed text-ink shadow-[0_0_0_1px_rgb(17_22_28/0.08)]">
             {article.lead}
           </p>
 
           <div className="mt-5 flex items-center gap-3 text-sm">
             <span
               aria-hidden="true"
-              className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#11161C] text-xs font-semibold text-white"
+              className="flex h-10 w-10 items-center justify-center rounded-xl bg-ink text-xs font-semibold text-white"
             >
               {author.initials}
             </span>
             <div>
-              <p className="font-semibold text-[#11161C]">{author.nameUk}</p>
-              <p className="text-xs text-[#5A6779]">{author.roleUk}</p>
+              <p className="font-semibold text-ink">{author.nameUk}</p>
+              <p className="text-xs text-ink-muted">{author.roleUk}</p>
             </div>
           </div>
         </header>
@@ -130,11 +130,11 @@ export default async function ArticleDetailPage({ params }: PageProps) {
         </div>
       </article>
 
-      <section className="mt-12 surface-card rounded-[20px] p-6 sm:p-7">
-        <h2 className="text-lg font-semibold text-[#11161C]">
+      <section className="mt-12 surface-card rounded-none p-6 sm:p-7">
+        <h2 className="text-lg font-semibold text-ink">
           Обговорити контроль коліс WheelGuard для вашого автопарку
         </h2>
-        <p className="mt-1.5 text-sm text-[#3F4B5B]">
+        <p className="mt-1.5 text-sm text-ink-secondary">
           Пояснимо комплектацію на вашу схему тягачів і напівпричепів. Ціна формується за запитом.
         </p>
         <div className="mt-4">
@@ -143,23 +143,23 @@ export default async function ArticleDetailPage({ params }: PageProps) {
       </section>
 
       <section aria-labelledby="related-heading" className="mt-12">
-        <h2 id="related-heading" className="text-xl font-semibold text-[#11161C]">
+        <h2 id="related-heading" className="text-xl font-semibold text-ink">
           Інші технічні матеріали
         </h2>
         <div className="mt-4 grid gap-4 sm:grid-cols-3">
           {related.map((item) => (
             <article key={item.slug} className="surface-card surface-card-interactive flex flex-col justify-between rounded-2xl p-5">
               <div>
-                <p className="text-xs font-semibold text-[#5A6779]">{item.category}</p>
-                <h3 className="mt-2 text-sm font-semibold leading-snug text-[#11161C]">
-                  <Link href={`/statti/${item.slug}/`} className="hover:text-[#B84309]">
+                <p className="text-xs font-semibold text-ink-muted">{item.category}</p>
+                <h3 className="mt-2 text-sm font-semibold leading-snug text-ink">
+                  <Link href={`/statti/${item.slug}/`} className="hover:text-accent-text">
                     {item.title}
                   </Link>
                 </h3>
               </div>
               <Link
                 href={`/statti/${item.slug}/`}
-                className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-[#B84309]"
+                className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-accent-text"
               >
                 <span>Читати</span>
                 <ArrowRightIcon size={13} />
