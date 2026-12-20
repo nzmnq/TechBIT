@@ -1,109 +1,340 @@
 import type { SVGProps } from 'react';
 
-type IconProps = SVGProps<SVGSVGElement>;
+interface IconProps extends SVGProps<SVGSVGElement> {
+  size?: number;
+  weight?: 'regular' | 'semibold';
+}
 
-export function PhoneIcon(props: IconProps) {
+function strokeFor(weight: 'regular' | 'semibold') {
+  return weight === 'semibold' ? 2 : 1.5;
+}
+
+export function BrandMark({ className = 'h-7 w-7' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
-      <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.86 19.86 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.86 19.86 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+    <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
+      <rect width="32" height="32" rx="8" fill="#11161C" />
+      <circle cx="16" cy="16" r="10" stroke="#F1F5F9" strokeWidth="2.2" />
+      <circle cx="16" cy="16" r="5.2" stroke="#EA580C" strokeWidth="2" />
+      <circle cx="16" cy="16" r="2.2" fill="#EA580C" />
     </svg>
   );
 }
 
-export function TelegramIcon(props: IconProps) {
+export function ArrowRightIcon({ size = 16, weight = 'semibold', className = '', ...props }: IconProps) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
-      <path d="M21.5 3.5L2.5 11l6.5 2.5L18.5 7l-7 8.5V20l3.2-3.1L18.5 20l3-16.5z" />
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeFor(weight)}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+      {...props}
+    >
+      <path d="M4.5 10h11M11 5.5 15.5 10 11 14.5" vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }
 
-export function ViberIcon(props: IconProps) {
+export function PhoneIcon({ size = 16, weight = 'semibold', className = '', ...props }: IconProps) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
-      <path d="M19.5 13.5c0 4.14-3.36 6.5-7.5 6.5-1.08 0-2.1-.16-3.03-.46L4.5 21l1.25-3.45C4.65 16.43 4 15.04 4 13.5 4 9.36 7.36 6 11.75 6c4.39 0 7.75 3.36 7.75 7.5z" />
-      <path d="M12.5 9.5a3 3 0 0 1 3 3" />
-      <path d="M12.5 6.8a5.7 5.7 0 0 1 5.7 5.7" />
-      <path d="M9.7 11.2c.35 1.1 1.45 2.2 2.55 2.55l.95-.75 1.55.75-.35 1.15c-.85.35-2.65-.2-4.1-1.65s-2-3.25-1.65-4.1l1.15-.35.75 1.55-.85.85z" />
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeFor(weight)}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+      {...props}
+    >
+      <path
+        d="M5.2 3.5h2.4l1.1 3.2-1.5 1.1a9.4 9.4 0 0 0 5 5l1.1-1.5 3.2 1.1v2.4a1.5 1.5 0 0 1-1.6 1.5A12.4 12.4 0 0 1 3.7 5.1 1.5 1.5 0 0 1 5.2 3.5Z"
+        vectorEffect="non-scaling-stroke"
+      />
     </svg>
   );
 }
 
-export function MailIcon(props: IconProps) {
+export function TelegramIcon({ size = 16, weight = 'semibold', className = '', ...props }: IconProps) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
-      <rect x="3" y="5" width="18" height="14" rx="2" />
-      <path d="m3 7 9 6 9-6" />
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeFor(weight)}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+      {...props}
+    >
+      <path d="M17.2 3.4 2.8 9.2l4.8 1.9 1.9 4.8 2.4-2.8 3.6 2.7 1.7-12.4Z" vectorEffect="non-scaling-stroke" />
+      <path d="M7.6 11.1 14.4 6.2" vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }
 
-export function MapPinIcon(props: IconProps) {
+export function ViberIcon({ size = 16, weight = 'semibold', className = '', ...props }: IconProps) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
-      <path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10z" />
-      <circle cx="12" cy="11" r="2.25" />
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeFor(weight)}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+      {...props}
+    >
+      <path
+        d="M4.2 14.2V6.2A2.7 2.7 0 0 1 6.9 3.5h6.2a2.7 2.7 0 0 1 2.7 2.7v5.3a2.7 2.7 0 0 1-2.7 2.7H7.4l-3.2 2.3v-2.3Z"
+        vectorEffect="non-scaling-stroke"
+      />
+      <path d="M7.7 7.1c.5 1.8 2 3.2 3.8 3.7" vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }
 
-export function ArrowRightIcon(props: IconProps) {
+export function MailIcon({ size = 16, weight = 'semibold', className = '', ...props }: IconProps) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
-      <path d="M5 12h14" />
-      <path d="m13 6 6 6-6 6" />
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeFor(weight)}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+      {...props}
+    >
+      <rect x="2.8" y="4.5" width="14.4" height="11" rx="2" vectorEffect="non-scaling-stroke" />
+      <path d="m3.6 5.6 6.4 5 6.4-5" vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }
 
-export function CheckCircleIcon(props: IconProps) {
+export function MenuIcon({ size = 20, weight = 'semibold', className = '', ...props }: IconProps) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
-      <circle cx="12" cy="12" r="9" />
-      <path d="m8.5 12.2 2.4 2.4 4.8-5.1" />
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeFor(weight)}
+      strokeLinecap="round"
+      aria-hidden="true"
+      className={className}
+      {...props}
+    >
+      <path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }
 
-export function AlertTriangleIcon(props: IconProps) {
+export function CloseIcon({ size = 20, weight = 'semibold', className = '', ...props }: IconProps) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
-      <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-      <path d="M12 9v4" />
-      <path d="M12 17h.01" />
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeFor(weight)}
+      strokeLinecap="round"
+      aria-hidden="true"
+      className={className}
+      {...props}
+    >
+      <path d="m5 5 10 10M15 5 5 15" vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }
 
-export function MenuIcon(props: IconProps) {
+export function PlayIcon({ size = 16, className = '', ...props }: IconProps) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
-      <path d="M4 7h16" />
-      <path d="M4 12h16" />
-      <path d="M4 17h16" />
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="currentColor"
+      aria-hidden="true"
+      className={`translate-x-[1.5px] ${className}`}
+      {...props}
+    >
+      <path d="M4.2 3.1a.9.9 0 0 1 1.36-.77l7.5 4.9a.9.9 0 0 1 0 1.54l-7.5 4.9a.9.9 0 0 1-1.36-.77V3.1Z" />
     </svg>
   );
 }
 
-export function CloseIcon(props: IconProps) {
+export function PauseIcon({ size = 16, className = '', ...props }: IconProps) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
-      <path d="M18 6 6 18" />
-      <path d="m6 6 12 12" />
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className={className} {...props}>
+      <rect x="3.5" y="2.8" width="3.2" height="10.4" rx="1" />
+      <rect x="9.3" y="2.8" width="3.2" height="10.4" rx="1" />
     </svg>
   );
 }
 
-export function BrandMarkIcon(props: IconProps) {
+export function ChevronDownIcon({ size = 16, weight = 'semibold', className = '', ...props }: IconProps) {
   return (
-    <svg viewBox="0 0 40 40" fill="none" aria-hidden="true" {...props}>
-      <rect width="40" height="40" rx="9" fill="#11161D" />
-      <circle cx="13" cy="20" r="6" stroke="#F8F7F4" strokeWidth="2.2" />
-      <circle cx="13" cy="20" r="1.8" fill="#F8F7F4" />
-      <circle cx="27" cy="20" r="6" stroke="#EA580C" strokeWidth="2.2" />
-      <circle cx="27" cy="20" r="1.8" fill="#EA580C" />
-      <line x1="18.2" y1="20" x2="21.8" y2="20" stroke="#94A3B8" strokeWidth="2.2" strokeLinecap="round" />
-      <path d="M27 9.2v2.4M32.2 11.4l-1.6 1.6M21.8 11.4l1.6 1.6" stroke="#EA580C" strokeWidth="1.8" strokeLinecap="round" />
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeFor(weight)}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+      {...props}
+    >
+      <path d="m5.5 7.5 4.5 5 4.5-5" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+export function ThermometerIcon({ size = 20, weight = 'regular', className = '', ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeFor(weight)}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+      {...props}
+    >
+      <path d="M12 11.4V4.5a2 2 0 1 0-4 0v6.9a3.5 3.5 0 1 0 4 0Z" vectorEffect="non-scaling-stroke" />
+      <circle cx="10" cy="14" r="1.2" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function RadioIcon({ size = 20, weight = 'regular', className = '', ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeFor(weight)}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+      {...props}
+    >
+      <circle cx="10" cy="10" r="1.6" fill="currentColor" stroke="none" />
+      <path d="M6.8 6.8a4.5 4.5 0 0 0 0 6.4M13.2 6.8a4.5 4.5 0 0 1 0 6.4" vectorEffect="non-scaling-stroke" />
+      <path d="M4.2 4.2a8.2 8.2 0 0 0 0 11.6M15.8 4.2a8.2 8.2 0 0 1 0 11.6" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+export function ShieldCheckIcon({ size = 20, weight = 'regular', className = '', ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeFor(weight)}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+      {...props}
+    >
+      <path d="M10 2.6 4 5.2v4.6c0 3.7 2.5 6.8 6 7.8 3.5-1 6-4.1 6-7.8V5.2l-6-2.6Z" vectorEffect="non-scaling-stroke" />
+      <path d="m7.3 10.1 1.9 1.9 3.7-3.9" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+export function CpuFrameIcon({ size = 20, weight = 'regular', className = '', ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeFor(weight)}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+      {...props}
+    >
+      <rect x="5" y="5" width="10" height="10" rx="2" vectorEffect="non-scaling-stroke" />
+      <path d="M8 2.5V5M12 2.5V5M8 15v2.5M12 15v2.5M2.5 8H5M2.5 12H5M15 8h2.5M15 12h2.5" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+export function DisplayUnitIcon({ size = 20, weight = 'regular', className = '', ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeFor(weight)}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+      {...props}
+    >
+      <rect x="2.8" y="4" width="14.4" height="10.2" rx="2" vectorEffect="non-scaling-stroke" />
+      <path d="M7.2 16.8h5.6M10 14.2v2.6" vectorEffect="non-scaling-stroke" />
+      <circle cx="14.2" cy="9.1" r="1.2" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function CheckIcon({ size = 16, weight = 'semibold', className = '', ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeFor(weight)}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+      {...props}
+    >
+      <path d="m4.5 10.4 3.6 3.6 7.4-7.8" vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }

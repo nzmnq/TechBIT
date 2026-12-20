@@ -1,13 +1,13 @@
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
-  // Повна статична генерація під час збірки: працює на Cloudflare Pages і Vercel без серверних функцій.
   output: 'export',
   trailingSlash: true,
+  poweredByHeader: false,
   images: {
     unoptimized: true,
   },
-  poweredByHeader: false,
+  reactStrictMode: true,
 };
 
 export default nextConfig;

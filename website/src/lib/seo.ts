@@ -1,166 +1,237 @@
 import type { Metadata } from 'next';
 import {
-  SITE_CONFIG,
+  absoluteUrl,
+  BRAND,
+  CONTACTS,
+  getBilingualAlternate,
+  MEDIA,
   SITE_URL,
   TEAM_MEMBERS,
-  getOrganizationSameAs,
   type Locale,
-  type TeamMember,
 } from './site-config';
 
-/**
- * Взаємні пари двомовних сторінок (розділи 6 і 12 плану).
- * hreflang (uk, en, x-default) виводиться ТІЛЬКИ для цих пар.
- */
-export const BILINGUAL_ROUTE_PAIRS: ReadonlyArray<{ uk: string; en: string }> = [
-  { uk: '/', en: '/en/' },
-  { uk: '/yak-pratsiuie/', en: '/en/how-it-works/' },
-  { uk: '/pro-nas/', en: '/en/team/' },
-  { uk: '/kontakty/', en: '/en/contact/' },
-];
-
-export function normalizePath(path: string): string {
-  if (!path || path === '/') return '/';
-  const withLeading = path.startsWith('/') ? path : `/${path}`;
-  return withLeading.endsWith('/') ? withLeading : `${withLeading}/`;
-}
-
-export function absoluteUrl(path: string): string {
-  const normalized = normalizePath(path);
-  return `${SITE_URL}${normalized}`;
-}
-
-export function getAlternatePair(path: string): { uk: string; en: string } | undefined {
-  const normalized = normalizePath(path);
-  return BILINGUAL_ROUTE_PAIRS.find(
-    (pair) => pair.uk === normalized || pair.en === normalized,
-  );
-}
-
-interface BuildMetadataOptions {
+interface PageMetadataOptions {
   locale: Locale;
   path: string;
   title: string;
   description: string;
+  useRawTitle?: boolean;
   type?: 'website' | 'article';
   publishedTime?: string;
   modifiedTime?: string;
-  authorName?: string;
-  noIndex?: boolean;
 }
 
-export function buildMetadata(options: BuildMetadataOptions): Metadata {
-  const {
-    locale,
-    path,
-    title,
-    description,
-    type = 'website',
-    publishedTime,
-    modifiedTime,
-    authorName,
-    noIndex = false,
-  } = options;
+export function buildPageMetadata({
+  locale,
+  path,
+  title,
+  description,
+  useRawTitle = false,
+  type = 'website',
+  publishedTime,
+  modifiedTime,
+}: PageMetadataOptions): Metadata {
+  const canonical = absoluteUrl(path);
+  const pair = getBilingualAlternate(path);
+  const ogImage = locale === 'uk' ? absoluteUrl(BRAND.ogImageUk) : absoluteUrl(BRAND.ogImageEn);
+  const fullTitle = useRawTitle ? title : `${title} | ${BRAND.productName} (${BRAND.companyName})`;
 
-  const canonicalPath = normalizePath(path);
-  const canonicalUrl = absoluteUrl(canonicalPath);
-  const pair = getAlternatePair(canonicalPath);
-  const ogImageUrl = `${SITE_URL}${SITE_CONFIG.ogImage[locale]}`;
-  const siteName = `${SITE_CONFIG.productName[locale]} — ${SITE_CONFIG.teamName}`;
-
-  const alternates: Metadata['alternates'] = {
-    canonical: canonicalUrl,
-    ...(pair
-      ? {
-          languages: {
-            uk: absoluteUrl(pair.uk),
-            en: absoluteUrl(pair.en),
-            'x-default': absoluteUrl(pair.uk),
-          },
-        }
-      : {}),
-  };
+  const languages: Record<string, string> | undefined = pair
+    ? {
+        uk: absoluteUrl(pair.uk),
+        en: absoluteUrl(pair.en),
+        'x-default': absoluteUrl(pair.uk),
+      }
+    : undefined;
 
   return {
-    title,
+    title: useRawTitle ? { absolute: title } : title,
     description,
-    alternates,
-    robots: noIndex
-      ? { index: false, follow: true }
-      : { index: true, follow: true },
+    alternates: {
+      canonical,
+      ...(languages ? { languages } : {}),
+    },
     openGraph: {
-      title,
-      description,
-      url: canonicalUrl,
-      siteName,
-      locale: locale === 'uk' ? 'uk_UA' : 'en_US',
       type,
+      url: canonical,
+      title: fullTitle,
+      description,
+      siteName: `${BRAND.productName} — ${BRAND.companyName}`,
+      locale: locale === 'uk' ? 'uk_UA' : 'en_US',
+      images: [
+        {
+          url: ogImage,
+          width: 1200,
+          height: 630,
+          alt:
+            locale === 'uk'
+              ? 'WheelGuard від TechBIT — система контролю гальм, коліс і підшипників вантажівок'
+              : 'WheelGuard by TechBIT — heavy truck and semi-trailer wheel, brake, and bearing monitoring',
+        },
+      ],
       ...(type === 'article' && publishedTime
         ? {
             publishedTime,
-            modifiedTime: modifiedTime || publishedTime,
-            authors: authorName ? [authorName] : undefined,
+            modifiedTime: modifiedTime ?? publishedTime,
           }
         : {}),
-      images: [
-        {
-          url: ogImageUrl,
-          width: 1200,
-          height: 630,
-          alt: SITE_CONFIG.tagline[locale],
-        },
-      ],
     },
     twitter: {
       card: 'summary_large_image',
-      title,
+      title: fullTitle,
       description,
-      images: [ogImageUrl],
+      images: [ogImage],
     },
   };
 }
 
-export function getOrganizationJsonLd(locale: Locale) {
-  const sameAs = getOrganizationSameAs();
+export const ORG_ID = `${SITE_URL}/#organization`;
+export const WEBSITE_ID = `${SITE_URL}/#website`;
+export const PRODUCT_ID = `${SITE_URL}/#wheelguard`;
+
+export function buildOrganizationJsonLd(locale: Locale) {
   return {
     '@context': 'https://schema.org',
     '@type': 'Organization',
-    '@id': `${SITE_URL}/#organization`,
-    name: SITE_CONFIG.teamName,
-    url: `${SITE_URL}/`,
-    logo: `${SITE_URL}${SITE_CONFIG.logoPath}`,
-    description: SITE_CONFIG.canonicalDescription[locale],
-    telephone: SITE_CONFIG.contact.phoneDisplay,
-    email: SITE_CONFIG.contact.email,
+    '@id': ORG_ID,
+    name: BRAND.companyName,
+    alternateName: `${BRAND.productName} by ${BRAND.companyName}`,
+    url: SITE_URL,
+    logo: {
+      '@type': 'ImageObject',
+      url: absoluteUrl(BRAND.logoUrl),
+    },
+    description:
+      locale === 'uk'
+        ? 'Інженерна команда TechBIT зі Львова, розробник системи безперервного контролю гальм, коліс і підшипників вантажівок та напівпричепів WheelGuard.'
+        : 'Engineering team TechBIT in Lviv, Ukraine, developing WheelGuard — a continuous wheel, brake, and hub-bearing monitoring system for heavy trucks and semi-trailers.',
     address: {
       '@type': 'PostalAddress',
       addressLocality: locale === 'uk' ? 'Львів' : 'Lviv',
       addressCountry: 'UA',
     },
-    ...(sameAs.length > 0 ? { sameAs } : {}),
+    email: CONTACTS.email,
+    telephone: CONTACTS.phoneE164,
+    sameAs: [CONTACTS.telegramHref],
+    contactPoint: [
+      {
+        '@type': 'ContactPoint',
+        contactType: 'sales',
+        telephone: CONTACTS.phoneE164,
+        email: CONTACTS.email,
+        availableLanguage: ['uk', 'en'],
+        areaServed: ['UA', 'EU'],
+      },
+    ],
+    founder: TEAM_MEMBERS.map((m) => ({
+      '@type': 'Person',
+      '@id': `${SITE_URL}/#person-${m.id}`,
+      name: locale === 'uk' ? m.nameUk : m.nameEn,
+      jobTitle: locale === 'uk' ? m.roleUk : m.roleEn,
+      email: m.email,
+    })),
   };
 }
 
-export function getWebSiteJsonLd(locale: Locale) {
+export function buildWebSiteJsonLd(locale: Locale) {
   return {
     '@context': 'https://schema.org',
     '@type': 'WebSite',
-    '@id': `${SITE_URL}/#website-${locale}`,
-    name: SITE_CONFIG.tagline[locale],
-    url: locale === 'uk' ? `${SITE_URL}/` : `${SITE_URL}/en/`,
-    inLanguage: locale,
-    publisher: {
-      '@id': `${SITE_URL}/#organization`,
-    },
+    '@id': WEBSITE_ID,
+    url: SITE_URL,
+    name: `${BRAND.productName} — ${BRAND.companyName}`,
+    inLanguage: locale === 'uk' ? 'uk-UA' : 'en-US',
+    publisher: { '@id': ORG_ID },
   };
 }
 
-export interface BreadcrumbItem {
-  name: string;
-  path: string;
+/**
+ * Product schema intentionally omits offers/price and fake aggregateRating/reviews
+ * per commercial policy ("Ціна за запитом") and Schema.org truthfulness rules.
+ */
+export function buildProductJsonLd(locale: Locale) {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'Product',
+    '@id': PRODUCT_ID,
+    name: BRAND.productName,
+    brand: {
+      '@type': 'Brand',
+      name: BRAND.companyName,
+    },
+    manufacturer: { '@id': ORG_ID },
+    category:
+      locale === 'uk'
+        ? 'Системи контролю температури та вібрації коліс, гальм і підшипників вантажівок'
+        : 'Commercial truck wheel, brake, and hub-bearing temperature and vibration monitoring systems',
+    description:
+      locale === 'uk'
+        ? 'WheelGuard — система безперервного контролю температури та вібрації кожного колеса тягача й напівпричепа. Один компактний модуль на рамі обслуговує 4 колеса (2 осі), бездротово передає дані на 3.5-дюймовий дисплей у кабіні водія та сповіщає диспетчера.'
+        : 'WheelGuard continuously monitors temperature and vibration across tractor and semi-trailer wheel ends. One compact frame module serves 4 wheels (2 axles), pairing wirelessly with a 3.5-inch cab display unit and dispatcher telemetry.',
+    image: [
+      absoluteUrl(MEDIA.truck360.posterUrl),
+      absoluteUrl(MEDIA.truckZoom.posterUrl),
+    ],
+    url: locale === 'uk' ? absoluteUrl('/') : absoluteUrl('/en/'),
+    additionalProperty: [
+      {
+        '@type': 'PropertyValue',
+        name: locale === 'uk' ? 'Каналів на один рамний модуль' : 'Wheels per frame module',
+        value: '4 (2 axle pairs)',
+      },
+      {
+        '@type': 'PropertyValue',
+        name: locale === 'uk' ? 'Дисплей у кабіні' : 'Cab display unit',
+        value: locale === 'uk' ? '3.5-дюймовий екран, енкодер, кнопка, зумер, USB 5 В' : '3.5-inch screen, rotary knob, button, audible buzzer, USB 5V',
+      },
+      {
+        '@type': 'PropertyValue',
+        name: locale === 'uk' ? 'Контрольовані параметри' : 'Monitored parameters',
+        value: locale === 'uk' ? 'Температура + вібрація з парним порівнянням лівого і правого колеса осі' : 'Temperature + vibration with left/right axle-pair differential analysis',
+      },
+    ],
+  };
 }
 
-export function getBreadcrumbJsonLd(items: BreadcrumbItem[]) {
+export function buildVideoObjectJsonLd(
+  variant: 'truck360' | 'truckZoom',
+  locale: Locale,
+  pagePath: string
+) {
+  const asset = MEDIA[variant];
+  const is360 = variant === 'truck360';
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'VideoObject',
+    name:
+      locale === 'uk'
+        ? is360
+          ? 'WheelGuard — 3D-огляд 360° встановлення системи контролю коліс на тягачі та напівпричепі'
+          : 'WheelGuard — 3D-візуалізація рамного модуля на 4 колеса, кабельних трас і блоку кабіни'
+        : is360
+          ? 'WheelGuard — 360° 3D overview of wheel monitoring installation on tractor and semi-trailer'
+          : 'WheelGuard — 3D close-up of the 4-wheel frame module, sensor harness, and cab unit',
+    description:
+      locale === 'uk'
+        ? is360
+          ? 'Оглядовий 3D-рендер автопоїзда: 8 точок контролю (4 колеса тягача + 4 робочі колеса напівпричепа), два модулі на рамі, радіоантени та індикатор у кабіні водія.'
+          : 'Детальний 3D-рендер монтажу герметичного рамного модуля WheelGuard, чотирьох сенсорних ліній до колісних вузлів і живлення на рамі тягача.'
+        : is360
+          ? '360-degree 3D render showing 8 monitored wheel positions across tractor and semi-trailer, two frame modules, wireless antennas, and cab indicator.'
+          : 'Close-up 3D render inspecting the chassis-mounted 4-wheel WheelGuard module, four orange wheel-end sensor cables, antenna feed, and cab indicator.',
+    thumbnailUrl: [absoluteUrl(asset.posterUrl)],
+    contentUrl: absoluteUrl(asset.videoUrl),
+    embedUrl: absoluteUrl(pagePath),
+    uploadDate: asset.uploadDate,
+    duration: asset.durationIso,
+    inLanguage: locale === 'uk' ? 'uk-UA' : 'en-US',
+    publisher: { '@id': ORG_ID },
+  };
+}
+
+export function buildBreadcrumbJsonLd(
+  items: ReadonlyArray<{ name: string; path: string }>
+) {
   return {
     '@context': 'https://schema.org',
     '@type': 'BreadcrumbList',
@@ -173,33 +244,7 @@ export function getBreadcrumbJsonLd(items: BreadcrumbItem[]) {
   };
 }
 
-/**
- * Product без ціни й без відгуків (розділ 9 плану):
- * описує продукт для пошуковиків і ШІ без вигаданих offers/aggregateRating.
- */
-export function getProductJsonLd(locale: Locale) {
-  return {
-    '@context': 'https://schema.org',
-    '@type': 'Product',
-    '@id': `${SITE_URL}/#product-${locale}`,
-    name: SITE_CONFIG.tagline[locale],
-    description: SITE_CONFIG.canonicalDescription[locale],
-    image: [`${SITE_URL}${SITE_CONFIG.ogImage[locale]}`],
-    category:
-      locale === 'uk'
-        ? 'Системи контролю температури й вібрації коліс та гальм вантажного транспорту'
-        : 'Commercial truck and semi-trailer wheel and brake monitoring systems',
-    brand: {
-      '@type': 'Brand',
-      name: SITE_CONFIG.teamName,
-    },
-    manufacturer: {
-      '@id': `${SITE_URL}/#organization`,
-    },
-  };
-}
-
-export function getFaqJsonLd(items: ReadonlyArray<{ question: string; answer: string }>) {
+export function buildFaqJsonLd(items: ReadonlyArray<{ question: string; answer: string }>) {
   return {
     '@context': 'https://schema.org',
     '@type': 'FAQPage',
@@ -214,59 +259,60 @@ export function getFaqJsonLd(items: ReadonlyArray<{ question: string; answer: st
   };
 }
 
-export function getArticleJsonLd(params: {
-  slug: string;
+export function buildArticleJsonLd(options: {
   title: string;
   description: string;
-  publishedAt: string;
-  updatedAt: string;
-  author: TeamMember;
+  path: string;
+  datePublished: string;
+  dateModified: string;
+  authorId: string;
+  wordCount: number;
+  keywords: string[];
 }) {
-  const url = absoluteUrl(`/statti/${params.slug}/`);
+  const member = TEAM_MEMBERS.find((m) => m.id === options.authorId) ?? TEAM_MEMBERS[0];
   return {
     '@context': 'https://schema.org',
     '@type': 'Article',
-    headline: params.title,
-    description: params.description,
-    inLanguage: 'uk',
-    datePublished: params.publishedAt,
-    dateModified: params.updatedAt,
-    image: [`${SITE_URL}${SITE_CONFIG.ogImage.uk}`],
+    headline: options.title,
+    description: options.description,
+    url: absoluteUrl(options.path),
     mainEntityOfPage: {
       '@type': 'WebPage',
-      '@id': url,
+      '@id': absoluteUrl(options.path),
     },
+    image: [absoluteUrl(BRAND.ogImageUk)],
+    datePublished: options.datePublished,
+    dateModified: options.dateModified,
+    wordCount: options.wordCount,
+    keywords: options.keywords.join(', '),
+    inLanguage: 'uk-UA',
     author: {
       '@type': 'Person',
-      name: params.author.name.uk,
-      jobTitle: params.author.role.uk,
-      worksFor: {
-        '@id': `${SITE_URL}/#organization`,
-      },
-      ...(params.author.linkedinUrl ? { sameAs: [params.author.linkedinUrl] } : {}),
+      '@id': `${SITE_URL}/#person-${member.id}`,
+      name: member.nameUk,
+      jobTitle: member.roleUk,
     },
-    publisher: {
-      '@id': `${SITE_URL}/#organization`,
-    },
+    publisher: { '@id': ORG_ID },
   };
 }
 
-export function getTeamPersonsJsonLd(locale: Locale) {
-  return TEAM_MEMBERS.map((member) => ({
+export function buildTeamPersonsJsonLd(locale: Locale) {
+  return {
     '@context': 'https://schema.org',
-    '@type': 'Person',
-    name: member.name[locale],
-    jobTitle: member.role[locale],
-    description: member.experience[locale],
-    email: `mailto:${member.email}`,
-    address: {
-      '@type': 'PostalAddress',
-      addressLocality: member.city[locale],
-      addressCountry: 'UA',
-    },
-    worksFor: {
-      '@id': `${SITE_URL}/#organization`,
-    },
-    ...(member.linkedinUrl ? { sameAs: [member.linkedinUrl] } : {}),
-  }));
+    '@type': 'ItemList',
+    name: locale === 'uk' ? 'Команда TechBIT — розробники WheelGuard' : 'TechBIT Team — WheelGuard Engineers',
+    itemListElement: TEAM_MEMBERS.map((m, idx) => ({
+      '@type': 'ListItem',
+      position: idx + 1,
+      item: {
+        '@type': 'Person',
+        '@id': `${SITE_URL}/#person-${m.id}`,
+        name: locale === 'uk' ? m.nameUk : m.nameEn,
+        jobTitle: locale === 'uk' ? m.roleUk : m.roleEn,
+        description: locale === 'uk' ? m.bioUk : m.bioEn,
+        email: m.email,
+        worksFor: { '@id': ORG_ID },
+      },
+    })),
+  };
 }

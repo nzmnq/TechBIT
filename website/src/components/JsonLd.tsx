@@ -1,16 +1,16 @@
-interface JsonLdProps {
-  data: Record<string, unknown> | Array<Record<string, unknown>>;
-}
-
-/**
- * Рендерить структуровані дані JSON-LD безпосередньо в HTML на сервері.
- */
-export function JsonLd({ data }: JsonLdProps) {
-  const payload = JSON.stringify(data).replace(/</g, '\\u003c');
+export function JsonLd({ data }: { data: Record<string, unknown> | Array<Record<string, unknown>> }) {
+  const payload = Array.isArray(data) ? data : [data];
   return (
-    <script
-      type="application/ld+json"
-      dangerouslySetInnerHTML={{ __html: payload }}
-    />
+    <>
+      {payload.map((entry, idx) => (
+        <script
+          key={idx}
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(entry).replace(/</g, '\\u003c'),
+          }}
+        />
+      ))}
+    </>
   );
 }

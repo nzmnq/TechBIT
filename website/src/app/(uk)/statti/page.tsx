@@ -1,91 +1,81 @@
 import Link from 'next/link';
-import { buildMetadata, getBreadcrumbJsonLd } from '@/lib/seo';
-import { formatUkDate, getAllArticles } from '@/lib/articles';
-import { SITE_CONFIG } from '@/lib/site-config';
-import { JsonLd } from '@/components/JsonLd';
+import { getAllArticles } from '@/lib/articles';
+import { buildBreadcrumbJsonLd, buildPageMetadata } from '@/lib/seo';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
+import { JsonLd } from '@/components/JsonLd';
 import { ArrowRightIcon } from '@/components/Icons';
 
-export const metadata = buildMetadata({
+export const metadata = buildPageMetadata({
   locale: 'uk',
   path: '/statti/',
-  title: 'Статті про перегрів коліс, ступиць і гальм фур',
+  title: 'Статті про контроль коліс, гальм і підшипників вантажівок',
   description:
-    'Практичні матеріали для власників автопарків, механіків і водіїв: чому гріється ступиця на причепі, скільки коштує поломка, як порівнювати методи контролю та звідки починаються пожежі.',
+    'Технічні й економічні розбори для перевізників від інженерів TechBIT: вартість заклиненого колеса, причини пожеж напівпричепів, діагностика ступиць, змінні причепи та порівняння з TPMS.',
 });
 
-const BREADCRUMBS = [
-  { name: 'Головна', path: '/' },
-  { name: 'Статті', path: '/statti/' },
-];
-
-export default function ArticlesIndexUkPage() {
+export default function ArticlesIndexPage() {
   const articles = getAllArticles();
 
   return (
-    <>
-      <JsonLd data={getBreadcrumbJsonLd(BREADCRUMBS)} />
+    <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
+      <JsonLd
+        data={buildBreadcrumbJsonLd([
+          { name: 'Головна', path: '/' },
+          { name: 'Статті', path: '/statti/' },
+        ])}
+      />
 
-      <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6 sm:py-14">
-        <Breadcrumbs items={BREADCRUMBS} locale="uk" />
+      <Breadcrumbs items={[{ name: 'Головна', href: '/' }, { name: 'Статті' }]} />
 
-        <header className="max-w-3xl">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#c2410c]">
-            База знань
-          </p>
-          <h1 className="mt-2 text-3xl font-semibold leading-tight tracking-tight text-[#141920] sm:text-4xl">
-            Статті про перегрів коліс, ступиць і гальм на фурах
-          </h1>
-          <p className="mt-4 text-lg leading-relaxed text-[#475261]">
-            Пишемо лише про те, у чому розуміємося: вимірювання температури й вібрації, ознаки перегріву на причепі, реальну вартість поломок і порівняння підходів. Інструкцій із ремонту не публікуємо.
-          </p>
-        </header>
+      <header className="max-w-3xl">
+        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[#B84309]">
+          Технічна база знань WheelGuard
+        </p>
+        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-[#11161C] sm:text-4xl">
+          Статті про безпеку коліс, гальм і ходової вантажівок
+        </h1>
+        <p className="mt-3 text-base leading-relaxed text-[#3F4B5B]">
+          Практичні матеріали з перевіреними цифрами для власників автопарків, головних механіків і логістів.
+        </p>
+      </header>
 
-        <section aria-label="Список статей" className="mt-10 space-y-5">
-          {articles.map((article) => (
-            <article
-              key={article.slug}
-              className="surface-card interactive-card rounded-2xl p-6 sm:p-7"
-            >
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold text-[#5d6878]">
-                <span className="rounded-md bg-[#fff2eb] px-2.5 py-1 text-[#9a3412]">
+      <div className="mt-10 grid gap-5 md:grid-cols-2">
+        {articles.map((article) => (
+          <article
+            key={article.slug}
+            className="surface-card surface-card-interactive flex flex-col justify-between rounded-2xl p-6"
+          >
+            <div>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[#5A6779]">
+                <span className="rounded-md bg-[#F1F4F8] px-2.5 py-1 font-semibold text-[#3F4B5B]">
                   {article.category}
                 </span>
-                <time dateTime={article.publishedAt}>
-                  {formatUkDate(article.publishedAt)}
+                <time dateTime={article.datePublished} className="tabular-nums">
+                  {article.datePublished}
                 </time>
                 <span aria-hidden="true">·</span>
-                <span>{article.readingTimeMinutes} хв читання</span>
-                <span aria-hidden="true">·</span>
-                <span>Автор: {article.author.name.uk}</span>
+                <span className="tabular-nums">{article.readingTimeMinutes} хв читання</span>
               </div>
-
-              <h2 className="mt-3 text-xl font-semibold leading-snug text-[#141920] sm:text-2xl">
-                <Link
-                  href={`/statti/${article.slug}/`}
-                  className="hover:text-[#c2410c]"
-                >
+              <h2 className="mt-3 text-xl font-semibold leading-snug text-[#11161C]">
+                <Link href={`/statti/${article.slug}/`} className="hover:text-[#B84309]">
                   {article.title}
                 </Link>
               </h2>
+              <p className="mt-2.5 text-sm leading-relaxed text-[#3F4B5B]">{article.lead}</p>
+            </div>
 
-              <p className="mt-2.5 text-[15.5px] leading-relaxed text-[#475261]">
-                {article.shortLead}
-              </p>
-
-              <div className="mt-4">
-                <Link
-                  href={`/statti/${article.slug}/`}
-                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#c2410c] hover:text-[#9a3412]"
-                >
-                  <span>Читати повністю</span>
-                  <ArrowRightIcon className="h-4 w-4 shrink-0" />
-                </Link>
-              </div>
-            </article>
-          ))}
-        </section>
+            <div className="mt-5 border-t border-[#11161C]/8 pt-4">
+              <Link
+                href={`/statti/${article.slug}/`}
+                className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#B84309] hover:text-[#EA580C]"
+              >
+                <span>Читати повністю</span>
+                <ArrowRightIcon size={15} />
+              </Link>
+            </div>
+          </article>
+        ))}
       </div>
-    </>
+    </div>
   );
 }

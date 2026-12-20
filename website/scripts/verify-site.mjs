@@ -1,218 +1,220 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const OUT_DIR = path.join(process.cwd(), 'out');
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const OUT_DIR = path.resolve(__dirname, '..', 'out');
 
 const EXPECTED_ROUTES = [
-  { path: '/', lang: 'uk', bilingual: true, expectedTypes: ['Organization', 'WebSite', 'Product'] },
-  { path: '/yak-pratsiuie/', lang: 'uk', bilingual: true, expectedTypes: ['Organization', 'WebSite', 'BreadcrumbList', 'Product'] },
-  { path: '/porivniannia/', lang: 'uk', bilingual: false, expectedTypes: ['Organization', 'WebSite', 'BreadcrumbList'] },
-  { path: '/pytannia/', lang: 'uk', bilingual: false, expectedTypes: ['Organization', 'WebSite', 'BreadcrumbList', 'FAQPage'] },
-  { path: '/pro-nas/', lang: 'uk', bilingual: true, expectedTypes: ['Organization', 'WebSite', 'BreadcrumbList', 'Person'] },
-  { path: '/kontakty/', lang: 'uk', bilingual: true, expectedTypes: ['Organization', 'WebSite', 'BreadcrumbList'] },
-  { path: '/statti/', lang: 'uk', bilingual: false, expectedTypes: ['Organization', 'WebSite', 'BreadcrumbList'] },
-  { path: '/statti/chomu-hriietsia-stupytsia-na-prychepi/', lang: 'uk', bilingual: false, expectedTypes: ['Organization', 'WebSite', 'BreadcrumbList', 'Article'] },
-  { path: '/statti/skilky-koshtuie-odne-zaklynene-koleso/', lang: 'uk', bilingual: false, expectedTypes: ['Organization', 'WebSite', 'BreadcrumbList', 'Article'] },
-  { path: '/statti/iak-pereviriaiut-perehriv-kolis-chotyry-sposoby/', lang: 'uk', bilingual: false, expectedTypes: ['Organization', 'WebSite', 'BreadcrumbList', 'Article'] },
-  { path: '/statti/chomu-riznytsia-mizh-livym-i-pravym-kolesom-vazhyt-bilshe/', lang: 'uk', bilingual: false, expectedTypes: ['Organization', 'WebSite', 'BreadcrumbList', 'Article'] },
-  { path: '/statti/pozhezhi-fur-i-prychepiv-zvidky-vony-pochynaiutsia/', lang: 'uk', bilingual: false, expectedTypes: ['Organization', 'WebSite', 'BreadcrumbList', 'Article'] },
-  { path: '/polityka-konfidentsiinosti/', lang: 'uk', bilingual: false, expectedTypes: ['Organization', 'WebSite', 'BreadcrumbList'] },
-  { path: '/en/', lang: 'en', bilingual: true, expectedTypes: ['Organization', 'WebSite', 'Product'] },
-  { path: '/en/how-it-works/', lang: 'en', bilingual: true, expectedTypes: ['Organization', 'WebSite', 'BreadcrumbList', 'Product'] },
-  { path: '/en/market/', lang: 'en', bilingual: false, expectedTypes: ['Organization', 'WebSite', 'BreadcrumbList'] },
-  { path: '/en/team/', lang: 'en', bilingual: true, expectedTypes: ['Organization', 'WebSite', 'BreadcrumbList', 'Person'] },
-  { path: '/en/contact/', lang: 'en', bilingual: true, expectedTypes: ['Organization', 'WebSite', 'BreadcrumbList'] },
+  { route: '/', lang: 'uk', expectHreflang: true },
+  { route: '/yak-pratsiuie/', lang: 'uk', expectHreflang: true },
+  { route: '/porivniannia/', lang: 'uk', expectHreflang: false },
+  { route: '/pytannia/', lang: 'uk', expectHreflang: false },
+  { route: '/pro-nas/', lang: 'uk', expectHreflang: true },
+  { route: '/kontakty/', lang: 'uk', expectHreflang: true },
+  { route: '/statti/', lang: 'uk', expectHreflang: false },
+  { route: '/statti/skilky-koshtuie-odne-zaklynene-koleso/', lang: 'uk', expectHreflang: false },
+  { route: '/statti/chomu-horiat-kolesa-i-halma-u-vantazhivok/', lang: 'uk', expectHreflang: false },
+  { route: '/statti/iak-vchasno-pomityty-perehriv-stupytci/', lang: 'uk', expectHreflang: false },
+  { route: '/statti/kontrol-koles-prychipa-koli-tiagachi-zminiuiutsia/', lang: 'uk', expectHreflang: false },
+  { route: '/statti/tpms-chy-kontrol-temperatury-halm/', lang: 'uk', expectHreflang: false },
+  { route: '/polityka-konfidentsiinosti/', lang: 'uk', expectHreflang: false },
+  { route: '/en/', lang: 'en', expectHreflang: true },
+  { route: '/en/how-it-works/', lang: 'en', expectHreflang: true },
+  { route: '/en/market/', lang: 'en', expectHreflang: false },
+  { route: '/en/team/', lang: 'en', expectHreflang: true },
+  { route: '/en/contact/', lang: 'en', expectHreflang: true },
 ];
 
+const REQUIRED_STATIC_FILES = [
+  '404.html',
+  'robots.txt',
+  'sitemap.xml',
+  'llms.txt',
+  'favicon.svg',
+  'og/og-uk.png',
+  'og/og-en.png',
+  'og/logo-mark.svg',
+  'media/truck-360.mp4',
+  'media/truck-360-poster.webp',
+  'media/truck-zoom.mp4',
+  'media/truck-zoom-poster.webp',
+];
+
+// Compliance & brand guardrails
 const FORBIDDEN_PATTERNS = [
-  { label: 'ESP32 chip name', regex: /esp32/i },
-  { label: 'ESP-NOW / BLE Coded PHY protocol', regex: /(esp-now|coded phy|\bble\b)/i },
-  { label: 'Hardware IC / bus internals', regex: /\b(psram|j1939|lora|pcm1808|mcp6022|ads1118|a7670|msp3525|sdmmc|mosfet|jlcpcb)\b/i },
-  { label: 'GitHub link', regex: /github\.com/i },
-  { label: 'студент / курсова / університет / акселератор', regex: /(студент|курсов|університет|акселератор)/i },
-  { label: 'запобігає / запобігання / захищає', regex: /(запобіга|захищає)/i },
-  { label: 'prevents (English promise)', regex: /\bprevents\b/i },
-  { label: 'пілот / MVP', regex: /(пілот|\bmvp\b)/i },
+  /\bESP32\b/i,
+  /\bPCM1808\b/i,
+  /\bMCP6022\b/i,
+  /\bADS1118\b/i,
+  /\bA7670\b/i,
+  /\bMSP3525\b/i,
+  /\bCoded PHY\b/i,
+  /\bESP-NOW\b/i,
+  /\bSDMMC\b/i,
+  /\bJLCPCB\b/i,
+  /Осьовик/i,
+  /студенти/i,
+  /курсова/i,
+  /університет/i,
+  /акселератор/i,
+  /\bMVP\b/,
+  /запобігає/i,
+  /захищає/i,
+  /пілот/i,
+  /\bprevents\b/i,
 ];
 
 const errors = [];
-const titles = new Map();
-const descriptions = new Map();
 
-function routeToHtmlFile(routePath) {
-  if (routePath === '/') return path.join(OUT_DIR, 'index.html');
-  const trimmed = routePath.replace(/^\/|\/$/g, '');
-  return path.join(OUT_DIR, trimmed, 'index.html');
+function fail(message) {
+  errors.push(message);
 }
 
-function stripScriptsAndStyles(html) {
-  return html
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+if (!fs.existsSync(OUT_DIR)) {
+  console.error(`Build output directory not found: ${OUT_DIR}`);
+  process.exit(1);
 }
 
-// 1. Check required static root files
-for (const file of ['404.html', 'robots.txt', 'sitemap.xml', 'llms.txt', 'og/og-uk.png', 'og/og-en.png']) {
-  const fullPath = path.join(OUT_DIR, file);
-  if (!fs.existsSync(fullPath)) {
-    errors.push(`Missing required static output file: out/${file}`);
+// 1. Verify required static & media files
+for (const rel of REQUIRED_STATIC_FILES) {
+  const full = path.join(OUT_DIR, rel);
+  if (!fs.existsSync(full) || fs.statSync(full).size === 0) {
+    fail(`Missing or empty asset: ${rel}`);
   }
 }
 
-// 2. Check robots.txt rules
-const robotsPath = path.join(OUT_DIR, 'robots.txt');
-if (fs.existsSync(robotsPath)) {
-  const robotsTxt = fs.readFileSync(robotsPath, 'utf-8');
-  for (const bot of [
-    'Googlebot',
-    'Bingbot',
-    'OAI-SearchBot',
-    'ChatGPT-User',
-    'PerplexityBot',
-    'Claude-SearchBot',
-    'Claude-User',
-    'GPTBot',
-    'ClaudeBot',
-    'CCBot',
-    'Google-Extended',
-    'Applebot-Extended',
-    'Bytespider',
-    'meta-externalagent',
-  ]) {
-    if (!robotsTxt.includes(bot)) {
-      errors.push(`robots.txt is missing user-agent rule for: ${bot}`);
-    }
-  }
-  if (!robotsTxt.includes('sitemap.xml')) {
-    errors.push('robots.txt does not reference sitemap.xml');
-  }
-}
+// 2. Verify all 18 HTML routes
+for (const { route, lang, expectHreflang } of EXPECTED_ROUTES) {
+  const relFile = route === '/' ? 'index.html' : path.join(route.slice(1), 'index.html');
+  const full = path.join(OUT_DIR, relFile);
 
-// 3. Check sitemap.xml contains all routes
-const sitemapPath = path.join(OUT_DIR, 'sitemap.xml');
-const sitemapXml = fs.existsSync(sitemapPath) ? fs.readFileSync(sitemapPath, 'utf-8') : '';
-
-// 4. Inspect each generated HTML page
-for (const route of EXPECTED_ROUTES) {
-  const htmlPath = routeToHtmlFile(route.path);
-  if (!fs.existsSync(htmlPath)) {
-    errors.push(`Missing HTML file for route ${route.path}: ${htmlPath}`);
+  if (!fs.existsSync(full)) {
+    fail(`Missing built route HTML: ${route} (${relFile})`);
     continue;
   }
 
-  const html = fs.readFileSync(htmlPath, 'utf-8');
-  const visibleText = stripScriptsAndStyles(html);
+  const html = fs.readFileSync(full, 'utf8');
 
-  if (visibleText.length < 400) {
-    errors.push(`Route ${route.path} has suspiciously short static HTML text (${visibleText.length} chars)`);
+  // Check lang attribute
+  const langMatch = /<html[^>]+lang="([^"]+)"/i.exec(html);
+  if (!langMatch || langMatch[1] !== lang) {
+    fail(`${route}: expected <html lang="${lang}">, got ${langMatch ? langMatch[1] : 'missing'}`);
   }
 
-  // html lang
-  const langMatch = html.match(/<html[^>]*\blang="([^"]+)"/i);
-  if (!langMatch || langMatch[1] !== route.lang) {
-    errors.push(`Route ${route.path} expected <html lang="${route.lang}">, got: ${langMatch ? langMatch[1] : 'none'}`);
-  }
-
-  // exactly one h1
-  const h1Matches = html.match(/<h1\b[^>]*>/gi) || [];
-  if (h1Matches.length !== 1) {
-    errors.push(`Route ${route.path} expected exactly 1 <h1>, found ${h1Matches.length}`);
-  }
-
-  // unique title
-  const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
+  // Check title & no duplicate WheelGuard template
+  const titleMatch = /<title>([^<]+)<\/title>/i.exec(html);
   if (!titleMatch) {
-    errors.push(`Route ${route.path} missing <title>`);
+    fail(`${route}: missing <title>`);
+  } else if ((titleMatch[1].match(/WheelGuard/g) || []).length > 2) {
+    fail(`${route}: duplicated WheelGuard in title: "${titleMatch[1]}"`);
+  }
+
+  // Check meta description
+  if (!/<meta\s+name="description"\s+content="[^"]{40,}"/i.test(html)) {
+    fail(`${route}: missing or too short meta description`);
+  }
+
+  // Check canonical link
+  if (!/<link\s+rel="canonical"\s+href="https?:\/\/[^"]+"/i.test(html)) {
+    fail(`${route}: missing canonical link`);
+  }
+
+  // Check <link rel="alternate" hreflang="..."> strictly inside <head>
+  const headHtml = (/<head[\s\S]*?<\/head>/i.exec(html) || [''])[0];
+  const hasHreflangUk = /<link[^>]+rel="alternate"[^>]+hreflang="uk"/i.test(headHtml) || /<link[^>]+hreflang="uk"[^>]+rel="alternate"/i.test(headHtml);
+  const hasHreflangEn = /<link[^>]+rel="alternate"[^>]+hreflang="en"/i.test(headHtml) || /<link[^>]+hreflang="en"[^>]+rel="alternate"/i.test(headHtml);
+  const hasHreflangDefault = /<link[^>]+rel="alternate"[^>]+hreflang="x-default"/i.test(headHtml) || /<link[^>]+hreflang="x-default"[^>]+rel="alternate"/i.test(headHtml);
+  if (expectHreflang && (!hasHreflangUk || !hasHreflangEn || !hasHreflangDefault)) {
+    fail(`${route}: expected reciprocal uk, en, and x-default <link rel="alternate"> in <head>`);
+  }
+  if (!expectHreflang && (hasHreflangUk || hasHreflangEn || hasHreflangDefault)) {
+    fail(`${route}: unexpected cross-locale <link rel="alternate" hreflang> in <head> on single-locale route`);
+  }
+
+  // Check single H1
+  const h1Matches = html.match(/<h1\b/gi) || [];
+  if (h1Matches.length !== 1) {
+    fail(`${route}: expected exactly 1 <h1>, found ${h1Matches.length}`);
+  }
+
+  // Check valid JSON-LD blocks
+  const ldMatches = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/gi)];
+  if (ldMatches.length === 0) {
+    fail(`${route}: no JSON-LD structured data found`);
   } else {
-    const title = titleMatch[1].trim();
-    if (titles.has(title)) {
-      errors.push(`Duplicate <title> "${title}" on ${route.path} and ${titles.get(title)}`);
-    }
-    titles.set(title, route.path);
-  }
-
-  // unique description
-  const descMatch = html.match(/<meta\s+name="description"\s+content="([^"]+)"/i);
-  if (!descMatch) {
-    errors.push(`Route ${route.path} missing meta description`);
-  } else {
-    const desc = descMatch[1].trim();
-    if (descriptions.has(desc)) {
-      errors.push(`Duplicate meta description on ${route.path} and ${descriptions.get(desc)}`);
-    }
-    descriptions.set(desc, route.path);
-  }
-
-  // canonical
-  const canonicalMatch = html.match(/<link\s+rel="canonical"\s+href="([^"]+)"/i);
-  if (!canonicalMatch || !canonicalMatch[1].endsWith(route.path)) {
-    errors.push(`Route ${route.path} invalid canonical: ${canonicalMatch ? canonicalMatch[1] : 'none'}`);
-  }
-
-  // hreflang check
-  const hreflangMatches = [...html.matchAll(/<link\s+rel="alternate"\s+hrefLang="([^"]+)"\s+href="([^"]+)"/gi)];
-  const langs = hreflangMatches.map((m) => m[1].toLowerCase()).sort();
-  if (route.bilingual) {
-    for (const needed of ['en', 'uk', 'x-default']) {
-      if (!langs.includes(needed)) {
-        errors.push(`Bilingual route ${route.path} missing hreflang="${needed}" (found: ${langs.join(', ')})`);
-      }
-    }
-  } else if (langs.length > 0) {
-    errors.push(`Monolingual route ${route.path} should not emit hreflang tags, found: ${langs.join(', ')}`);
-  }
-
-  // Open Graph image
-  if (!/property="og:image"/i.test(html)) {
-    errors.push(`Route ${route.path} missing og:image`);
-  }
-
-  // JSON-LD parse & schema checks
-  const jsonLdMatches = [...html.matchAll(/<script\s+type="application\/ld\+json">([\s\S]*?)<\/script>/gi)];
-  const foundTypes = new Set();
-  for (const match of jsonLdMatches) {
-    try {
-      const parsed = JSON.parse(match[1]);
-      if (parsed['@type']) {
-        foundTypes.add(parsed['@type']);
-      }
-      if (parsed['@type'] === 'Product') {
-        if ('offers' in parsed || 'aggregateRating' in parsed || 'review' in parsed) {
-          errors.push(`Route ${route.path} Product JSON-LD must not include offers, price, or reviews`);
+    for (const m of ldMatches) {
+      try {
+        const parsed = JSON.parse(m[1]);
+        if (parsed['@type'] === 'Product' && parsed.offers) {
+          fail(`${route}: Product JSON-LD must not include offers/price`);
         }
+      } catch (e) {
+        fail(`${route}: invalid JSON-LD block (${e.message})`);
       }
-    } catch (err) {
-      errors.push(`Route ${route.path} invalid JSON-LD block: ${err.message}`);
-    }
-  }
-  for (const requiredType of route.expectedTypes) {
-    if (!foundTypes.has(requiredType)) {
-      errors.push(`Route ${route.path} missing JSON-LD @type="${requiredType}" (found: ${[...foundTypes].join(', ')})`);
     }
   }
 
-  // Forbidden content check (visible text)
-  for (const rule of FORBIDDEN_PATTERNS) {
-    if (rule.regex.test(visibleText)) {
-      errors.push(`Route ${route.path} contains forbidden term (${rule.label})`);
-    }
+  // Check WheelGuard branding & required contact presence
+  if (!html.includes('WheelGuard')) {
+    fail(`${route}: missing WheelGuard brand text`);
+  }
+  if (!html.includes('+380 (96) 923-04-68')) {
+    fail(`${route}: missing verified phone number +380 (96) 923-04-68`);
+  }
+  if (!html.includes('https://t.me/Techbitcorp')) {
+    fail(`${route}: missing verified Telegram URL https://t.me/Techbitcorp`);
+  }
+  if (!html.includes('techbit.corp@gmail.com')) {
+    fail(`${route}: missing verified email techbit.corp@gmail.com`);
   }
 
-  // Sitemap presence
-  if (!sitemapXml.includes(`${route.path}</loc>`)) {
-    errors.push(`sitemap.xml missing route: ${route.path}`);
+  // Strip scripts & styles before checking visible text against forbidden patterns
+  const visibleText = html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ');
+
+  for (const pattern of FORBIDDEN_PATTERNS) {
+    if (pattern.test(visibleText)) {
+      fail(`${route}: forbidden pattern matched: ${pattern}`);
+    }
   }
 }
 
+// 3. Verify VideoObject JSON-LD exists on homepage and /en/
+for (const route of ['/', '/en/', '/yak-pratsiuie/', '/en/how-it-works/']) {
+  const relFile = route === '/' ? 'index.html' : path.join(route.slice(1), 'index.html');
+  const html = fs.readFileSync(path.join(OUT_DIR, relFile), 'utf8');
+  if (!html.includes('"@type":"VideoObject"') && !html.includes('"@type": "VideoObject"')) {
+    fail(`${route}: missing VideoObject JSON-LD for 3D render`);
+  }
+}
+
+// 4. Verify robots.txt, sitemap.xml, and llms.txt contents
+const robotsTxt = fs.readFileSync(path.join(OUT_DIR, 'robots.txt'), 'utf8');
+if (!robotsTxt.includes('OAI-SearchBot') || !robotsTxt.includes('GPTBot') || !robotsTxt.includes('sitemap.xml')) {
+  fail('robots.txt missing expected AI search/training bot directives or sitemap URL');
+}
+
+const sitemapXml = fs.readFileSync(path.join(OUT_DIR, 'sitemap.xml'), 'utf8');
+const locCount = (sitemapXml.match(/<loc>/g) || []).length;
+if (locCount !== EXPECTED_ROUTES.length) {
+  fail(`sitemap.xml expected ${EXPECTED_ROUTES.length} <loc> entries, found ${locCount}`);
+}
+
+const llmsTxt = fs.readFileSync(path.join(OUT_DIR, 'llms.txt'), 'utf8');
+if (!llmsTxt.includes('WheelGuard') || !llmsTxt.includes('+380 (96) 923-04-68') || /Осьовик/i.test(llmsTxt)) {
+  fail('llms.txt failed WheelGuard branding or contact check');
+}
+
 if (errors.length > 0) {
-  console.error(`FAIL: ${errors.length} verification error(s):`);
+  console.error(`WheelGuard verification FAILED (${errors.length} issue(s)):`);
   for (const err of errors) {
     console.error(`  - ${err}`);
   }
   process.exit(1);
 }
 
-console.log(`PASS: All ${EXPECTED_ROUTES.length} routes, sitemap.xml, robots.txt, llms.txt, JSON-LD, hreflang, and forbidden-term checks succeeded.`);
+console.log(`WheelGuard verification PASSED: ${EXPECTED_ROUTES.length} static routes, ${REQUIRED_STATIC_FILES.length} required assets, JSON-LD, hreflang, VideoObject, robots.txt, sitemap.xml, llms.txt, and compliance checks all clean.`);

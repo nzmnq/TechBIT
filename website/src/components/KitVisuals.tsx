@@ -1,120 +1,113 @@
 import type { Locale } from '@/lib/site-config';
+import { CpuFrameIcon, DisplayUnitIcon, RadioIcon, ThermometerIcon } from './Icons';
 
-/**
- * 1. Один рамний модуль на 4 колеса (2 пари) + карта пам'яті + 12/24 В
- */
-export function AxleSensorIllustration({ locale }: { locale: Locale }) {
+export function KitVisuals({ locale }: { locale: Locale }) {
+  const isUk = locale === 'uk';
+
+  const items = isUk
+    ? [
+        {
+          icon: CpuFrameIcon,
+          badge: '1 модуль = 4 колеса',
+          title: 'Рамний модуль тягача і причепа',
+          description:
+            'Герметичний корпус кріпиться на раму. Один модуль обслуговує одразу 2 осі (4 колеса) і живиться від бортової мережі 24 В. Окремий модуль ставиться на тягач і окремий — на кожен напівпричіп.',
+          specs: ['4 канали (2 пари коліс)', 'Живлення 24 В від рами/причепа', 'Без батарейок на ступицях'],
+        },
+        {
+          icon: ThermometerIcon,
+          badge: 'Температура + вібрація',
+          title: 'Колісні вузли контролю',
+          description:
+            'Чотири захищені кабельні лінії підводяться від рамного модуля до ступиць. Одночасне вимірювання температури й вібрації виявляє і підклинювання гальмівного супорта, і знос підшипника.',
+          specs: ['Пряме зчитування біля вузла', 'Стійкі до бруду, солі й води', 'Виявлення обриву кабелю'],
+        },
+        {
+          icon: DisplayUnitIcon,
+          badge: 'Екран 3.5" у кабіні',
+          title: 'Блок керування водія',
+          description:
+            'Компактний 3.5-дюймовий екран на передній панелі з живленням USB 5 В. Керується поворотним енкодером і однією кнопкою, має гучний зумер, а 1 SIM-картка + GNSS передають тривоги диспетчеру.',
+          specs: ['3.5" дисплей + гучний зумер', 'Живлення USB 5 В у кабіні', '1 SIM + GNSS на весь автопоїзд'],
+        },
+        {
+          icon: RadioIcon,
+          badge: 'Автоматичне перечеплення',
+          title: 'Бездротовий канал тягач–причіп',
+          description:
+            'Рамний модуль напівпричепа автоматично з’єднується з блоком у кабіні під час зчеплення. Водієві не потрібно тягнути додатковий кабель або налаштовувати причіп вручну.',
+          specs: ['Без додаткового роз’єму в кабіну', 'Авторозпізнавання причепа', 'Сигнал при втраті зв’язку'],
+        },
+      ]
+    : [
+        {
+          icon: CpuFrameIcon,
+          badge: '1 module = 4 wheels',
+          title: 'Tractor & Trailer Frame Modules',
+          description:
+            'A sealed chassis-mounted module serves 2 full axles (4 wheels) from standard 24V vehicle/trailer power. Install one module on the tractor frame and one on each semi-trailer.',
+          specs: ['4 wheel channels (2 axle pairs)', '24V chassis / trailer lighting power', 'Zero coin-cell batteries on hubs'],
+        },
+        {
+          icon: ThermometerIcon,
+          badge: 'Temp + vibration',
+          title: 'Wheel-End Sensor Lines',
+          description:
+            'Four armored sensor lines run from the frame module to the wheel ends. Simultaneous temperature and vibration tracking catches both sticking calipers and deteriorating hub bearings.',
+          specs: ['Direct wheel-end measurement', 'Built for mud, road salt, and spray', 'Explicit open-cable fault alert'],
+        },
+        {
+          icon: DisplayUnitIcon,
+          badge: '3.5" cab display',
+          title: 'Driver Cab Display Unit',
+          description:
+            'Mounted in the cab on USB 5V power with a bright 3.5-inch display, rotary knob, single button, audible buzzer, and one SIM + GNSS uplink for fleet dispatcher alerts.',
+          specs: ['3.5" screen + audible buzzer', 'Simple USB 5V cab power', 'Single SIM + GNSS per rig'],
+        },
+        {
+          icon: RadioIcon,
+          badge: 'Automatic trailer swap',
+          title: 'Wireless Tractor–Trailer Link',
+          description:
+            'When a tractor couples to another equipped semi-trailer, the cab unit automatically recognizes the trailer module over a dedicated wireless link — no extra plug or manual pairing.',
+          specs: ['No extra umbilical plug', 'Hands-free trailer handoff', 'Explicit link-loss warning'],
+        },
+      ];
+
   return (
-    <svg
-      viewBox="0 0 240 120"
-      role="img"
-      aria-label={
-        locale === 'uk'
-          ? 'Схема одного рамного модуля на чотири колеса (дві пари)'
-          : 'Diagram of one frame module monitoring four wheels (two pairs)'
-      }
-      className="h-28 w-full rounded-lg border border-[#e2dfd7] bg-[#f8f7f4]"
-    >
-      {/* Two wheel pairs (4 wheels) */}
-      <rect x="20" y="18" width="22" height="14" rx="3.5" fill="#1e293b" />
-      <rect x="20" y="76" width="22" height="14" rx="3.5" fill="#1e293b" />
-      <rect x="198" y="18" width="22" height="14" rx="3.5" fill="#1e293b" />
-      <rect x="198" y="76" width="22" height="14" rx="3.5" fill="#1e293b" />
-      <line x1="31" y1="32" x2="31" y2="76" stroke="#94a3b8" strokeWidth="2.5" />
-      <line x1="209" y1="32" x2="209" y2="76" stroke="#94a3b8" strokeWidth="2.5" />
-
-      {/* 4 sensor cables radiating from central frame module */}
-      <path d="M 96 48 L 56 25 L 42 25" fill="none" stroke="#c2410c" strokeWidth="1.8" />
-      <path d="M 96 60 L 56 83 L 42 83" fill="none" stroke="#c2410c" strokeWidth="1.8" />
-      <path d="M 144 48 L 184 25 L 198 25" fill="none" stroke="#c2410c" strokeWidth="1.8" />
-      <path d="M 144 60 L 184 83 L 198 83" fill="none" stroke="#c2410c" strokeWidth="1.8" />
-
-      {/* Single central frame module */}
-      <rect x="94" y="36" width="52" height="36" rx="7" fill="#11161d" stroke="#c2410c" strokeWidth="2.2" />
-      <text x="120" y="58" textAnchor="middle" fill="#ffffff" fontSize="12" fontWeight="600">
-        4×
-      </text>
-
-      <text x="120" y="108" textAnchor="middle" fill="#475261" fontSize="10.5" fontWeight="600">
-        {locale === 'uk' ? '1 модуль на рамі · 4 колеса · 12/24 В' : '1 frame module · 4 wheels · 12/24V'}
-      </text>
-    </svg>
-  );
-}
-
-/**
- * 2. Кабінний прилад із екраном 3,5", поворотною ручкою та кнопкою (USB 5 В + 1 SIM)
- */
-export function CabScreenIllustration({ locale }: { locale: Locale }) {
-  return (
-    <svg
-      viewBox="0 0 240 120"
-      role="img"
-      aria-label={
-        locale === 'uk'
-          ? 'Схема кабінного приладу з екраном 3,5 дюйма та поворотною ручкою'
-          : 'Diagram of the 3.5-inch dashboard cab display with rotary knob'
-      }
-      className="h-28 w-full rounded-lg border border-[#e2dfd7] bg-[#f8f7f4]"
-    >
-      {/* Landscape Spotify-Car-Thing-style housing */}
-      <rect x="34" y="18" width="172" height="72" rx="11" fill="#11161d" stroke="#334155" strokeWidth="2" />
-      {/* 3.5" screen on left */}
-      <rect x="44" y="27" width="108" height="54" rx="6" fill="#1a2432" stroke="#475569" strokeWidth="1" />
-      <circle cx="58" cy="43" r="4.5" fill="#ef4444" />
-      <rect x="68" y="39" width="72" height="7" rx="2.5" fill="#fdba74" />
-      <rect x="54" y="55" width="84" height="5" rx="2" fill="#94a3b8" />
-      <rect x="54" y="66" width="56" height="5" rx="2" fill="#64748b" />
-
-      {/* Rotary push-knob + button on right */}
-      <circle cx="179" cy="45" r="14" fill="#1e293b" stroke="#cbd5e1" strokeWidth="1.8" />
-      <circle cx="179" cy="45" r="4.5" fill="#ea580c" />
-      <rect x="167" y="67" width="24" height="9" rx="3" fill="#334155" stroke="#94a3b8" strokeWidth="1" />
-
-      <text x="120" y="108" textAnchor="middle" fill="#475261" fontSize="10.5" fontWeight="600">
-        {locale === 'uk' ? 'Екран 3,5" · ручка «почув» · USB 5 В' : '3.5" screen · ack knob · USB 5V'}
-      </text>
-    </svg>
-  );
-}
-
-/**
- * 3. Прямий бездротовий зв'язок обох модулів із кабіною (без перекидок і шлюзів)
- */
-export function WirelessBridgeIllustration({ locale }: { locale: Locale }) {
-  return (
-    <svg
-      viewBox="0 0 240 120"
-      role="img"
-      aria-label={
-        locale === 'uk'
-          ? 'Схема прямого бездротового зв’язку модулів тягача та причепа з кабіною'
-          : 'Diagram of direct wireless link from tractor and trailer modules to the cab unit'
-      }
-      className="h-28 w-full rounded-lg border border-[#e2dfd7] bg-[#f8f7f4]"
-    >
-      <rect x="16" y="18" width="60" height="30" rx="6" fill="#11161d" />
-      <text x="46" y="37" textAnchor="middle" fill="#f8fafc" fontSize="10" fontWeight="600">
-        {locale === 'uk' ? 'Тягач 4×' : 'Tractor 4×'}
-      </text>
-
-      <rect x="16" y="58" width="60" height="30" rx="6" fill="#11161d" />
-      <text x="46" y="77" textAnchor="middle" fill="#f8fafc" fontSize="10" fontWeight="600">
-        {locale === 'uk' ? 'Причіп 4×' : 'Trailer 4×'}
-      </text>
-
-      {/* Wireless arcs converging directly to Cab Unit */}
-      <path d="M 86 33 Q 116 33 136 50" fill="none" stroke="#c2410c" strokeWidth="2" strokeDasharray="3 3" />
-      <path d="M 86 73 Q 116 73 136 56" fill="none" stroke="#ea580c" strokeWidth="2" strokeDasharray="3 3" />
-
-      <rect x="144" y="34" width="80" height="38" rx="7" fill="#11161d" stroke="#c2410c" strokeWidth="2" />
-      <text x="184" y="57" textAnchor="middle" fill="#fdba74" fontSize="10.5" fontWeight="600">
-        {locale === 'uk' ? 'Кабіна · 1 SIM' : 'Cab · 1 SIM'}
-      </text>
-
-      <text x="120" y="108" textAnchor="middle" fill="#475261" fontSize="10.5" fontWeight="600">
-        {locale === 'uk' ? 'Напряму в кабіну · без кабелів на зчіпці' : 'Direct to cab · no hitch cables'}
-      </text>
-    </svg>
+    <div className="grid gap-4 md:grid-cols-2">
+      {items.map((item) => {
+        const Icon = item.icon;
+        return (
+          <article
+            key={item.title}
+            className="surface-card surface-card-interactive flex flex-col rounded-2xl p-6"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[#EA580C]/10 text-[#B84309]">
+                <Icon size={20} weight="semibold" />
+              </span>
+              <span className="rounded-lg bg-[#F1F4F8] px-2.5 py-1 text-xs font-semibold text-[#3F4B5B]">
+                {item.badge}
+              </span>
+            </div>
+            <h3 className="mt-4 text-lg font-semibold tracking-tight text-[#11161C]">
+              {item.title}
+            </h3>
+            <p className="mt-2 text-sm leading-relaxed text-[#3F4B5B]">
+              {item.description}
+            </p>
+            <ul className="mt-4 space-y-1.5 border-t border-[#11161C]/8 pt-3.5 text-xs font-semibold text-[#11161C]">
+              {item.specs.map((spec) => (
+                <li key={spec} className="flex items-center gap-2">
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#EA580C]" aria-hidden="true" />
+                  <span>{spec}</span>
+                </li>
+              ))}
+            </ul>
+          </article>
+        );
+      })}
+    </div>
   );
 }

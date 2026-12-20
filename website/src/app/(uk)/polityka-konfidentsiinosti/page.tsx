@@ -1,65 +1,61 @@
-import { buildMetadata, getBreadcrumbJsonLd } from '@/lib/seo';
-import { SITE_CONFIG } from '@/lib/site-config';
-import { JsonLd } from '@/components/JsonLd';
+import { CONTACTS } from '@/lib/site-config';
+import { buildBreadcrumbJsonLd, buildPageMetadata } from '@/lib/seo';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
+import { JsonLd } from '@/components/JsonLd';
 
-export const metadata = buildMetadata({
+export const metadata = buildPageMetadata({
   locale: 'uk',
   path: '/polityka-konfidentsiinosti/',
   title: 'Політика конфіденційності',
-  description: `Політика конфіденційності сайту ${SITE_CONFIG.productName.uk} (${SITE_CONFIG.teamName}): без файлів cookie, без форм збору даних і без передачі даних третім особам.`,
+  description:
+    'Офіційний сайт WheelGuard (TechBIT) не використовує cookies, рекламні трекери та веб-форми збору персональних даних.',
 });
 
-const BREADCRUMBS = [
-  { name: 'Головна', path: '/' },
-  { name: 'Політика конфіденційності', path: '/polityka-konfidentsiinosti/' },
-];
-
-export default function PrivacyPolicyUkPage() {
+export default function PrivacyPage() {
   return (
-    <>
-      <JsonLd data={getBreadcrumbJsonLd(BREADCRUMBS)} />
+    <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6 lg:px-8">
+      <JsonLd
+        data={buildBreadcrumbJsonLd([
+          { name: 'Головна', path: '/' },
+          { name: 'Політика конфіденційності', path: '/polityka-konfidentsiinosti/' },
+        ])}
+      />
 
-      <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6 sm:py-14">
-        <Breadcrumbs items={BREADCRUMBS} locale="uk" />
+      <Breadcrumbs items={[{ name: 'Головна', href: '/' }, { name: 'Політика конфіденційності' }]} />
 
-        <article className="surface-card rounded-2xl p-6 sm:p-10">
-          <h1 className="text-3xl font-semibold tracking-tight text-[#141920]">
-            Політика конфіденційності
-          </h1>
-          <p className="mt-2 text-sm text-[#5d6878]">
-            Оновлено:{' '}
-            <time dateTime={SITE_CONFIG.publishedDate}>5 грудня 2026 року</time>
-          </p>
+      <h1 className="text-3xl font-semibold tracking-tight text-[#11161C]">
+        Політика конфіденційності
+      </h1>
+      <p className="mt-2 text-xs text-[#5A6779]">Останнє оновлення: 20 грудня 2026 року</p>
 
-          <div className="article-prose mt-8">
-            <h2>1. Які дані ми збираємо на сайті</h2>
-            <p>
-              Цей сайт є статичним інформаційним ресурсом команди {SITE_CONFIG.teamName} (Львів, Україна). На сайті немає форм заявок, реєстрації, особистого кабінету та серверної бази даних відвідувачів.
-            </p>
-            <p>
-              Ми не зберігаємо імена, телефони чи інші персональні дані відвідувачів на сервері сайту.
-            </p>
+      <div className="prose-wg mt-6">
+        <p>
+          Офіційний інформаційний сайт системи <strong>WheelGuard</strong> від команди <strong>TechBIT</strong> (Львів, Україна) створений як повністю статичний веб-ресурс із мінімальним втручанням у приватність відвідувачів.
+        </p>
 
-            <h2>2. Файли cookie та аналітика</h2>
-            <p>
-              Сайт не встановлює рекламних або трекінгових файлів cookie і не відстежує користувачів між іншими сайтами. Для розуміння відвідуваності сторінок і кількості натискань на кнопки зв’язку використовується лише знеособлена статистика без файлів cookie.
-            </p>
+        <h2>1. Cookies та локальне сховище</h2>
+        <p>
+          Цей сайт <strong>не встановлює жодних файлів cookie</strong>, не використовує рекламні пікселі, ремаркетинг або сторонні скрипти відстеження поведінки.
+        </p>
 
-            <h2>3. Дзвінки, месенджери та електронна пошта</h2>
-            <p>
-              Коли ви самостійно телефонуєте за вказаним номером, переходите у Viber або Telegram чи надсилаєте лист на електронну пошту{' '}
-              <a href={`mailto:${SITE_CONFIG.contact.email}`}>{SITE_CONFIG.contact.email}</a>, ви передаєте контактні дані напряму команді {SITE_CONFIG.teamName} для відповіді на ваш запит. Ми не передаємо ці контакти стороннім компаніям і не використовуємо їх для рекламних розсилок.
-            </p>
+        <h2>2. Персональні дані на сайті</h2>
+        <p>
+          На сайті відсутні веб-форми, особисті кабінети та бази даних користувачів. Якщо ви самостійно телефонуєте нам або пишете в Telegram, Viber чи на електронну пошту{' '}
+          <a href={CONTACTS.emailHref}>{CONTACTS.email}</a>, ми використовуємо надану вами інформацію виключно для відповіді на ваш запит і підготовки технічної специфікації.
+        </p>
 
-            <h2>4. Контакт щодо конфіденційності</h2>
-            <p>
-              З усіх питань щодо цієї політики звертайтеся на електронну пошту{' '}
-              <a href={`mailto:${SITE_CONFIG.contact.email}`}>{SITE_CONFIG.contact.email}</a>.
-            </p>
-          </div>
-        </article>
+        <h2>3. Журнали веб-сервера хостингу</h2>
+        <p>
+          Як і будь-який веб-ресурс, інфраструктура хостингу може тимчасово обробляти технічні параметри HTTP-запиту (IP-адреса, тип браузера, адреса сторінки) виключно для забезпечення доступності сайту й захисту від мережевих атак.
+        </p>
+
+        <h2>4. Контакт з питань конфіденційності</h2>
+        <p>
+          З будь-яких питань щодо обробки звернень звертайтеся на електронну пошту{' '}
+          <a href={CONTACTS.emailHref}>{CONTACTS.email}</a> або за телефоном{' '}
+          <a href={CONTACTS.phoneHref}>{CONTACTS.phoneDisplay}</a> ({CONTACTS.contactPersonUk}, {CONTACTS.locationUk}).
+        </p>
       </div>
-    </>
+    </div>
   );
 }

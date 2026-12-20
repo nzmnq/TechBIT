@@ -1,410 +1,374 @@
 import Link from 'next/link';
-import { buildMetadata, getProductJsonLd } from '@/lib/seo';
-import { SITE_CONFIG, TEAM_MEMBERS } from '@/lib/site-config';
-import { FAQ_ITEMS_UK } from '@/content/faq-uk';
-import { JsonLd } from '@/components/JsonLd';
-import { ContactActions } from '@/components/ContactActions';
-import { TruckSchematicSvg } from '@/components/TruckSchematicSvg';
+import { BRAND, CONTACTS, VERIFIED_STATS } from '@/lib/site-config';
 import {
-  AxleSensorIllustration,
-  CabScreenIllustration,
-  WirelessBridgeIllustration,
-} from '@/components/KitVisuals';
-import { TeamCard } from '@/components/TeamCard';
+  buildFaqJsonLd,
+  buildPageMetadata,
+  buildProductJsonLd,
+  buildVideoObjectJsonLd,
+} from '@/lib/seo';
+import { getAllArticles } from '@/lib/articles';
+import { FAQ_HOME_PREVIEW } from '@/lib/faq-data';
+import { JsonLd } from '@/components/JsonLd';
+import { RenderShowcase } from '@/components/RenderShowcase';
+import { WheelGuardSchematic } from '@/components/WheelGuardSchematic';
+import { KitVisuals } from '@/components/KitVisuals';
 import { FaqList } from '@/components/FaqList';
-import { AlertTriangleIcon, ArrowRightIcon } from '@/components/Icons';
+import { ContactActions } from '@/components/ContactActions';
+import { ArrowRightIcon, CheckIcon, ShieldCheckIcon } from '@/components/Icons';
 
-export const metadata = buildMetadata({
+export const metadata = buildPageMetadata({
   locale: 'uk',
   path: '/',
-  title: `${SITE_CONFIG.productName.uk} — система контролю гальм і коліс на фурі та причепі від TechBIT`,
-  description: SITE_CONFIG.canonicalDescription.uk,
+  useRawTitle: true,
+  title: 'WheelGuard (TechBIT) — система контролю температури гальм, коліс і підшипників вантажівок',
+  description:
+    'WheelGuard від TechBIT (Львів) — система безперервного контролю температури та вібрації гальм, ступиць і коліс тягача й напівпричепа. 1 рамний модуль на 4 колеса, 3.5" дисплей у кабіні, авторозпізнавання причепів.',
 });
 
-export default function UkHomePage() {
-  const featuredFaq = FAQ_ITEMS_UK.slice(0, 5);
+export default function HomePage() {
+  const latestArticles = getAllArticles().slice(0, 3);
 
   return (
     <>
-      <JsonLd data={getProductJsonLd('uk')} />
+      <JsonLd
+        data={[
+          buildProductJsonLd('uk'),
+          buildVideoObjectJsonLd('truck360', 'uk', '/'),
+          buildVideoObjectJsonLd('truckZoom', 'uk', '/'),
+          buildFaqJsonLd(FAQ_HOME_PREVIEW),
+        ]}
+      />
 
-      {/* 1–3. Головний екран: h1, самодостатній перший абзац, кнопки дзвінка й месенджерів */}
-      <section className="border-b border-[#e2dfd7] bg-white">
-        <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-16 lg:py-20">
-          <div className="max-w-3xl">
-            <p className="inline-flex items-center gap-2 rounded-full border border-[#fed7aa] bg-[#fff2eb] px-3.5 py-1 text-xs font-semibold uppercase tracking-wide text-[#9a3412]">
-              {SITE_CONFIG.tagline.uk} · 1 модуль = 4 колеса · 12/24 В
-            </p>
+      {/* ================= HERO SECTION ================= */}
+      <section className="mx-auto max-w-6xl px-4 pb-12 pt-8 sm:px-6 sm:pt-12 lg:px-8 lg:pb-16">
+        <div className="grid items-center gap-8 lg:grid-cols-12 lg:gap-10">
+          <div className="lg:col-span-6">
+            <div className="inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-xs font-semibold text-[#3F4B5B] shadow-[0_0_0_1px_rgb(17_22_28/0.09)]">
+              <span className="h-2 w-2 rounded-full bg-[#EA580C]" aria-hidden="true" />
+              <span>{BRAND.productName} • розробка {BRAND.companyName} ({BRAND.cityUk})</span>
+            </div>
 
-            <h1 className="mt-5 text-3xl font-semibold leading-[1.16] tracking-tight text-[#141920] sm:text-4xl lg:text-[44px]">
-              Система, яка попереджає водія про заклинене гальмо й перегріте колесо на фурі та причепі
+            <h1 className="mt-5 text-3xl font-semibold tracking-tight text-[#11161C] sm:text-4xl lg:text-[2.75rem] lg:leading-[1.12]">
+              Вчасне попередження про перегрів колеса, гальм і підшипника в русі
             </h1>
 
-            <p className="mt-5 text-lg leading-relaxed text-[#2d3642] sm:text-[19px]">
-              {SITE_CONFIG.canonicalDescription.uk} По одному модулю ставиться на раму тягача й причепа (до восьми коліс на зчіпці), без додаткових перекидних кабелів і без окремого шлюзу.
+            {/* GEO-optimized 50-word self-contained definition block */}
+            <p className="mt-4 text-base leading-relaxed text-[#3F4B5B] sm:text-[17px]">
+              <strong className="font-semibold text-[#11161C]">WheelGuard</strong> — це система безперервного контролю температури та вібрації колісних вузлів тягача й напівпричепа. Один герметичний модуль на рамі обслуговує одразу 4 колеса (2 осі), бездротово з’єднується з 3.5-дюймовим екраном у кабіні та попереджає водія й диспетчера ще на початку перегріву.
             </p>
 
-            <div className="mt-8">
-              <ContactActions locale="uk" placement="home_hero" />
-              <p className="mt-3 text-sm text-[#5d6878]">
-                На зв’язку <strong className="font-semibold text-[#141920]">{SITE_CONFIG.contact.personName.uk}</strong> ({SITE_CONFIG.city.uk}) · Ціна за запитом, залежить від кількості модулів.
-              </p>
-            </div>
-          </div>
-
-          <div className="mt-10 grid gap-4 border-t border-[#ece9e1] pt-8 sm:grid-cols-3">
-            <div className="rounded-xl bg-[#f8f7f4] p-4">
-              <p className="text-sm font-semibold text-[#141920]">Один модуль на 4 колеса</p>
-              <p className="mt-1 text-sm text-[#475261]">
-                Модуль кріпиться на рамі між осями й контролює дві пари коліс; біля ступиць — лише компактні виносні датчики.
-              </p>
-            </div>
-            <div className="rounded-xl bg-[#f8f7f4] p-4">
-              <p className="text-sm font-semibold text-[#141920]">Ліве проти правого в парі</p>
-              <p className="mt-1 text-sm text-[#475261]">
-                Кожен модуль сам порівнює парні колеса й автономно веде журнал на вбудованій карті пам’яті.
-              </p>
-            </div>
-            <div className="rounded-xl bg-[#f8f7f4] p-4">
-              <p className="text-sm font-semibold text-[#141920]">Один прилад у кабіні з 1 SIM</p>
-              <p className="mt-1 text-sm text-[#475261]">
-                Екран 3,5" із поворотною ручкою живиться від USB 5 В, приймає дані напряму без дротів і передає тривоги власнику.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 4. Що відбувається без контролю + анонімна історія з візиту */}
-      <section aria-labelledby="without-monitoring-heading" className="mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-16">
-        <div className="grid gap-8 lg:grid-cols-12 lg:items-start">
-          <div className="lg:col-span-7">
-            <h2
-              id="without-monitoring-heading"
-              className="text-2xl font-semibold tracking-tight text-[#141920] sm:text-3xl"
-            >
-              Що відбувається без контролю колеса на ходу
-            </h2>
-            <p className="mt-3 text-base leading-relaxed text-[#475261]">
-              Коли на причепі починає клинити супорт або підгоряти підшипник, тягач має достатньо тяги, щоб водій не відчув опору на педалі. До першої зупинки вузол встигає перегрітися.
-            </p>
-
-            <ol className="mt-6 space-y-3">
+            <ul className="mt-5 grid gap-2 text-sm text-[#11161C] sm:grid-cols-2">
               {[
-                {
-                  step: '1',
-                  title: 'Підклинює колодка або гріється підшипник',
-                  text: 'Гальмівна колодка не відходить повністю, або в ступиці порушується змащення. Температура на одному колесі починає рости.',
-                },
-                {
-                  step: '2',
-                  title: 'Водій не відчуває проблеми в кабіні',
-                  text: 'Особливо на напівпричепі: у дзеркалах ще немає диму, а на кермі чи в динаміці тягача зміни майже непомітні.',
-                },
-                {
-                  step: '3',
-                  title: 'Тріскає гальмівний диск і руйнується ступиця',
-                  text: 'Від перегріву метал веде, википає мастило, виходить з ладу підшипниковий вузол, а в гіршому випадку займаються мастило й шина.',
-                },
-              ].map((item) => (
-                <li key={item.step} className="surface-card flex gap-4 rounded-xl p-4">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#fff2eb] text-sm font-semibold text-[#c2410c]">
-                    {item.step}
-                  </span>
-                  <div>
-                    <h3 className="text-base font-semibold text-[#141920]">{item.title}</h3>
-                    <p className="mt-1 text-sm leading-relaxed text-[#475261]">{item.text}</p>
-                  </div>
+                '1 модуль на 4 колеса (без батарейок)',
+                'Парне порівняння лівого й правого колеса',
+                'Автоматичне підхоплення змінного причепа',
+                '3.5" дисплей у кабіні + 1 SIM диспетчеру',
+              ].map((point) => (
+                <li key={point} className="flex items-start gap-2">
+                  <CheckIcon size={16} className="mt-0.5 shrink-0 text-[#B84309]" />
+                  <span>{point}</span>
                 </li>
               ))}
-            </ol>
-          </div>
+            </ul>
 
-          <aside className="surface-elevated rounded-2xl p-6 sm:p-7 lg:col-span-5 lg:mt-2">
-            <div className="inline-flex items-center gap-2 rounded-lg bg-[#fff2eb] px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-[#9a3412]">
-              <AlertTriangleIcon className="h-4 w-4 shrink-0" />
-              <span>Із розмови з перевізником</span>
-            </div>
-            <h3 className="mt-4 text-xl font-semibold leading-snug text-[#141920]">
-              Перегріте колесо причепа знайшли вже на стоянці — у гаражі лежали три тріснуті диски
-            </h3>
-            <p className="mt-3 text-[15px] leading-relaxed text-[#475261]">
-              Під час одного з візитів до власника парку перегріте колесо напівпричепа помітили випадково після зупинки. У тому самому гаражі вже лежали три тріснуті гальмівні диски після попередніх рейсів.
-            </p>
-            <p className="mt-3 text-[15px] leading-relaxed text-[#475261]">
-              У кожному випадку сценарій повторювався: супорт починав клинити в дорозі, але без сповіщення в кабіні про це дізнавалися запізно.
-            </p>
-            <div className="mt-5 border-t border-[#ece9e1] pt-4">
+            <div className="mt-7 flex flex-wrap items-center gap-3">
               <Link
-                href="/statti/chomu-hriietsia-stupytsia-na-prychepi/"
-                className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#c2410c] hover:text-[#9a3412]"
+                href="/kontakty/"
+                className="pressable inline-flex min-h-12 items-center gap-2 rounded-xl bg-[#EA580C] ps-5 pe-4 text-sm font-semibold text-white hover:bg-[#C2410C]"
               >
-                <span>Детальніше про те, чому гріється ступиця на причепі</span>
-                <ArrowRightIcon className="h-4 w-4 shrink-0" />
+                <span>Обговорити комплектацію</span>
+                <ArrowRightIcon size={16} />
+              </Link>
+              <Link
+                href="/yak-pratsiuie/"
+                className="pressable inline-flex min-h-12 items-center gap-2 rounded-xl bg-white px-5 text-sm font-semibold text-[#11161C] ring-1 ring-[#11161C]/12 hover:bg-[#F1F4F8]"
+              >
+                <span>Як працює система</span>
               </Link>
             </div>
-          </aside>
-        </div>
-      </section>
 
-      {/* 5. Як це працює: 3 кроки + оновлена SVG-схема з модулями на 4 колеса */}
-      <section aria-labelledby="how-it-works-heading" className="border-y border-[#e2dfd7] bg-white py-14 sm:py-16">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6">
-          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-            <div className="max-w-2xl">
-              <h2
-                id="how-it-works-heading"
-                className="text-2xl font-semibold tracking-tight text-[#141920] sm:text-3xl"
-              >
-                Як працює система
-              </h2>
-              <p className="mt-2.5 text-base text-[#475261]">
-                Лише три блоки на весь автопоїзд: по одному модулю на рамі тягача й причепа та один прилад з екраном 3,5" у кабіні водія.
-              </p>
-            </div>
-
-            <Link
-              href="/yak-pratsiuie/"
-              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#c2410c] hover:text-[#9a3412]"
-            >
-              <span>Докладний принцип роботи</span>
-              <ArrowRightIcon className="h-4 w-4 shrink-0" />
-            </Link>
+            <p className="mt-3 text-xs text-[#5A6779]">
+              Ціна за запитом — розрахунок під вашу кількість тягачів та напівпричепів. Прямий зв’язок:{' '}
+              <a href={CONTACTS.phoneHref} className="tabular-nums font-semibold text-[#11161C] hover:text-[#B84309]">
+                {CONTACTS.phoneDisplay}
+              </a>
+            </p>
           </div>
 
-          <ol className="mt-8 grid gap-4 md:grid-cols-3">
-            <li className="rounded-2xl border border-[#e2dfd7] bg-[#f8f7f4] p-5">
-              <p className="text-xs font-semibold uppercase tracking-wider text-[#c2410c]">Крок 1</p>
-              <h3 className="mt-2 text-lg font-semibold text-[#141920]">
-                Один модуль на рамі контролює 4 колеса
-              </h3>
-              <p className="mt-2 text-[15px] leading-relaxed text-[#475261]">
-                До одного захищеного модуля на рамі тягача або причепа підключаються датчики температури й вібрації чотирьох коліс (двох пар). Усі складні вузли прибрані з балки осі в захищене місце.
-              </p>
-            </li>
-            <li className="rounded-2xl border border-[#e2dfd7] bg-[#f8f7f4] p-5">
-              <p className="text-xs font-semibold uppercase tracking-wider text-[#c2410c]">Крок 2</p>
-              <h3 className="mt-2 text-lg font-semibold text-[#141920]">
-                Модуль сам порівнює пари коліс і пише журнал
-              </h3>
-              <p className="mt-2 text-[15px] leading-relaxed text-[#475261]">
-                Кожен модуль самостійно порівнює ліве колесо з правим у межах кожної пари, вирізняючи локальний перегрів від звичайного гальмування на спуску, і фіксує дані на карту пам’яті.
-              </p>
-            </li>
-            <li className="rounded-2xl border border-[#e2dfd7] bg-[#f8f7f4] p-5">
-              <p className="text-xs font-semibold uppercase tracking-wider text-[#c2410c]">Крок 3</p>
-              <h3 className="mt-2 text-lg font-semibold text-[#141920]">
-                Прилад у кабіні попереджає водія й власника
-              </h3>
-              <p className="mt-2 text-[15px] leading-relaxed text-[#475261]">
-                Обидва модулі без дротів передають стан на прилад із екраном 3,5" та звуковим сигналом. Натисканням поворотної ручки водій підтверджує тривогу, а прилад передає подію з координатами власнику.
-              </p>
-            </li>
-          </ol>
-
-          <div className="mt-8">
-            <TruckSchematicSvg
+          <div className="lg:col-span-6">
+            <RenderShowcase
+              variant="truck360"
               locale="uk"
-              caption="Схема базової зчіпки: один модуль на рамі тягача (4 колеса), один модуль на рамі причепа (4 колеса двох робочих осей), прямий бездротовий зв’язок і прилад 3,5&quot; у кабіні водія."
+              priority
+              eyebrow="WheelGuard • 360° огляд автопоїзда"
+              caption="Оглядова схема розміщення на автопоїзді: 4 датчики на тягачі, 4 датчики на двох робочих осях напівпричепа, 2 рамні модулі та індикатор у кабіні."
             />
           </div>
         </div>
       </section>
 
-      {/* 6. Що в комплекті (без цін) */}
-      <section aria-labelledby="whats-in-kit-heading" className="mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-16">
-        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-          <div className="max-w-2xl">
-            <h2
-              id="whats-in-kit-heading"
-              className="text-2xl font-semibold tracking-tight text-[#141920] sm:text-3xl"
-            >
-              Що входить у комплект на зчіпку
+      {/* ================= VERIFIED RISK & COST BENCHMARKS ================= */}
+      <section aria-labelledby="risk-heading" className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
+        <div className="surface-card rounded-[20px] p-6 sm:p-8">
+          <div className="max-w-3xl">
+            <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[#B84309]">
+              Чому контроль коліс окупається з першого інциденту
+            </p>
+            <h2 id="risk-heading" className="mt-2 text-2xl font-semibold tracking-tight text-[#11161C]">
+              Скільки коштує непомічений перегрів супорта або підшипника?
             </h2>
-            <p className="mt-2.5 text-base text-[#475261]">
-              Базовий набір складається з двох рамних модулів (8 коліс під контролем) і одного приладу в кабіну. За потреби комплектуємо окремо під тягач, додаткові причепи або нестандартну кількість осей.
+            <p className="mt-2 text-sm leading-relaxed text-[#3F4B5B] sm:text-base">
+              Водій у кабіні не відчуває легкого підклинювання одного колеса на 40-тонному автопоїзді, поки не з’явиться дим або руйнування ступиці. Ось перевірені орієнтири втрат:
             </p>
           </div>
-          <p className="inline-flex self-start rounded-lg border border-[#fed7aa] bg-[#fff2eb] px-3.5 py-2 text-sm font-semibold text-[#9a3412] sm:self-auto">
-            Ціна за запитом
-          </p>
-        </div>
 
-        <div className="mt-8 grid gap-5 md:grid-cols-3">
-          <article className="surface-card rounded-2xl p-5">
-            <AxleSensorIllustration locale="uk" />
-            <h3 className="mt-4 text-lg font-semibold text-[#141920]">Рамні модулі на 4 колеса</h3>
-            <p className="mt-2 text-[15px] leading-relaxed text-[#475261]">
-              Один герметичний модуль на тягач і один на причіп (живлення 12/24 В). Кожен модуль обслуговує дві пари коліс через виносні датчики температури й вібрації та має власну карту пам’яті.
-            </p>
-          </article>
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-2xl bg-[#F7F8FA] p-5 ring-1 ring-[#11161C]/8">
+              <p className="tabular-nums text-2xl font-semibold tracking-tight text-[#B84309]">
+                {VERIFIED_STATS.ttClubFireShare.value}
+              </p>
+              <p className="mt-1.5 text-sm font-semibold text-[#11161C]">
+                пожеж вантажівок починаються біля коліс і гальм
+              </p>
+              <p className="mt-2 text-xs leading-relaxed text-[#5A6779]">
+                Джерело: {VERIFIED_STATS.ttClubFireShare.sourceUk}.
+              </p>
+            </div>
 
-          <article className="surface-card rounded-2xl p-5">
-            <CabScreenIllustration locale="uk" />
-            <h3 className="mt-4 text-lg font-semibold text-[#141920]">Прилад у кабіну з екраном 3,5&quot;</h3>
-            <p className="mt-2 text-[15px] leading-relaxed text-[#475261]">
-              Компактний прилад на торпедо з екраном, поворотною ручкою (підтвердження «почув», вибір причепа, яскравість), звуковим сигналом і живленням від звичайного USB 5 В.
-            </p>
-          </article>
+            <div className="rounded-2xl bg-[#F7F8FA] p-5 ring-1 ring-[#11161C]/8">
+              <p className="tabular-nums text-2xl font-semibold tracking-tight text-[#11161C]">
+                {VERIFIED_STATS.ukraineBreakdownCost.value}
+              </p>
+              <p className="mt-1.5 text-sm font-semibold text-[#11161C]">
+                прямий ремонт одного колеса без пожежі
+              </p>
+              <p className="mt-2 text-xs leading-relaxed text-[#5A6779]">
+                Джерело: {VERIFIED_STATS.ukraineBreakdownCost.sourceUk}.
+              </p>
+            </div>
 
-          <article className="surface-card rounded-2xl p-5">
-            <WirelessBridgeIllustration locale="uk" />
-            <h3 className="mt-4 text-lg font-semibold text-[#141920]">Прямий зв’язок і одна SIM у кабіні</h3>
-            <p className="mt-2 text-[15px] leading-relaxed text-[#475261]">
-              Модулі тягача й причепа зв’язуються з кабіною напряму без кабелів на зчіпці. Для передачі тривог і координат власнику потрібна лише одна SIM-картка в кабінному приладі.
-            </p>
-          </article>
-        </div>
+            <div className="rounded-2xl bg-[#F7F8FA] p-5 ring-1 ring-[#11161C]/8">
+              <p className="tabular-nums text-2xl font-semibold tracking-tight text-[#11161C]">
+                {VERIFIED_STATS.downtimeDaily.value}
+              </p>
+              <p className="mt-1.5 text-sm font-semibold text-[#11161C]">
+                вартість доби незапланованого простою
+              </p>
+              <p className="mt-2 text-xs leading-relaxed text-[#5A6779]">
+                Джерело: {VERIFIED_STATS.downtimeDaily.sourceUk}.
+              </p>
+            </div>
 
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#e2dfd7] bg-white px-5 py-4 text-sm text-[#475261]">
-          <p>
-            Хочете порівняти систему з пірометром, оглядом рукою на стоянці та датчиками тиску в шинах?
-          </p>
-          <Link
-            href="/porivniannia/"
-            className="inline-flex items-center gap-1.5 font-semibold text-[#c2410c] hover:text-[#9a3412]"
-          >
-            <span>Дивитися таблицю порівняння</span>
-            <ArrowRightIcon className="h-4 w-4 shrink-0" />
-          </Link>
+            <div className="rounded-2xl bg-[#F7F8FA] p-5 ring-1 ring-[#11161C]/8">
+              <p className="tabular-nums text-2xl font-semibold tracking-tight text-[#11161C]">
+                {VERIFIED_STATS.atriMarginalCost.value}
+              </p>
+              <p className="mt-1.5 text-sm font-semibold text-[#11161C]">
+                середня маржинальна собівартість руху
+              </p>
+              <p className="mt-2 text-xs leading-relaxed text-[#5A6779]">
+                Джерело: {VERIFIED_STATS.atriMarginalCost.sourceUk}.
+              </p>
+            </div>
+          </div>
         </div>
       </section>
 
-      {/* 7. Скільки коштує одна поломка */}
-      <section aria-labelledby="breakdown-cost-heading" className="border-y border-[#e2dfd7] bg-white py-14 sm:py-16">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6">
-          <div className="grid gap-8 lg:grid-cols-12 lg:items-center">
-            <div className="lg:col-span-7">
-              <h2
-                id="breakdown-cost-heading"
-                className="text-2xl font-semibold tracking-tight text-[#141920] sm:text-3xl"
-              >
-                Скільки коштує одна поломка через перегрів колеса
-              </h2>
-              <p className="mt-3 text-base leading-relaxed text-[#475261]">
-                За цифрами з розмов із українськими перевізниками, один випадок із заклиненим гальмом і виходом ступиці з ладу обходиться щонайменше у <strong className="font-semibold text-[#141920]">800 доларів</strong> лише на запчастини та ремонт — без урахування простою фури, евакуації й зриву доставки.
-              </p>
-              <p className="mt-3 text-sm text-[#5d6878]">
-                Джерело цифр: оцінки власників парків із розмов із командою TechBIT (Україна).
-              </p>
-              <div className="mt-5">
+      {/* ================= INTERACTIVE ARCHITECTURAL SCHEMATIC ================= */}
+      <section aria-labelledby="schematic-heading" className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
+        <div className="mb-6 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+          <div className="max-w-3xl">
+            <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[#B84309]">
+              Принцип роботи WheelGuard
+            </p>
+            <h2 id="schematic-heading" className="mt-1.5 text-2xl font-semibold tracking-tight text-[#11161C] sm:text-3xl">
+              Як WheelGuard відрізняє реальний перегрів від звичайного спуску?
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-[#3F4B5B] sm:text-base">
+              Замість одного фіксованого порогу система безперервно порівнює ліве і праве колесо кожної осі за температурою й вібрацією. Перемкніть сценарії нижче, щоб побачити поведінку автопоїзда і 3.5-дюймового дисплея в кабіні.
+            </p>
+          </div>
+          <Link
+            href="/yak-pratsiuie/"
+            className="pressable inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl bg-white ps-4 pe-3.5 text-sm font-semibold text-[#11161C] ring-1 ring-[#11161C]/12 hover:bg-[#F1F4F8]"
+          >
+            <span>Повний інженерний розбір</span>
+            <ArrowRightIcon size={15} />
+          </Link>
+        </div>
+
+        <WheelGuardSchematic locale="uk" />
+      </section>
+
+      {/* ================= INSIDE THE FRAME MODULE (3D ZOOM RENDER) ================= */}
+      <section aria-labelledby="module-closeup-heading" className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
+        <div className="grid items-center gap-8 lg:grid-cols-12">
+          <div className="lg:col-span-7">
+            <RenderShowcase
+              variant="truckZoom"
+              locale="uk"
+              eyebrow="Всередині вузла • 3D-деталізація монтажу"
+              caption="Один рамний модуль на 4 колеса монтується на рамі, підключається до живлення 24 В і приймає чотири захищені сенсорні лінії від ступиць."
+            />
+          </div>
+
+          <div className="lg:col-span-5">
+            <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[#B84309]">
+              Мінімум вузлів — максимум надійності
+            </p>
+            <h2 id="module-closeup-heading" className="mt-2 text-2xl font-semibold tracking-tight text-[#11161C] sm:text-3xl">
+              Один рамний модуль закриває одразу 4 колеса (2 осі)
+            </h2>
+            <p className="mt-3 text-sm leading-relaxed text-[#3F4B5B] sm:text-base">
+              Ми відмовилися від окремих батарейкових модулів на кожному колесі. Вся електроніка збору й обробки сигналу винесена в один герметичний корпус на рамі, захищений від ударів каміння та зручний для огляду на СТО.
+            </p>
+
+            <ol className="mt-5 space-y-3 text-sm text-[#3F4B5B]">
+              <li className="surface-card rounded-xl p-3.5">
+                <strong className="block font-semibold text-[#11161C]">1. Жодних батарейок на ступицях</strong>
+                Живлення береться від штатної бортової мережі 24 В на тягачі та напівпричепі.
+              </li>
+              <li className="surface-card rounded-xl p-3.5">
+                <strong className="block font-semibold text-[#11161C]">2. Без зайвого роз’єму в кабіну</strong>
+                Модуль причепа передає телеметрію на кабінний блок 3.5" бездротовим каналом і автоматично розпізнається після перечеплення.
+              </li>
+              <li className="surface-card rounded-xl p-3.5">
+                <strong className="block font-semibold text-[#11161C]">3. Контроль цілісності лінії</strong>
+                Обрив кабелю до колеса або втрата зв’язку з причепом виводиться окремим попередженням, а не маскується під «норму».
+              </li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      {/* ================= KIT COMPONENTS ================= */}
+      <section aria-labelledby="kit-heading" className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
+        <div className="mb-6 max-w-3xl">
+          <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[#B84309]">
+            Склад комплекту WheelGuard
+          </p>
+          <h2 id="kit-heading" className="mt-1.5 text-2xl font-semibold tracking-tight text-[#11161C] sm:text-3xl">
+            Що входить у систему на тягач і напівпричіп?
+          </h2>
+          <p className="mt-2 text-sm leading-relaxed text-[#3F4B5B] sm:text-base">
+            Комплектація масштабується під реальне співвідношення тягачів і напівпричепів в автопарку: ви можете оснастити більше причепів, ніж тягачів, без купівлі зайвих екранів чи SIM-карток.
+          </p>
+        </div>
+
+        <KitVisuals locale="uk" />
+      </section>
+
+      {/* ================= COMPARISON TEASER + FAQ PREVIEW ================= */}
+      <section aria-labelledby="faq-preview-heading" className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
+        <div className="grid gap-8 lg:grid-cols-12">
+          <div className="lg:col-span-5">
+            <div className="surface-card flex h-full flex-col justify-between rounded-[20px] p-6 sm:p-7">
+              <div>
+                <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[#11161C] text-white">
+                  <ShieldCheckIcon size={20} weight="semibold" />
+                </span>
+                <h2 className="mt-4 text-2xl font-semibold tracking-tight text-[#11161C]">
+                  Чим WheelGuard відрізняється від TPMS та пірометра?
+                </h2>
+                <p className="mt-3 text-sm leading-relaxed text-[#3F4B5B]">
+                  Шинна TPMS вимірює повітря всередині шини, куди тепло від заклиненого супорта доходить із великим запізненням. Ручний пірометр працює лише на стоянках. WheelGuard контролює самі колісні вузли безперервно під час руху.
+                </p>
+              </div>
+              <div className="mt-6">
                 <Link
-                  href="/statti/skilky-koshtuie-odne-zaklynene-koleso/"
-                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#c2410c] hover:text-[#9a3412]"
+                  href="/porivniannia/"
+                  className="pressable inline-flex min-h-12 items-center gap-2 rounded-xl bg-[#11161C] ps-5 pe-4 text-sm font-semibold text-white hover:bg-[#1E293B]"
                 >
-                  <span>Повний розбір витрат на поломку і простій</span>
-                  <ArrowRightIcon className="h-4 w-4 shrink-0" />
+                  <span>Дивитися повне порівняння</span>
+                  <ArrowRightIcon size={16} />
                 </Link>
               </div>
             </div>
+          </div>
 
-            <div className="grid gap-4 sm:grid-cols-3 lg:col-span-5 lg:grid-cols-1">
-              <div className="rounded-xl border border-[#e2dfd7] bg-[#f8f7f4] p-4">
-                <p className="text-xs font-semibold uppercase tracking-wide text-[#5d6878]">
-                  Заміна ступиці
-                </p>
-                <p className="mt-1 text-2xl font-semibold text-[#141920]">близько 500 $</p>
-                <p className="mt-1 text-xs text-[#5d6878]">Орієнтовна вартість вузла (з розмов із перевізниками)</p>
-              </div>
-              <div className="rounded-xl border border-[#e2dfd7] bg-[#f8f7f4] p-4">
-                <p className="text-xs font-semibold uppercase tracking-wide text-[#5d6878]">
-                  Робота й супутні деталі
-                </p>
-                <p className="mt-1 text-2xl font-semibold text-[#141920]">від 300 $</p>
-                <p className="mt-1 text-xs text-[#5d6878]">Робота механіків, мастило, дрібні витратні (у гаражі чи на СТО)</p>
-              </div>
-              <div className="rounded-xl border border-[#fed7aa] bg-[#fff2eb] p-4">
-                <p className="text-xs font-semibold uppercase tracking-wide text-[#9a3412]">
-                  Разом за один випадок
-                </p>
-                <p className="mt-1 text-2xl font-semibold text-[#9a3412]">від 800 $ + простій</p>
-                <p className="mt-1 text-xs text-[#9a3412]">Окрім самого ремонту: затримка рейсу й ремонт у дорозі</p>
-              </div>
+          <div className="lg:col-span-7">
+            <div className="mb-4 flex items-end justify-between gap-4">
+              <h2 id="faq-preview-heading" className="text-2xl font-semibold tracking-tight text-[#11161C]">
+                Часті питання перевізників
+              </h2>
+              <Link
+                href="/pytannia/"
+                className="text-sm font-semibold text-[#B84309] hover:text-[#EA580C]"
+              >
+                Усі 10 питань →
+              </Link>
             </div>
+            <FaqList items={FAQ_HOME_PREVIEW} />
           </div>
         </div>
       </section>
 
-      {/* 8. Хто ми */}
-      <section aria-labelledby="team-heading" className="mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-16">
-        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-          <div className="max-w-2xl">
-            <h2
-              id="team-heading"
-              className="text-2xl font-semibold tracking-tight text-[#141920] sm:text-3xl"
-            >
-              Хто стоїть за системою
-            </h2>
-            <p className="mt-2.5 text-base text-[#475261]">
-              Команда {SITE_CONFIG.teamName} зі Львова. Проєктуємо рамні модулі, прилад для кабіни, алгоритми аналізу та корпуси самі й напряму відповідаємо за систему перед перевізниками.
+      {/* ================= ARTICLES PREVIEW ================= */}
+      <section aria-labelledby="articles-heading" className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
+        <div className="mb-6 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[#B84309]">
+              Технічна база знань
             </p>
+            <h2 id="articles-heading" className="mt-1 text-2xl font-semibold tracking-tight text-[#11161C]">
+              Практичні матеріали про гальма, ступиці та простої
+            </h2>
           </div>
-          <Link
-            href="/pro-nas/"
-            className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#c2410c] hover:text-[#9a3412]"
-          >
-            <span>Сторінка команди</span>
-            <ArrowRightIcon className="h-4 w-4 shrink-0" />
+          <Link href="/statti/" className="text-sm font-semibold text-[#B84309] hover:text-[#EA580C]">
+            Усі статті →
           </Link>
         </div>
 
-        <div className="mt-8 grid gap-5 md:grid-cols-3">
-          {TEAM_MEMBERS.map((member) => (
-            <TeamCard key={member.id} member={member} locale="uk" />
+        <div className="grid gap-4 md:grid-cols-3">
+          {latestArticles.map((article) => (
+            <article
+              key={article.slug}
+              className="surface-card surface-card-interactive flex flex-col justify-between rounded-2xl p-6"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2 text-xs text-[#5A6779]">
+                  <span className="rounded-md bg-[#F1F4F8] px-2 py-0.5 font-semibold text-[#3F4B5B]">
+                    {article.category}
+                  </span>
+                  <span className="tabular-nums">{article.readingTimeMinutes} хв</span>
+                </div>
+                <h3 className="mt-3 text-base font-semibold leading-snug text-[#11161C]">
+                  <Link href={`/statti/${article.slug}/`} className="hover:text-[#B84309]">
+                    {article.title}
+                  </Link>
+                </h3>
+                <p className="mt-2 text-sm leading-relaxed text-[#3F4B5B]">{article.lead}</p>
+              </div>
+              <div className="mt-4 pt-2">
+                <Link
+                  href={`/statti/${article.slug}/`}
+                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#B84309] hover:text-[#EA580C]"
+                >
+                  <span>Читати матеріал</span>
+                  <ArrowRightIcon size={14} />
+                </Link>
+              </div>
+            </article>
           ))}
         </div>
       </section>
 
-      {/* 9. Часті питання (5 питань + посилання на повний список) */}
-      <section aria-labelledby="faq-preview-heading" className="border-t border-[#e2dfd7] bg-white py-14 sm:py-16">
-        <div className="mx-auto max-w-4xl px-4 sm:px-6">
-          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-            <div>
-              <h2
-                id="faq-preview-heading"
-                className="text-2xl font-semibold tracking-tight text-[#141920] sm:text-3xl"
-              >
-                Питання, які ставлять найчастіше
-              </h2>
-              <p className="mt-2 text-base text-[#475261]">
-                Коротко про кількість модулів, спуски, перечіплювання причепа, живлення 12/24 В і роботу без зв’язку.
-              </p>
-            </div>
-            <Link
-              href="/pytannia/"
-              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#c2410c] hover:text-[#9a3412]"
-            >
-              <span>Усі 8 питань, включно з обмеженнями</span>
-              <ArrowRightIcon className="h-4 w-4 shrink-0" />
-            </Link>
-          </div>
-
-          <div className="mt-8">
-            <FaqList items={featuredFaq} headingLevel="h3" />
-          </div>
-        </div>
-      </section>
-
-      {/* 10. Контакти ще раз */}
-      <section aria-labelledby="contact-cta-heading" className="mx-auto max-w-6xl px-4 pt-14 sm:px-6">
-        <div className="rounded-2xl bg-[#11161d] p-7 text-white sm:p-10">
-          <div className="max-w-2xl">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#fb923c]">
-              Прямий зв’язок без форм і кол-центрів
+      {/* ================= DIRECT CONTACT CTA ================= */}
+      <section aria-labelledby="cta-heading" className="mx-auto max-w-6xl px-4 pt-8 sm:px-6 lg:px-8">
+        <div className="surface-obsidian rounded-[24px] p-7 text-white sm:p-10">
+          <div className="max-w-3xl">
+            <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[#FB923C]">
+              Прямий контакт з інженерами TechBIT • Львів
             </p>
-            <h2
-              id="contact-cta-heading"
-              className="mt-2 text-2xl font-semibold tracking-tight text-white sm:text-3xl"
-            >
-              Обговорити систему для вашого автопарку
+            <h2 id="cta-heading" className="mt-2 text-2xl font-semibold tracking-tight text-white sm:text-3xl">
+              Підберемо конфігурацію WheelGuard під ваш автопарк
             </h2>
-            <p className="mt-3 text-base leading-relaxed text-[#cbd5e1]">
-              Подзвоніть або напишіть у Viber чи Telegram. Відповідає <strong className="font-semibold text-white">{SITE_CONFIG.contact.personName.uk}</strong> ({SITE_CONFIG.city.uk}). Підкажемо по кількості модулів під ваші тягачі й причепи та назвемо вартість після розмови.
+            <p className="mt-3 text-sm leading-relaxed text-slate-300 sm:text-base">
+              Без форм очікування і менеджерів кол-центру: зв’яжіться напряму з {CONTACTS.contactPersonUk}. Підкажіть кількість тягачів, причепів і схему осей — підготуємо специфікацію та прорахунок вартості за запитом.
             </p>
           </div>
-
-          <div className="mt-7">
-            <ContactActions locale="uk" placement="home_bottom" tone="dark" showPhoneNumber />
+          <div className="mt-6">
+            <ContactActions locale="uk" dark />
           </div>
         </div>
       </section>

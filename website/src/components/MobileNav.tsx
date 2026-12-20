@@ -1,50 +1,150 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { CloseIcon, MenuIcon, PhoneIcon } from './Icons';
-import { SITE_CONFIG, type Locale } from '@/lib/site-config';
-
-export interface NavItem {
-  label: string;
-  href: string;
-}
+import {
+  BRAND,
+  CONTACTS,
+  getLocaleSwitchHref,
+  type Locale,
+  type NavItem,
+} from '@/lib/site-config';
+import { BrandMark, CloseIcon, MenuIcon, PhoneIcon, TelegramIcon } from './Icons';
 
 interface MobileNavProps {
   locale: Locale;
-  items: NavItem[];
-  switchLocaleHref: string;
-  switchLocaleLabel: string;
+  items: readonly NavItem[];
 }
 
-export function MobileNav({
-  locale,
-  items,
-  switchLocaleHref,
-  switchLocaleLabel,
-}: MobileNavProps) {
+export function MobileNav({ locale, items }: MobileNavProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const pathname = usePathname();
+  const [mounted, setMounted] = useState(false);
+  const pathname = usePathname() || '/';
+  const switchHref = getLocaleSwitchHref(pathname, locale);
 
-  // Закриваємо меню після фактичної зміни маршруту, щоб не розмонтувати <Link> під час кліку.
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  // Close drawer cleanly after route change completes so <Link> never unmounts mid-click
   useEffect(() => {
     setIsOpen(false);
   }, [pathname]);
 
-  const homeItem: NavItem = {
-    label: locale === 'uk' ? 'Головна' : 'Home',
-    href: locale === 'uk' ? '/' : '/en/',
-  };
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsOpen(false);
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isOpen]);
 
-  const allItems = [homeItem, ...items];
+  const drawer =
+    isOpen && mounted
+      ? createPortal(
+          <div
+            id="mobile-nav-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label={locale === 'uk' ? 'Мобільна навігація' : 'Mobile navigation'}
+            className="fixed inset-0 z-[100] flex h-[100dvh] w-screen flex-col bg-[#F7F8FA] overscroll-contain lg:hidden"
+          >
+            <div className="flex h-16 shrink-0 items-center justify-between border-b border-[#11161C]/10 bg-white px-4">
+              <Link
+                href={locale === 'uk' ? '/' : '/en/'}
+                className="inline-flex items-center gap-2.5 text-base font-semibold tracking-tight text-[#11161C]"
+              >
+                <BrandMark className="h-7 w-7" />
+                <span>{BRAND.productName}</span>
+              </Link>
+              <button
+                type="button"
+                onClick={() => setIsOpen(false)}
+                aria-label={locale === 'uk' ? 'Закрити меню' : 'Close menu'}
+                className="pressable inline-flex h-12 w-12 items-center justify-center rounded-xl text-[#11161C] ring-1 ring-[#11161C]/12"
+              >
+                <CloseIcon size={20} />
+              </button>
+            </div>
 
-  function isCurrent(href: string) {
-    if (!pathname) return false;
-    const normalizedPath = pathname.endsWith('/') ? pathname : `${pathname}/`;
-    const normalizedHref = href.endsWith('/') ? href : `${href}/`;
-    return normalizedPath === normalizedHref;
-  }
+            <nav
+              aria-label={locale === 'uk' ? 'Основне меню' : 'Main navigation'}
+              className="flex-1 overflow-y-auto overscroll-contain px-4 py-5"
+            >
+              <ul className="space-y-1.5">
+                <li>
+                  <Link
+                    href={locale === 'uk' ? '/' : '/en/'}
+                    className={`pressable flex min-h-12 items-center rounded-xl px-4 text-base font-semibold ${
+                      pathname === (locale === 'uk' ? '/' : '/en/')
+                        ? 'bg-[#11161C] text-white'
+                        : 'bg-white text-[#11161C] ring-1 ring-[#11161C]/8'
+                    }`}
+                  >
+                    {locale === 'uk' ? 'Головна' : 'Home'}
+                  </Link>
+                </li>
+                {items.map((item) => {
+                  const active =
+                    pathname === item.href ||
+                    (item.href !== '/' && item.href !== '/en/' && pathname.startsWith(item.href));
+                  return (
+                    <li key={item.href}>
+                      <Link
+                        href={item.href}
+                        className={`pressable flex min-h-12 items-center rounded-xl px-4 text-base font-semibold ${
+                          active
+                            ? 'bg-[#11161C] text-white'
+                            : 'bg-white text-[#11161C] ring-1 ring-[#11161C]/8'
+                        }`}
+                      >
+                        {item.label}
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+
+              <div className="mt-6 space-y-2.5 border-t border-[#11161C]/10 pt-5">
+                <a
+                  href={CONTACTS.phoneHref}
+                  className="pressable flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#EA580C] ps-3.5 pe-4 text-sm font-semibold text-white"
+                >
+                  <PhoneIcon size={16} />
+                  <span className="tabular-nums">{CONTACTS.phoneDisplay}</span>
+                </a>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <a
+                    href={CONTACTS.telegramHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="pressable flex min-h-12 items-center justify-center gap-2 rounded-xl bg-white ps-3.5 pe-4 text-sm font-semibold text-[#11161C] ring-1 ring-[#11161C]/12"
+                  >
+                    <TelegramIcon size={16} />
+                    <span>Telegram</span>
+                  </a>
+                  <Link
+                    href={switchHref}
+                    hrefLang={locale === 'uk' ? 'en' : 'uk'}
+                    className="pressable flex min-h-12 items-center justify-center rounded-xl bg-white px-4 text-sm font-semibold text-[#11161C] ring-1 ring-[#11161C]/12"
+                  >
+                    {locale === 'uk' ? 'English (EN)' : 'Українська (UA)'}
+                  </Link>
+                </div>
+              </div>
+            </nav>
+          </div>,
+          document.body
+        )
+      : null;
 
   return (
     <div className="lg:hidden">
@@ -52,71 +152,21 @@ export function MobileNav({
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
         aria-expanded={isOpen}
-        aria-controls="mobile-site-nav"
+        aria-controls="mobile-nav-drawer"
         aria-label={
-          isOpen
-            ? locale === 'uk'
-              ? 'Закрити меню'
-              : 'Close menu'
-            : locale === 'uk'
-              ? 'Відкрити меню'
-              : 'Open menu'
+          locale === 'uk'
+            ? isOpen
+              ? 'Закрити меню навігації'
+              : 'Відкрити меню навігації'
+            : isOpen
+              ? 'Close navigation menu'
+              : 'Open navigation menu'
         }
-        className="btn-press inline-flex h-11 w-11 items-center justify-center rounded-lg border border-[#d6d2c8] bg-white text-[#141920] hover:bg-[#f0eee8]"
+        className="pressable inline-flex h-12 w-12 items-center justify-center rounded-xl text-[#11161C] ring-1 ring-[#11161C]/12 hover:bg-[#11161C]/5"
       >
-        {isOpen ? <CloseIcon className="h-5 w-5" /> : <MenuIcon className="h-5 w-5" />}
+        {isOpen ? <CloseIcon size={20} /> : <MenuIcon size={20} />}
       </button>
-
-      {isOpen && (
-        <div
-          id="mobile-site-nav"
-          className="drawer-scroll absolute inset-x-0 top-full z-50 max-h-[calc(100vh-4.5rem)] overflow-y-auto border-b border-[#e2dfd7] bg-[#f8f7f4] px-4 pb-6 pt-4 shadow-lg"
-        >
-          <ul className="flex flex-col gap-1">
-            {allItems.map((item) => {
-              const active = isCurrent(item.href);
-              return (
-                <li key={item.href}>
-                  <Link
-                    href={item.href}
-                    aria-current={active ? 'page' : undefined}
-                    onClick={() => {
-                      if (active) setIsOpen(false);
-                    }}
-                    className={`flex min-h-[44px] items-center rounded-lg px-3 py-2 text-base font-semibold transition-colors duration-150 ${
-                      active
-                        ? 'bg-[#fff2eb] text-[#9a3412]'
-                        : 'text-[#141920] hover:bg-[#ece9e1]'
-                    }`}
-                  >
-                    {item.label}
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-
-          <div className="mt-4 flex flex-col gap-3 border-t border-[#e2dfd7] pt-4">
-            <a
-              href={SITE_CONFIG.contact.phoneHref}
-              className="btn-press inline-flex min-h-[46px] items-center justify-center gap-2 rounded-lg bg-[#c2410c] px-4 py-2.5 text-[15px] font-semibold text-white hover:bg-[#9a3412]"
-            >
-              <PhoneIcon className="h-[18px] w-[18px]" />
-              <span>
-                {locale === 'uk' ? 'Подзвонити' : 'Call'}: {SITE_CONFIG.contact.phoneDisplay}
-              </span>
-            </a>
-
-            <Link
-              href={switchLocaleHref}
-              hrefLang={locale === 'uk' ? 'en' : 'uk'}
-              className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-[#c8c3b8] bg-white px-4 py-2 text-sm font-semibold text-[#141920] hover:bg-[#f0eee8]"
-            >
-              {switchLocaleLabel}
-            </Link>
-          </div>
-        </div>
-      )}
+      {drawer}
     </div>
   );
 }
