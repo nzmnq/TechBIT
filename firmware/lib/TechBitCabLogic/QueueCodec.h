@@ -1,0 +1,101 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+namespace techbit {
+namespace cab {
+
+enum IngestRecType : uint8_t {
+    REC_STATE           = 0,
+    REC_ALARM           = 1,
+    REC_MODULE_LOST     = 2,
+    REC_TRAILER_CHANGED = 3,
+    REC_MOVING_WITH_RED = 4,
+    REC_BOOT            = 5
+};
+
+static constexpr uint8_t REC_FLAG_UNBOUND        = 0x01;
+static constexpr uint8_t REC_FLAG_GNSS_VALID     = 0x02;
+static constexpr uint8_t REC_FLAG_TRACTOR_ONLINE = 0x04;
+static constexpr uint8_t REC_FLAG_TRAILER_ONLINE = 0x08;
+static constexpr uint8_t REC_FLAG_LOW_VBUS       = 0x10;
+
+static constexpr uint8_t kIngestMagic0 = 'T';
+static constexpr uint8_t kIngestMagic1 = 'R';
+static constexpr uint8_t kIngestVer    = 1U;
+
+#pragma pack(push, 1)
+struct IngestWheelBin {
+    int16_t  tempDeciC;    // Signed 0.1 C
+    uint16_t vibRmsX100;   // 0.01 mm/s
+    uint8_t  vibLevel;     // 0=normal, 1=elevated, 2=high
+    uint8_t  sev;          // 0=green, 1=yellow, 2=red, 3=stale, 4=no_data, 5=sensor_open
+    uint8_t  slotMeta;     // bit7: 0=T/1=P, bits4..6: axleNum(1..4), bit0: 0=L/1=R, 0xFF=unused
+    uint8_t  flags;        // WHL_FLAG_*
+};
+
+// Fixed 128-byte binary record for LittleFS ring files (`state.bin` & `alarm.bin`, spec 9.2)
+struct IngestRecordBin {
+    uint8_t        magic0;            // 'T'
+    uint8_t        magic1;            // 'R'
+    uint8_t        version;           // 1
+    uint8_t        type;              // IngestRecType
+    uint32_t       bootCount;         // NVS boot counter
+    uint32_t       recSeq;            // Monotonic sequence since boot
+    uint32_t       utcSec;            // UTC epoch seconds (0 if unknown)
+    int32_t        latE6;             // Latitude * 1e6
+    int32_t        lonE6;             // Longitude * 1e6
+    uint16_t       speedKmhX10;       // Speed * 10 (0xFFFF = unknown)
+    uint16_t       vbusMv;            // USB input voltage (mV)
+    int8_t         tractorRssi;       // dBm
+    int8_t         trailerRssi;       // dBm
+    uint8_t        flags;             // REC_FLAG_*
+    uint8_t        reasonCode;        // blelr2::ReasonCode
+    char           tractorAsset[8];   // e.g. "TR_001"
+    char           trailerAsset[8];   // e.g. "TL_042"
+    IngestWheelBin wheels[8];         // Up to 8 sensed wheels (4 tractor + 4 trailer)
+    char           alarmWheelCode[6]; // e.g. "P3-L"
+    uint16_t       alarmId;           // Active alarmId
+    uint8_t        fwMajor;
+    uint8_t        fwMinor;
+    uint8_t        fwPatch;
+    uint8_t        reserved[3];
+    uint16_t       crc16;             // CRC-16/CCITT-FALSE over preceding 126 bytes
+};
+#pragma pack(pop)
+
+static_assert(sizeof(IngestWheelBin) == 8U, "IngestWheelBin must be 8 bytes");
+static_assert(sizeof(IngestRecordBin) == 128U, "IngestRecordBin must be exactly 128 bytes (spec 9.2)");
+
+inline uint8_t packSlotMeta(bool isTrailer, uint8_t axleNum, bool isRight) {
+    return static_cast<uint8_t>((isTrailer ? 0x80U : 0x00U) |
+                                ((axleNum & 0x07U) << 4) |
+                                (isRight ? 0x01U : 0x00U));
+}
+
+void formatSlotMetaCode(uint8_t slotMeta, char out[8]);
+const char* recordTypeName(uint8_t type);
+void formatRecordId(uint32_t bootCount, uint32_t recSeq, char out[24]);
+
+// Seals header + CRC-16 in place.
+void finalizeIngestRecord(IngestRecordBin& rec);
+
+// Validates magic, version, and CRC-16. Returns false on corrupt/erased slot.
+bool decodeIngestRecord(const uint8_t* raw, size_t len, IngestRecordBin& out);
+
+// Serializes 1..N records into exact spec 9.3 JSON envelope:
+// {"v":1,"dev":"CAB_A1B2C3","fw":"3.0.0","recs":[...]}
+// Returns written length (excluding null terminator), or 0 on buffer overflow.
+size_t formatIngestBatchJson(const char* devId,
+                             const char* fwVer,
+                             const IngestRecordBin* recs,
+                             size_t count,
+                             char* outBuf,
+                             size_t outCap);
+
+// Returns true iff server response JSON contains `"ack":[... "<recId>" ...]` (spec 9.1).
+bool parseIngestAckContainsId(const char* respJson, const char* recId);
+
+} // namespace cab
+} // namespace techbit

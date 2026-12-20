@@ -1,0 +1,1178 @@
+#include "CabState.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+namespace techbit {
+namespace cab {
+
+namespace {
+
+static constexpr uint8_t kMainMenuCount    = 7U; // Причіп, Тема, Яскр.дня, Яскр.ночі, Анімації, Про прилад, Сервіс
+static constexpr uint8_t kServiceMenuCount = 6U; // Тягач, Осі причепа, Сигнал, Модем і GNSS, Вібрація, Самоперевірка
+static constexpr uint32_t kSelftestDurMs   = 4000U;
+
+void initDefaultUnit(UnitTelemetryState& u, bool isTrailer) {
+    std::memset(&u, 0, sizeof(u));
+    u.link           = MOD_LINK_NONE;
+    u.axleTotalCount = isTrailer ? 3U : 2U;
+    u.axle1Num       = 1U;
+    u.axle2Num       = isTrailer ? 3U : 2U;
+    std::snprintf(u.alarmWheelCode, sizeof(u.alarmWheelCode), "OK");
+}
+
+bool parseWheelCodeParts(const char* code, bool& isTrailer, uint8_t& axleNum, bool& isRight) {
+    if (!code || std::strlen(code) < 4U) return false;
+    if (code[0] == 'T') isTrailer = false;
+    else if (code[0] == 'P') isTrailer = true;
+    else return false;
+    if (code[1] < '1' || code[1] > '4') return false;
+    axleNum = static_cast<uint8_t>(code[1] - '0');
+    if (code[2] != '-') return false;
+    if (code[3] == 'L') isRight = false;
+    else if (code[3] == 'R') isRight = true;
+    else return false;
+    return true;
+}
+
+} // namespace
+
+CabState::CabState() {
+    init(0U, 1U, "3.0.0");
+}
+
+void CabState::init(uint32_t cabId24, uint32_t bootCount, const char* fwVersion) {
+    cabId24_   = cabId24 & 0xFFFFFFU;
+    bootCount_ = (bootCount > 0U) ? bootCount : 1U;
+    recSeq_    = 0U;
+    std::snprintf(devId_, sizeof(devId_), "CAB_%06X", static_cast<unsigned>(cabId24_));
+    std::snprintf(fwVersion_, sizeof(fwVersion_), "%.15s", fwVersion ? fwVersion : "3.0.0");
+
+    demoMode_       = false;
+    fleetKeySet_    = false;
+    std::snprintf(fleetKeyFp_, sizeof(fleetKeyFp_), "NONE");
+
+    pairing_.reset();
+
+    settings_.themeMode          = THEME_AUTO;
+    settings_.dayBrightnessPct   = 100U;
+    settings_.nightBrightnessPct = 25U;
+    settings_.animationsEnabled  = true;
+    settings_.lastResolvedDay    = true;
+
+    vibWarnMmS_ = kDefaultVibWarnRmsMmS;
+    vibCritMmS_ = kDefaultVibCritRmsMmS;
+
+    initDefaultUnit(tractor_, false);
+    initDefaultUnit(trailer_, true);
+    std::memset(tractorRawWheels_, 0, sizeof(tractorRawWheels_));
+    std::memset(trailerRawWheels_, 0, sizeof(trailerRawWheels_));
+
+    gnss_               = GnssTelemetry{};
+    gnss_.speedKmhX10   = blelr2::kSpeedUnknown;
+    modem_              = ModemStatusInfo{};
+    vbusVolts_          = 5.0f;
+    lowVbusWarn_        = false;
+    lowVbusSinceMs_     = 0U;
+    modemOffLowVbus_    = false;
+    cutoffVbusSinceMs_  = 0U;
+
+    screen_             = SCR_UNCONFIGURED;
+    isDayTheme_         = true;
+    parkedScreenOff_    = false;
+    lowSpeedSinceMs_    = 0U;
+    lowSpeedTracking_   = false;
+    selectedWheelIdx_   = -1;
+    selectionPinned_    = false;
+    selectionLastTouchMs_ = 0U;
+    redBannerMode_      = false;
+    redBannerTouchMs_   = 0U;
+    menuCursor_         = 0U;
+    subMenuCursor_      = 0U;
+    rehookChoiceYes_    = true;
+    selftestStartMs_    = 0U;
+
+    highestSev_         = rules::SEV_GREEN;
+    alarmIsTrailer_     = false;
+    alarmAxleNum_       = 1U;
+    alarmIsRight_       = false;
+    std::snprintf(alarmWheelCode_, sizeof(alarmWheelCode_), "OK");
+    alarmReasonCode_    = blelr2::REASON_NORMAL;
+    alarmId_            = 0U;
+    alarmTempC_         = 0.0f;
+    alarmDeltaC_        = 0.0f;
+    alarmVibRmsMmS_     = 0.0f;
+
+    redActive_          = false;
+    redAcked_           = false;
+    ackedRedWheel_[0]   = '\0';
+    ackedRedAlarmId_    = 0U;
+    stoppedDuringRed_   = false;
+    redStopSinceMs_     = 0U;
+    lastRedReminderMs_  = 0U;
+    yellowWasActive_    = false;
+    lastYellowAlarmId_  = 0U;
+
+    buzzerPattern_      = BUZ_OFF;
+    buzzerTriggerSeq_   = 0U;
+
+    immediateCabTx_     = false;
+    settingsDirty_      = false;
+    pairingDirty_       = false;
+    selftestRequested_  = false;
+    lastStateRecordMs_  = 0U;
+    lastUpdateMs_       = 0U;
+
+    pendingHead_        = 0U;
+    pendingCount_       = 0U;
+
+    rebuildWheelGrid();
+}
+
+void CabState::setFleetKeyStatus(bool isSet, const char* fp4) {
+    fleetKeySet_ = isSet;
+    if (isSet && fp4 && fp4[0] != '\0') {
+        std::snprintf(fleetKeyFp_, sizeof(fleetKeyFp_), "%.4s", fp4);
+    } else {
+        std::snprintf(fleetKeyFp_, sizeof(fleetKeyFp_), "NONE");
+    }
+}
+
+void CabState::setDemoMode(bool enabled) {
+    demoMode_ = enabled;
+}
+
+void CabState::setPairedTractor(uint32_t moduleId24, const char* assetId) {
+    pairing_.setPairedTractor(moduleId24, assetId);
+    initDefaultUnit(tractor_, false);
+    tractor_.moduleId24 = pairing_.pairedTractorId();
+    std::snprintf(tractor_.assetId, sizeof(tractor_.assetId), "%.7s", pairing_.pairedTractorAsset());
+    std::memset(tractorRawWheels_, 0, sizeof(tractorRawWheels_));
+    if (pairing_.isTractorBound() && screen_ == SCR_UNCONFIGURED) {
+        screen_ = SCR_MAIN;
+    } else if (!pairing_.isTractorBound()) {
+        screen_ = SCR_UNCONFIGURED;
+    }
+    rebuildWheelGrid();
+}
+
+void CabState::setPairedTrailer(uint32_t moduleId24, const char* assetId) {
+    pairing_.setPairedTrailer(moduleId24, assetId);
+    initDefaultUnit(trailer_, true);
+    trailer_.moduleId24 = pairing_.pairedTrailerId();
+    std::snprintf(trailer_.assetId, sizeof(trailer_.assetId), "%.7s", pairing_.pairedTrailerAsset());
+    std::memset(trailerRawWheels_, 0, sizeof(trailerRawWheels_));
+    rebuildWheelGrid();
+}
+
+void CabState::setTrailerAxleLayout(uint8_t totalAxles, uint8_t ax1, uint8_t ax2) {
+    if (totalAxles < 1U || totalAxles > kMaxAxlesPerUnit) return;
+    if (ax1 < 1U || ax1 > totalAxles || ax2 > totalAxles) return;
+    trailer_.axleTotalCount = totalAxles;
+    trailer_.axle1Num       = ax1;
+    trailer_.axle2Num       = ax2;
+    rebuildWheelGrid();
+}
+
+void CabState::setSettings(const CabSettings& s) {
+    settings_ = s;
+    if (settings_.dayBrightnessPct < 20U) settings_.dayBrightnessPct = 20U;
+    if (settings_.dayBrightnessPct > 100U) settings_.dayBrightnessPct = 100U;
+    if (settings_.nightBrightnessPct < 5U) settings_.nightBrightnessPct = 5U;
+    if (settings_.nightBrightnessPct > 60U) settings_.nightBrightnessPct = 60U;
+}
+
+void CabState::setVibThresholds(float warnMmS, float critMmS) {
+    if (warnMmS > 0.1f) vibWarnMmS_ = warnMmS;
+    if (critMmS > vibWarnMmS_) vibCritMmS_ = critMmS;
+}
+
+uint8_t CabState::classifyVibLevel(float rmsMmS) const {
+    if (rmsMmS >= vibCritMmS_) return 2U;
+    if (rmsMmS >= vibWarnMmS_) return 1U;
+    return 0U;
+}
+
+void CabState::emitBuzzer(BuzzerPattern pat) {
+    buzzerPattern_ = pat;
+    if (pat != BUZ_OFF) {
+        ++buzzerTriggerSeq_;
+    }
+}
+
+void CabState::onModulePacket(const blelr2::PacketHeaderV3& hdr,
+                              const blelr2::ModulePayloadV3& body,
+                              int8_t rssi,
+                              uint32_t nowMs) {
+    const uint32_t id = hdr.senderId24 & 0xFFFFFFU;
+    pairing_.onModuleHeard(id, body, rssi, nowMs);
+
+    const bool isOurTractor = (id != 0U && id == pairing_.pairedTractorId());
+    const bool isOurTrailer = (id != 0U && id == pairing_.pairedTrailerId());
+
+    if (!isOurTractor && !isOurTrailer) {
+        // Spec 5.2: Never show unbound module alarm to driver; forward to server flagged `unbound`
+        if (body.driverSeverity >= rules::SEV_YELLOW && !demoMode_) {
+            pushRecord(REC_ALARM, true, nowMs, body.wheelCode, body.reasonCode, body.alarmId);
+        }
+        return;
+    }
+
+    UnitTelemetryState& u = isOurTractor ? tractor_ : trailer_;
+    blelr2::WheelCompactV2* rawW = isOurTractor ? tractorRawWheels_ : trailerRawWheels_;
+
+    const uint8_t prevSev = u.driverSeverity;
+    const uint16_t prevAlarmId = u.alarmId;
+
+    u.moduleId24     = id;
+    std::snprintf(u.assetId, sizeof(u.assetId), "%.7s", body.assetId);
+    u.link           = MOD_LINK_OK;
+    u.everHeard      = true;
+    u.lastRxMs       = nowMs;
+    u.lastBootCount  = hdr.bootCount;
+    u.lastSeq        = hdr.seq;
+    u.rssi           = rssi;
+    u.vinVolts       = static_cast<float>(body.vinDeciV) * 0.1f;
+    u.moduleFlags    = body.moduleFlags;
+    if (body.axleTotalCount >= 1U && body.axleTotalCount <= kMaxAxlesPerUnit) {
+        u.axleTotalCount = body.axleTotalCount;
+        u.axle1Num       = (body.axle1Num >= 1U && body.axle1Num <= body.axleTotalCount) ? body.axle1Num : 1U;
+        u.axle2Num       = (body.axle2Num <= body.axleTotalCount) ? body.axle2Num : 0U;
+    }
+    u.driverSeverity = body.driverSeverity;
+    u.alarmId        = body.alarmId;
+    u.reasonCode     = body.reasonCode;
+    std::snprintf(u.alarmWheelCode, sizeof(u.alarmWheelCode), "%.7s", body.wheelCode);
+    u.lostReported   = false;
+
+    for (int i = 0; i < 4; ++i) {
+        rawW[i] = body.wheels[i];
+    }
+
+    // Spec 5.3: Trigger immediate CAB broadcast when a module escalates severity so ACK reaches it fast
+    if (body.driverSeverity > prevSev ||
+        (body.driverSeverity >= rules::SEV_YELLOW && body.alarmId != 0U && body.alarmId != prevAlarmId)) {
+        immediateCabTx_ = true;
+        if (!demoMode_) {
+            pushRecord(REC_ALARM, false, nowMs, body.wheelCode, body.reasonCode, body.alarmId);
+        }
+    }
+
+    rebuildWheelGrid();
+    evaluateAlarmsAndBuzzer(nowMs);
+}
+
+void CabState::onGnssUpdate(const GnssTelemetry& gnss, uint32_t nowMs) {
+    gnss_ = gnss;
+    gnss_.lastUpdateMs = nowMs;
+}
+
+void CabState::onModemStatus(const ModemStatusInfo& status) {
+    modem_ = status;
+}
+
+void CabState::onVbusSample(float vbusVolts, bool modemActive, uint32_t nowMs) {
+    vbusVolts_ = vbusVolts;
+
+    // Spec 6.5: < 4.6 V for 2 s while modem active -> weak charger warning
+    if (modemActive && vbusVolts < 4.6f) {
+        if (lowVbusSinceMs_ == 0U) lowVbusSinceMs_ = nowMs;
+        if (nowMs - lowVbusSinceMs_ >= kLowVbusConfirmMs) {
+            lowVbusWarn_ = true;
+        }
+    } else if (vbusVolts >= 4.7f) {
+        lowVbusSinceMs_ = 0U;
+        lowVbusWarn_    = false;
+    }
+
+    // Spec 6.5: < 4.3 V -> power down modem, keep screen & BLE running
+    if (vbusVolts < 4.3f) {
+        if (cutoffVbusSinceMs_ == 0U) cutoffVbusSinceMs_ = nowMs;
+        if (nowMs - cutoffVbusSinceMs_ >= kCutoffVbusConfirmMs) {
+            modemOffLowVbus_ = true;
+            lowVbusWarn_     = true;
+        }
+    } else if (vbusVolts >= 4.7f) {
+        cutoffVbusSinceMs_ = 0U;
+        modemOffLowVbus_   = false;
+    }
+}
+
+uint16_t CabState::computeEffectiveSpeedX10(uint32_t nowMs) const {
+    const bool gnssFresh = (gnss_.quality >= 1U) &&
+                           (gnss_.speedKmhX10 != blelr2::kSpeedUnknown) &&
+                           (nowMs - gnss_.lastUpdateMs <= 10000U);
+    if (gnssFresh) {
+        return gnss_.speedKmhX10;
+    }
+    // Spec 6.3 rule 5: without GNSS, tractor module's moving flag substitutes (>10 km/h vs 0)
+    if (tractor_.link == MOD_LINK_OK || tractor_.link == MOD_LINK_STALE) {
+        for (int i = 0; i < 4; ++i) {
+            if ((tractorRawWheels_[i].wheelFlags & blelr2::WHL_FLAG_MOVING) != 0U) {
+                return 150U; // 15.0 km/h proxy (> 10 km/h)
+            }
+        }
+    }
+    return 0U;
+}
+
+bool CabState::anyPairedModuleMoving() const {
+    auto checkUnit = [](const UnitTelemetryState& u, const blelr2::WheelCompactV2 raw[4]) {
+        if (u.moduleId24 == 0U || (u.link != MOD_LINK_OK && u.link != MOD_LINK_STALE)) return false;
+        for (int i = 0; i < 4; ++i) {
+            if ((raw[i].wheelFlags & blelr2::WHL_FLAG_MOVING) != 0U) return true;
+        }
+        return false;
+    };
+    return checkUnit(tractor_, tractorRawWheels_) || checkUnit(trailer_, trailerRawWheels_);
+}
+
+void CabState::rebuildWheelGrid() {
+    std::memset(wheels_, 0, sizeof(wheels_));
+
+    auto fillUnit = [&](const UnitTelemetryState& u,
+                        const blelr2::WheelCompactV2 raw[4],
+                        bool isTrailer,
+                        int baseIdx) {
+        const bool unitConfigured = (u.moduleId24 != 0U);
+        const uint8_t totAx = unitConfigured ? std::min<uint8_t>(u.axleTotalCount, kMaxAxlesPerUnit) : 0U;
+
+        for (uint8_t ax = 1U; ax <= totAx; ++ax) {
+            const int idxL = baseIdx + static_cast<int>(ax - 1U) * 2;
+            const int idxR = idxL + 1;
+            const bool isCh1 = (ax == u.axle1Num);
+            const bool isCh2 = (u.axle2Num > 0U && ax == u.axle2Num);
+            const bool hasSensor = isCh1 || isCh2;
+
+            for (int side = 0; side < 2; ++side) {
+                WheelUiInfo& w = wheels_[side == 0 ? idxL : idxR];
+                w.exists    = true;
+                w.hasSensor = hasSensor;
+                w.isTrailer = isTrailer;
+                w.axleNum   = ax;
+                w.isRight   = (side == 1);
+                std::snprintf(w.code, sizeof(w.code), "%c%u-%c",
+                              isTrailer ? 'P' : 'T',
+                              static_cast<unsigned>(ax),
+                              w.isRight ? 'R' : 'L');
+
+                if (!hasSensor) {
+                    w.visual = WHL_NO_SENSOR;
+                    continue;
+                }
+
+                if (!u.everHeard || u.link == MOD_LINK_NONE || u.link == MOD_LINK_LOST) {
+                    w.visual = WHL_NO_DATA;
+                    continue;
+                }
+
+                const int rawIdx = (isCh1 ? 0 : 2) + side;
+                const blelr2::WheelCompactV2& rw = raw[rawIdx];
+                w.tempC        = static_cast<float>(rw.tempDeciC) * 0.1f;
+                w.vibRmsMmS    = static_cast<float>(rw.vibRmsX100) * 0.01f;
+                w.vibLevel     = classifyVibLevel(w.vibRmsMmS);
+                w.kurtosis     = static_cast<float>(rw.kurtX10) * 0.1f;
+                w.hfPct        = rw.hfPct;
+                w.domFreqHz    = rw.domFreqHz;
+                w.tempOpen     = (rw.wheelFlags & blelr2::WHL_FLAG_TEMP_OPEN) != 0U;
+                w.moving       = (rw.wheelFlags & blelr2::WHL_FLAG_MOVING) != 0U;
+                w.silentSensor = (rw.wheelFlags & blelr2::WHL_FLAG_SILENT) != 0U;
+
+                const bool isHot = (rw.wheelFlags & blelr2::WHL_FLAG_ALARM_HOT) != 0U;
+                if (isHot && u.driverSeverity == rules::SEV_RED) {
+                    w.severity = rules::SEV_RED;
+                } else if (isHot && u.driverSeverity >= rules::SEV_YELLOW) {
+                    w.severity = rules::SEV_YELLOW;
+                } else {
+                    w.severity = rules::SEV_GREEN;
+                }
+
+                if (u.link == MOD_LINK_STALE) {
+                    w.visual = WHL_STALE;
+                } else if (w.tempOpen) {
+                    w.visual = WHL_SENSOR_OPEN;
+                } else if (w.severity == rules::SEV_RED) {
+                    w.visual = WHL_DANGER;
+                } else if (w.severity == rules::SEV_YELLOW) {
+                    w.visual = WHL_WARN;
+                } else {
+                    w.visual = WHL_OK;
+                }
+            }
+
+            // Compute L-vs-R delta temperature for sensed live axles
+            if (hasSensor && (u.link == MOD_LINK_OK || u.link == MOD_LINK_STALE)) {
+                WheelUiInfo& wl = wheels_[idxL];
+                WheelUiInfo& wr = wheels_[idxR];
+                if (!wl.tempOpen && !wr.tempOpen) {
+                    wl.deltaAxleC = wl.tempC - wr.tempC;
+                    wr.deltaAxleC = wr.tempC - wl.tempC;
+                    wl.deltaValid = true;
+                    wr.deltaValid = true;
+                }
+            }
+        }
+    };
+
+    fillUnit(tractor_, tractorRawWheels_, false, 0);
+    fillUnit(trailer_, trailerRawWheels_, true, kMaxWheelsPerUnit);
+}
+
+void CabState::updateModuleSilence(UnitTelemetryState& u, bool isTrailer, uint32_t nowMs) {
+    if (u.moduleId24 == 0U || !u.everHeard) {
+        u.link = MOD_LINK_NONE;
+        return;
+    }
+    if (nowMs < u.lastRxMs) {
+        return; // Defensive guard against non-monotonic simulation timestamp
+    }
+
+    const uint32_t age = nowMs - u.lastRxMs;
+    if (age >= kModuleLostMs) {
+        u.link = MOD_LINK_LOST;
+        if (!u.lostReported) {
+            u.lostReported = true;
+            if (!parkedScreenOff_) {
+                emitBuzzer(BUZ_MODULE_LOST);
+            }
+            if (!demoMode_) {
+                pushRecord(REC_MODULE_LOST, false, nowMs, isTrailer ? "P0" : "T0",
+                           blelr2::REASON_NORMAL, 0U);
+            }
+        }
+    } else if (age >= kModuleStaleMs) {
+        u.link = MOD_LINK_STALE;
+    } else {
+        u.link = MOD_LINK_OK;
+    }
+}
+
+void CabState::evaluateAlarmsAndBuzzer(uint32_t nowMs) {
+    // Pick highest-severity active unit (only OK or STALE units keep their alarm; LOST drops to NO_DATA)
+    const bool trValid = (tractor_.link == MOD_LINK_OK || tractor_.link == MOD_LINK_STALE);
+    const bool tlValid = (trailer_.link == MOD_LINK_OK || trailer_.link == MOD_LINK_STALE);
+
+    const UnitTelemetryState* best = nullptr;
+    bool bestIsTrailer = false;
+
+    if (trValid && tractor_.driverSeverity >= rules::SEV_YELLOW) {
+        best = &tractor_;
+        bestIsTrailer = false;
+    }
+    if (tlValid && trailer_.driverSeverity >= rules::SEV_YELLOW) {
+        if (!best || trailer_.driverSeverity > best->driverSeverity) {
+            best = &trailer_;
+            bestIsTrailer = true;
+        }
+    }
+
+    if (!best) {
+        highestSev_       = rules::SEV_GREEN;
+        alarmReasonCode_  = blelr2::REASON_NORMAL;
+        alarmId_          = 0U;
+        std::snprintf(alarmWheelCode_, sizeof(alarmWheelCode_), "OK");
+        redActive_        = false;
+        redAcked_         = false;
+        ackedRedWheel_[0] = '\0';
+        ackedRedAlarmId_  = 0U;
+        stoppedDuringRed_ = false;
+        redStopSinceMs_   = 0U;
+        yellowWasActive_  = false;
+        redBannerMode_    = false;
+        if (buzzerPattern_ == BUZ_RED_CONTINUOUS || buzzerPattern_ == BUZ_RED_REMINDER) {
+            buzzerPattern_ = BUZ_OFF;
+        }
+        if (screen_ == SCR_RED_FULL) {
+            screen_ = pairing_.isTractorBound() ? SCR_MAIN : SCR_UNCONFIGURED;
+        }
+        return;
+    }
+
+    highestSev_      = best->driverSeverity;
+    alarmIsTrailer_  = bestIsTrailer;
+    alarmReasonCode_ = best->reasonCode;
+    alarmId_         = best->alarmId;
+    std::snprintf(alarmWheelCode_, sizeof(alarmWheelCode_), "%.7s", best->alarmWheelCode);
+
+    // Resolve alarm wheel coordinates & live values from wheel grid
+    bool parsedTl = bestIsTrailer;
+    uint8_t parsedAx = best->axle1Num;
+    bool parsedR = false;
+    parseWheelCodeParts(alarmWheelCode_, parsedTl, parsedAx, parsedR);
+    alarmIsTrailer_ = parsedTl;
+    alarmAxleNum_   = parsedAx;
+    alarmIsRight_   = parsedR;
+
+    const int wIdx = (parsedTl ? kMaxWheelsPerUnit : 0) +
+                     static_cast<int>(parsedAx > 0U ? parsedAx - 1U : 0U) * 2 +
+                     (parsedR ? 1 : 0);
+    if (wIdx >= 0 && wIdx < kMaxTotalWheels) {
+        alarmTempC_     = wheels_[wIdx].tempC;
+        alarmDeltaC_    = wheels_[wIdx].deltaValid ? std::fabs(wheels_[wIdx].deltaAxleC) : 0.0f;
+        alarmVibRmsMmS_ = wheels_[wIdx].vibRmsMmS;
+    }
+
+    const uint16_t speedX10 = computeEffectiveSpeedX10(nowMs);
+
+    if (highestSev_ == rules::SEV_RED) {
+        // Spec 6.4: Red alarm always wakes parked screen
+        parkedScreenOff_ = false;
+
+        // Spec 6.3 rule 2: New RED from another wheel (or first RED) sounds as fresh alarm
+        const bool isDifferentWheel = (std::strcmp(ackedRedWheel_, alarmWheelCode_) != 0);
+        const bool isNewRed = !redActive_ || (redAcked_ && isDifferentWheel);
+
+        if (isNewRed) {
+            redActive_        = true;
+            redAcked_         = false;
+            stoppedDuringRed_ = false;
+            redStopSinceMs_   = 0U;
+            lastRedReminderMs_ = nowMs;
+            redBannerMode_    = false;
+            screen_           = SCR_RED_FULL;
+            emitBuzzer(BUZ_RED_CONTINUOUS);
+        } else {
+            // Track stop (speed < 3 km/h for 30 s) and driving-again (> 10 km/h) per Spec 6.3 rules 3 & 4
+            if (speedX10 < kStoppedSpeedX10) {
+                if (redStopSinceMs_ == 0U) redStopSinceMs_ = nowMs;
+                if (nowMs - redStopSinceMs_ >= kRedStopConfirmMs) {
+                    stoppedDuringRed_ = true;
+                }
+            } else {
+                redStopSinceMs_ = 0U;
+                if (stoppedDuringRed_ && speedX10 > kMovingRedSpeedX10) {
+                    // Spec 6.3 rule 4: Drove off (>10 km/h) with active RED -> alarm as NEW + server event!
+                    stoppedDuringRed_ = false;
+                    redAcked_         = false;
+                    redBannerMode_    = false;
+                    screen_           = SCR_RED_FULL;
+                    lastRedReminderMs_ = nowMs;
+                    emitBuzzer(BUZ_RED_CONTINUOUS);
+                    if (!demoMode_) {
+                        pushRecord(REC_MOVING_WITH_RED, false, nowMs,
+                                   alarmWheelCode_, alarmReasonCode_, alarmId_);
+                    }
+                }
+            }
+
+            // Spec 6.3: Reminder 3 x 250 ms every 5 min after ack while moving (> 3 km/h)
+            if (redAcked_) {
+                if (!stoppedDuringRed_ && speedX10 > kStoppedSpeedX10) {
+                    if (nowMs - lastRedReminderMs_ >= kRedReminderPeriodMs) {
+                        lastRedReminderMs_ = nowMs;
+                        emitBuzzer(BUZ_RED_REMINDER);
+                    }
+                } else {
+                    lastRedReminderMs_ = nowMs;
+                }
+            } else {
+                buzzerPattern_ = BUZ_RED_CONTINUOUS;
+            }
+        }
+    } else if (highestSev_ == rules::SEV_YELLOW) {
+        if (redActive_) {
+            redActive_     = false;
+            redAcked_      = false;
+            redBannerMode_ = false;
+            if (buzzerPattern_ == BUZ_RED_CONTINUOUS || buzzerPattern_ == BUZ_RED_REMINDER) {
+                buzzerPattern_ = BUZ_OFF;
+            }
+            if (screen_ == SCR_RED_FULL) {
+                screen_ = pairing_.isTractorBound() ? SCR_MAIN : SCR_UNCONFIGURED;
+            }
+        }
+
+        const bool isNewYellow = !yellowWasActive_ || (alarmId_ != 0U && alarmId_ != lastYellowAlarmId_);
+        if (isNewYellow) {
+            yellowWasActive_   = true;
+            lastYellowAlarmId_ = alarmId_;
+            if (!parkedScreenOff_) {
+                emitBuzzer(BUZ_YELLOW_ONCE);
+            }
+        }
+    }
+}
+
+void CabState::evaluateParkingAndBacklight(uint32_t nowMs) {
+    const uint16_t speedX10 = computeEffectiveSpeedX10(nowMs);
+    const bool gnssFresh = (gnss_.quality >= 1U) && (gnss_.speedKmhX10 != blelr2::kSpeedUnknown) &&
+                           (nowMs - gnss_.lastUpdateMs <= 10000U);
+
+    // Spec 6.4: Speed > 5 km/h wakes screen
+    if (speedX10 > kWakeSpeedX10) {
+        parkedScreenOff_  = false;
+        lowSpeedTracking_ = false;
+        return;
+    }
+
+    const bool consideredStill = gnssFresh
+                                     ? (speedX10 < kStoppedSpeedX10)
+                                     : !anyPairedModuleMoving();
+
+    if (consideredStill && !redActive_) {
+        if (!lowSpeedTracking_) {
+            lowSpeedTracking_ = true;
+            lowSpeedSinceMs_  = nowMs;
+        } else if (nowMs - lowSpeedSinceMs_ >= kParkedTimeoutMs) {
+            parkedScreenOff_ = true;
+        }
+    } else {
+        lowSpeedTracking_ = false;
+        if (redActive_) {
+            parkedScreenOff_ = false;
+        }
+    }
+}
+
+void CabState::evaluateTheme(uint32_t nowMs) {
+    (void)nowMs;
+    if (settings_.themeMode == THEME_DAY) {
+        isDayTheme_ = true;
+        settings_.lastResolvedDay = true;
+    } else if (settings_.themeMode == THEME_NIGHT) {
+        isDayTheme_ = false;
+        settings_.lastResolvedDay = false;
+    } else {
+        // Spec 8.3: Never auto-switch Day/Night theme during active red alarm
+        if (redActive_) return;
+        isDayTheme_ = isDaytimeTheme(gnss_.utcSec, gnss_.latDeg, gnss_.lonDeg, settings_.lastResolvedDay);
+        settings_.lastResolvedDay = isDayTheme_;
+    }
+}
+
+bool CabState::wakeFromParkedIfNeeded(uint32_t nowMs) {
+    if (!parkedScreenOff_) return false;
+    // Spec 6.4: First input ONLY wakes screen and does nothing else
+    parkedScreenOff_  = false;
+    lowSpeedTracking_ = true;
+    lowSpeedSinceMs_  = nowMs;
+    return true;
+}
+
+int8_t CabState::nextTraversableWheel(int8_t currentIdx, int8_t dir) const {
+    const int step = (dir < 0) ? -1 : 1;
+    // If none selected yet, start at first valid sensed wheel (forward) or last (backward)
+    int start = (currentIdx < 0 || currentIdx >= kMaxTotalWheels)
+                    ? (step > 0 ? 0 : kMaxTotalWheels - 1)
+                    : (currentIdx + step + kMaxTotalWheels) % kMaxTotalWheels;
+
+    for (int i = 0; i < kMaxTotalWheels; ++i) {
+        const int idx = (start + i * step + kMaxTotalWheels * 2) % kMaxTotalWheels;
+        if (wheels_[idx].exists && wheels_[idx].hasSensor) {
+            return static_cast<int8_t>(idx);
+        }
+    }
+    return -1;
+}
+
+void CabState::onKnobRotate(int8_t steps, uint32_t nowMs) {
+    if (steps == 0) return;
+    if (wakeFromParkedIfNeeded(nowMs)) return;
+
+    const int8_t dir = (steps > 0) ? 1 : -1;
+
+    switch (screen_) {
+        case SCR_RED_FULL:
+            // Spec 7: Before ack, rotate does nothing; after ack, switches to schematic with red bar
+            if (redAcked_) {
+                redBannerMode_    = true;
+                redBannerTouchMs_ = nowMs;
+                screen_           = SCR_MAIN;
+                selectedWheelIdx_ = nextTraversableWheel(-1, dir);
+                selectionPinned_  = false;
+                selectionLastTouchMs_ = nowMs;
+            }
+            break;
+
+        case SCR_MAIN:
+            if (redBannerMode_) {
+                redBannerTouchMs_ = nowMs;
+            }
+            if (pairing_.rehookPrompt().active && selectedWheelIdx_ < 0 && highestSev_ < rules::SEV_YELLOW) {
+                rehookChoiceYes_ = !rehookChoiceYes_;
+                break;
+            }
+            {
+                const int count = (steps > 0) ? steps : -steps;
+                for (int i = 0; i < count; ++i) {
+                    selectedWheelIdx_ = nextTraversableWheel(selectedWheelIdx_, dir);
+                }
+                selectionPinned_      = false;
+                selectionLastTouchMs_ = nowMs;
+            }
+            break;
+
+        case SCR_MENU:
+            menuCursor_ = static_cast<uint8_t>((static_cast<int>(menuCursor_) + dir + kMainMenuCount) % kMainMenuCount);
+            break;
+
+        case SCR_SERVICE_MENU:
+            subMenuCursor_ = static_cast<uint8_t>((static_cast<int>(subMenuCursor_) + dir + kServiceMenuCount) % kServiceMenuCount);
+            break;
+
+        case SCR_MENU_TRAILER: {
+            HeardModuleInfo list[kMaxHeardModules];
+            const size_t n = pairing_.listHeardByRole(blelr2::ROLE_TRAILER, list, kMaxHeardModules, nowMs);
+            const int total = static_cast<int>(n) + 1; // +1 for "Без причепа"
+            subMenuCursor_ = static_cast<uint8_t>((static_cast<int>(subMenuCursor_) + dir + total) % total);
+            break;
+        }
+
+        case SCR_SVC_TRACTOR: {
+            HeardModuleInfo list[kMaxHeardModules];
+            const size_t n = pairing_.listHeardByRole(blelr2::ROLE_TRACTOR, list, kMaxHeardModules, nowMs);
+            if (n > 0U) {
+                subMenuCursor_ = static_cast<uint8_t>((static_cast<int>(subMenuCursor_) + dir + static_cast<int>(n)) % static_cast<int>(n));
+            }
+            break;
+        }
+
+        default:
+            break;
+    }
+}
+
+void CabState::onKnobPress(uint32_t nowMs) {
+    if (wakeFromParkedIfNeeded(nowMs)) return;
+
+    switch (screen_) {
+        case SCR_UNCONFIGURED:
+            screen_        = SCR_SERVICE_MENU;
+            subMenuCursor_ = 0U;
+            break;
+
+        case SCR_RED_FULL:
+            // Spec 6.3 rule 1: "почув" silences continuous buzzer, stays on red screen
+            if (!redAcked_) {
+                redAcked_         = true;
+                std::snprintf(ackedRedWheel_, sizeof(ackedRedWheel_), "%.7s", alarmWheelCode_);
+                ackedRedAlarmId_  = alarmId_;
+                lastRedReminderMs_ = nowMs;
+                buzzerPattern_    = BUZ_OFF;
+                immediateCabTx_   = true;
+            }
+            break;
+
+        case SCR_MAIN:
+            if (pairing_.rehookPrompt().active && selectedWheelIdx_ < 0 && highestSev_ < rules::SEV_YELLOW) {
+                if (rehookChoiceYes_) {
+                    if (pairing_.acceptRehookPrompt()) {
+                        setPairedTrailer(pairing_.pairedTrailerId(), pairing_.pairedTrailerAsset());
+                        pairingDirty_   = true;
+                        immediateCabTx_ = true;
+                        if (!demoMode_) {
+                            pushRecord(REC_TRAILER_CHANGED, false, nowMs);
+                        }
+                    }
+                } else {
+                    pairing_.dismissRehookPrompt();
+                }
+            } else if (selectedWheelIdx_ >= 0) {
+                // Spec 7: Pin wheel details panel for 60 s
+                selectionPinned_      = true;
+                selectionLastTouchMs_ = nowMs;
+            }
+            break;
+
+        case SCR_MENU:
+            switch (menuCursor_) {
+                case 0: // Причіп
+                    screen_        = SCR_MENU_TRAILER;
+                    subMenuCursor_ = 0U;
+                    break;
+                case 1: // Тема (авто / день / ніч)
+                    settings_.themeMode = static_cast<ThemeMode>((static_cast<uint8_t>(settings_.themeMode) + 1U) % 3U);
+                    settingsDirty_ = true;
+                    evaluateTheme(nowMs);
+                    break;
+                case 2: // Яскравість дня (20..100 step 10)
+                    settings_.dayBrightnessPct = (settings_.dayBrightnessPct >= 100U)
+                                                     ? 20U
+                                                     : static_cast<uint8_t>(settings_.dayBrightnessPct + 10U);
+                    settingsDirty_ = true;
+                    break;
+                case 3: // Яскравість ночі (5..60 step 5)
+                    settings_.nightBrightnessPct = (settings_.nightBrightnessPct >= 60U)
+                                                       ? 5U
+                                                       : static_cast<uint8_t>(settings_.nightBrightnessPct + 5U);
+                    settingsDirty_ = true;
+                    break;
+                case 4: // Анімації
+                    settings_.animationsEnabled = !settings_.animationsEnabled;
+                    settingsDirty_ = true;
+                    break;
+                case 5: // Про прилад
+                    screen_ = SCR_MENU_ABOUT;
+                    break;
+                case 6: // Сервіс (requires 3s hold; short press stays)
+                    break;
+            }
+            break;
+
+        case SCR_MENU_TRAILER: {
+            HeardModuleInfo list[kMaxHeardModules];
+            const size_t n = pairing_.listHeardByRole(blelr2::ROLE_TRAILER, list, kMaxHeardModules, nowMs);
+            if (subMenuCursor_ < n) {
+                setPairedTrailer(list[subMenuCursor_].moduleId24, list[subMenuCursor_].assetId);
+                if (list[subMenuCursor_].axleTotalCount > 0U) {
+                    setTrailerAxleLayout(list[subMenuCursor_].axleTotalCount,
+                                         list[subMenuCursor_].axle1Num,
+                                         list[subMenuCursor_].axle2Num);
+                }
+            } else {
+                // Last row: "Без причепа"
+                setPairedTrailer(0U, nullptr);
+            }
+            pairingDirty_   = true;
+            immediateCabTx_ = true;
+            if (!demoMode_) {
+                pushRecord(REC_TRAILER_CHANGED, false, nowMs);
+            }
+            screen_ = pairing_.isTractorBound() ? SCR_MAIN : SCR_UNCONFIGURED;
+            break;
+        }
+
+        case SCR_SERVICE_MENU:
+            switch (subMenuCursor_) {
+                case 0: screen_ = SCR_SVC_TRACTOR; subMenuCursor_ = 0U; break;
+                case 1: screen_ = SCR_SVC_AXLES;   break;
+                case 2: screen_ = SCR_SVC_RADIO;   break;
+                case 3: screen_ = SCR_SVC_MODEM;   break;
+                case 4: screen_ = SCR_SVC_VIB;     break;
+                case 5:
+                    screen_            = SCR_SELFTEST;
+                    selftestStartMs_   = nowMs;
+                    selftestRequested_ = true;
+                    break;
+            }
+            break;
+
+        case SCR_SVC_TRACTOR: {
+            HeardModuleInfo list[kMaxHeardModules];
+            const size_t n = pairing_.listHeardByRole(blelr2::ROLE_TRACTOR, list, kMaxHeardModules, nowMs);
+            if (subMenuCursor_ < n) {
+                setPairedTractor(list[subMenuCursor_].moduleId24, list[subMenuCursor_].assetId);
+                pairingDirty_   = true;
+                immediateCabTx_ = true;
+                screen_         = SCR_MAIN;
+            }
+            break;
+        }
+
+        case SCR_SVC_AXLES: {
+            // Cycle common trailer layouts: 3 axles (1,3) -> 3 axles (1,2) -> 2 axles (1,2)
+            if (trailer_.axleTotalCount == 3U && trailer_.axle2Num == 3U) {
+                setTrailerAxleLayout(3U, 1U, 2U);
+            } else if (trailer_.axleTotalCount == 3U && trailer_.axle2Num == 2U) {
+                setTrailerAxleLayout(2U, 1U, 2U);
+            } else {
+                setTrailerAxleLayout(3U, 1U, 3U);
+            }
+            pairingDirty_ = true;
+            break;
+        }
+
+        default:
+            break;
+    }
+}
+
+void CabState::onKnobLongPress3s(uint32_t nowMs) {
+    if (wakeFromParkedIfNeeded(nowMs)) return;
+
+    // Spec 7: Hold knob 3 s on "Сервіс" (menuCursor == 6) or on SCR_UNCONFIGURED
+    if ((screen_ == SCR_MENU && menuCursor_ == 6U) || screen_ == SCR_UNCONFIGURED) {
+        screen_        = SCR_SERVICE_MENU;
+        subMenuCursor_ = 0U;
+    }
+}
+
+void CabState::onButtonShort(uint32_t nowMs) {
+    if (wakeFromParkedIfNeeded(nowMs)) return;
+
+    switch (screen_) {
+        case SCR_UNCONFIGURED:
+            screen_        = SCR_SERVICE_MENU;
+            subMenuCursor_ = 0U;
+            break;
+
+        case SCR_MAIN:
+            if (selectedWheelIdx_ >= 0) {
+                // Spec 7: Clear wheel selection
+                selectedWheelIdx_ = -1;
+                selectionPinned_  = false;
+            } else {
+                // Spec 7: Open driver menu
+                screen_     = SCR_MENU;
+                menuCursor_ = 0U;
+            }
+            break;
+
+        case SCR_RED_FULL:
+            // Spec 7: After ack, button opens menu
+            if (redAcked_) {
+                screen_     = SCR_MENU;
+                menuCursor_ = 0U;
+            }
+            break;
+
+        case SCR_MENU:
+            screen_ = (redActive_ && !redBannerMode_) ? SCR_RED_FULL
+                                                      : (pairing_.isTractorBound() ? SCR_MAIN : SCR_UNCONFIGURED);
+            break;
+
+        case SCR_MENU_TRAILER:
+        case SCR_MENU_ABOUT:
+        case SCR_SERVICE_MENU:
+            screen_ = SCR_MENU;
+            break;
+
+        case SCR_SVC_TRACTOR:
+        case SCR_SVC_AXLES:
+        case SCR_SVC_RADIO:
+        case SCR_SVC_MODEM:
+        case SCR_SVC_VIB:
+            screen_ = SCR_SERVICE_MENU;
+            break;
+
+        case SCR_SELFTEST:
+            screen_ = pairing_.isTractorBound() ? SCR_MAIN : SCR_UNCONFIGURED;
+            break;
+    }
+}
+
+void CabState::onButtonLong5s(uint32_t nowMs) {
+    if (wakeFromParkedIfNeeded(nowMs)) return;
+    if (screen_ == SCR_MAIN || screen_ == SCR_UNCONFIGURED) {
+        screen_            = SCR_SELFTEST;
+        selftestStartMs_   = nowMs;
+        selftestRequested_ = true;
+    }
+}
+
+void CabState::update(uint32_t nowMs) {
+    lastUpdateMs_ = nowMs;
+
+    updateModuleSilence(tractor_, false, nowMs);
+    updateModuleSilence(trailer_, true, nowMs);
+
+    const uint16_t speedX10 = computeEffectiveSpeedX10(nowMs);
+    const bool ownTrailerSilentOver2Min =
+        (pairing_.pairedTrailerId() == 0U) ||
+        (trailer_.link == MOD_LINK_LOST) ||
+        (!trailer_.everHeard && nowMs >= kModuleLostMs);
+    pairing_.update(nowMs, ownTrailerSilentOver2Min, speedX10);
+
+    rebuildWheelGrid();
+    evaluateParkingAndBacklight(nowMs);
+    evaluateAlarmsAndBuzzer(nowMs);
+    evaluateTheme(nowMs);
+
+    // Selection frame timeout (10 s normal, 60 s pinned)
+    if (selectedWheelIdx_ >= 0) {
+        const uint32_t limit = selectionPinned_ ? kSelectionPinnedMs : kSelectionTimeoutMs;
+        if (nowMs - selectionLastTouchMs_ >= limit) {
+            selectedWheelIdx_ = -1;
+            selectionPinned_  = false;
+        }
+    }
+
+    // Spec 7: Return from red-banner schematic back to full red screen after 10 s inactivity
+    if (redActive_ && redBannerMode_ && screen_ == SCR_MAIN &&
+        (nowMs - redBannerTouchMs_ >= kSelectionTimeoutMs)) {
+        redBannerMode_    = false;
+        selectedWheelIdx_ = -1;
+        selectionPinned_  = false;
+        screen_           = SCR_RED_FULL;
+    }
+
+    // Auto-close selftest after 4 s
+    if (screen_ == SCR_SELFTEST && (nowMs - selftestStartMs_ >= kSelftestDurMs)) {
+        screen_ = redActive_ ? SCR_RED_FULL : (pairing_.isTractorBound() ? SCR_MAIN : SCR_UNCONFIGURED);
+    }
+
+    // Spec 9.2: 1 periodic state record per minute (outside demo mode)
+    if (!demoMode_ && (lastStateRecordMs_ == 0U || nowMs - lastStateRecordMs_ >= kStateRecordPeriodMs)) {
+        lastStateRecordMs_ = nowMs;
+        pushRecord(REC_STATE, false, nowMs);
+    }
+}
+
+void CabState::pushRecord(IngestRecType type,
+                          bool unbound,
+                          uint32_t nowMs,
+                          const char* wheelCodeOverride,
+                          uint8_t reasonOverride,
+                          uint16_t alarmIdOverride) {
+    IngestRecordBin r{};
+    r.type        = static_cast<uint8_t>(type);
+    r.bootCount   = bootCount_;
+    r.recSeq      = ++recSeq_;
+    r.utcSec      = gnss_.utcSec;
+    r.latE6       = static_cast<int32_t>(gnss_.latDeg * 1e6);
+    r.lonE6       = static_cast<int32_t>(gnss_.lonDeg * 1e6);
+    r.speedKmhX10 = computeEffectiveSpeedX10(nowMs);
+    r.vbusMv      = static_cast<uint16_t>(std::max(0.0f, std::min(65.0f, vbusVolts_)) * 1000.0f);
+    r.tractorRssi = tractor_.rssi;
+    r.trailerRssi = trailer_.rssi;
+
+    uint8_t fl = 0U;
+    if (unbound) fl |= REC_FLAG_UNBOUND;
+    if (gnss_.quality >= 1U) fl |= REC_FLAG_GNSS_VALID;
+    if (tractor_.link == MOD_LINK_OK) fl |= REC_FLAG_TRACTOR_ONLINE;
+    if (trailer_.link == MOD_LINK_OK) fl |= REC_FLAG_TRAILER_ONLINE;
+    if (lowVbusWarn_) fl |= REC_FLAG_LOW_VBUS;
+    r.flags      = fl;
+    r.reasonCode = reasonOverride ? reasonOverride : alarmReasonCode_;
+    r.alarmId    = alarmIdOverride ? alarmIdOverride : alarmId_;
+
+    std::snprintf(r.tractorAsset, sizeof(r.tractorAsset), "%.7s", pairing_.pairedTractorAsset());
+    std::snprintf(r.trailerAsset, sizeof(r.trailerAsset), "%.7s", pairing_.pairedTrailerAsset());
+    std::snprintf(r.alarmWheelCode, sizeof(r.alarmWheelCode), "%.5s",
+                  (wheelCodeOverride && wheelCodeOverride[0] != '\0') ? wheelCodeOverride : alarmWheelCode_);
+
+    for (size_t i = 0; i < 8U; ++i) {
+        r.wheels[i].slotMeta = 0xFFU;
+    }
+    size_t outW = 0U;
+    for (int i = 0; i < kMaxTotalWheels && outW < 8U; ++i) {
+        const WheelUiInfo& w = wheels_[i];
+        if (!w.exists || !w.hasSensor) continue;
+        IngestWheelBin& bw = r.wheels[outW++];
+        bw.tempDeciC  = static_cast<int16_t>(std::max(-550.0f, std::min(6500.0f, w.tempC * 10.0f)));
+        bw.vibRmsX100 = static_cast<uint16_t>(std::max(0.0f, std::min(65000.0f, w.vibRmsMmS * 100.0f)));
+        bw.vibLevel   = w.vibLevel;
+        bw.sev        = static_cast<uint8_t>(w.visual);
+        bw.slotMeta   = packSlotMeta(w.isTrailer, w.axleNum, w.isRight);
+        bw.flags      = (w.tempOpen ? blelr2::WHL_FLAG_TEMP_OPEN : blelr2::WHL_FLAG_TEMP_OK) |
+                        (w.moving ? blelr2::WHL_FLAG_MOVING : 0U);
+    }
+
+    r.fwMajor = 3U;
+    r.fwMinor = 0U;
+    r.fwPatch = 0U;
+    finalizeIngestRecord(r);
+
+    if (pendingCount_ == kPendingRecordCap) {
+        pendingHead_ = (pendingHead_ + 1U) % kPendingRecordCap;
+        --pendingCount_;
+    }
+    const size_t tail = (pendingHead_ + pendingCount_) % kPendingRecordCap;
+    pendingRecs_[tail] = r;
+    ++pendingCount_;
+}
+
+bool CabState::popPendingRecord(IngestRecordBin& out) {
+    if (pendingCount_ == 0U) return false;
+    out = pendingRecs_[pendingHead_];
+    pendingHead_ = (pendingHead_ + 1U) % kPendingRecordCap;
+    --pendingCount_;
+    return true;
+}
+
+bool CabState::consumeImmediateCabTxRequest() {
+    const bool v = immediateCabTx_;
+    immediateCabTx_ = false;
+    return v;
+}
+
+bool CabState::consumeSettingsDirty() {
+    const bool v = settingsDirty_;
+    settingsDirty_ = false;
+    return v;
+}
+
+bool CabState::consumePairingDirty() {
+    const bool v = pairingDirty_;
+    pairingDirty_ = false;
+    return v;
+}
+
+bool CabState::consumeSelftestRequest() {
+    const bool v = selftestRequested_;
+    selftestRequested_ = false;
+    return v;
+}
+
+blelr2::CabPayloadV3 CabState::buildCabPayload(uint32_t nowMs) const {
+    blelr2::CabPayloadV3 p{};
+    const bool gnssFresh = (gnss_.quality >= 1U) && (nowMs - gnss_.lastUpdateMs <= 10000U);
+    if (gnssFresh && gnss_.utcSec >= 1700000000UL) {
+        const uint32_t elapsedMs = nowMs - gnss_.lastUpdateMs;
+        p.utcSec      = gnss_.utcSec + (elapsedMs / 1000U);
+        p.utcMs       = static_cast<uint16_t>((gnss_.utcMs + (elapsedMs % 1000U)) % 1000U);
+        p.gnssQuality = gnss_.quality;
+        p.speedKmhX10 = gnss_.speedKmhX10;
+    } else {
+        p.utcSec      = gnss_.utcSec;
+        p.utcMs       = 0U;
+        p.gnssQuality = 0U;
+        p.speedKmhX10 = blelr2::kSpeedUnknown;
+    }
+
+    const uint16_t effSpeed = computeEffectiveSpeedX10(nowMs);
+    p.flags = (effSpeed >= kStoppedSpeedX10) ? blelr2::CAB_FLAG_MOVING : 0U;
+    p.tractorId24 = pairing_.pairedTractorId();
+    p.trailerId24 = pairing_.pairedTrailerId();
+    p.ackTractorAlarmId = tractor_.alarmId;
+    p.ackTrailerAlarmId = trailer_.alarmId;
+    return p;
+}
+
+CabSnapshot CabState::snapshot() const {
+    CabSnapshot s{};
+    std::snprintf(s.devId, sizeof(s.devId), "%s", devId_);
+    std::snprintf(s.fwVersion, sizeof(s.fwVersion), "%s", fwVersion_);
+    s.demoMode    = demoMode_;
+    s.fleetKeySet = fleetKeySet_;
+    std::snprintf(s.fleetKeyFp, sizeof(s.fleetKeyFp), "%s", fleetKeyFp_);
+
+    s.screen             = screen_;
+    s.isDayTheme         = isDayTheme_;
+    s.parkedScreenOff    = parkedScreenOff_;
+    s.targetBacklightPct = parkedScreenOff_ ? 0U
+                                            : (isDayTheme_ ? settings_.dayBrightnessPct : settings_.nightBrightnessPct);
+    s.redBannerMode      = redBannerMode_;
+
+    s.selectedWheelIdx = selectedWheelIdx_;
+    s.selectionPinned  = selectionPinned_;
+    s.menuCursor       = menuCursor_;
+    s.subMenuCursor    = subMenuCursor_;
+    s.rehookChoiceYes  = rehookChoiceYes_;
+
+    s.vbusVolts            = vbusVolts_;
+    s.lowVbusWarn          = lowVbusWarn_;
+    s.modemOffLowVbus      = modemOffLowVbus_;
+    s.gnss                 = gnss_;
+    s.modem                = modem_;
+    s.effectiveSpeedKmhX10 = computeEffectiveSpeedX10(lastUpdateMs_);
+
+    s.tractor      = tractor_;
+    s.trailer      = trailer_;
+    std::memcpy(s.wheels, wheels_, sizeof(s.wheels));
+    s.rehookPrompt = pairing_.rehookPrompt();
+
+    s.highestSeverity = highestSev_;
+    s.alarmIsTrailer  = alarmIsTrailer_;
+    s.alarmAxleNum    = alarmAxleNum_;
+    s.alarmIsRight    = alarmIsRight_;
+    std::snprintf(s.alarmWheelCode, sizeof(s.alarmWheelCode), "%s", alarmWheelCode_);
+    s.alarmReasonCode = alarmReasonCode_;
+    s.alarmId         = alarmId_;
+    s.alarmTempC      = alarmTempC_;
+    s.alarmDeltaC     = alarmDeltaC_;
+    s.alarmVibRmsMmS  = alarmVibRmsMmS_;
+    s.redAcked        = redAcked_;
+
+    s.buzzerPattern    = buzzerPattern_;
+    s.buzzerTriggerSeq = buzzerTriggerSeq_;
+
+    s.settings  = settings_;
+    s.uptimeSec = lastUpdateMs_ / 1000U;
+    return s;
+}
+
+} // namespace cab
+} // namespace techbit

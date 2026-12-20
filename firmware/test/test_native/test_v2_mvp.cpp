@@ -8,6 +8,12 @@
 #include "RuleEngine.h"
 #include "TypeKThermocouple.h"
 #include "VibrationDSP.h"
+#include "CabPacket.h"
+#include "CabState.h"
+#include "DemoScript.h"
+#include "Pairing.h"
+#include "QueueCodec.h"
+#include "SunClock.h"
 #include "ble_lr_protocol_v2.h"
 #include "can_protocol_v2.h"
 #include "esp_now_protocol.h"
@@ -946,6 +952,446 @@ void test_v2_four_wheel_module_thermocouple_alarm_on_axle2_with_open_tc_on_axle1
     TEST_ASSERT_EQUAL_STRING("T2-R", engine.indicator().wheelCode);
 }
 
+void test_aes128_ccm_rfc3610_vectors_and_key_helpers(void) {
+    TEST_ASSERT_TRUE(crypto::runRfc3610SelfTest());
+
+    uint8_t key[crypto::kKeyLen] = {};
+    TEST_ASSERT_FALSE(crypto::parseHexKey16("deadbeef", key));
+    TEST_ASSERT_FALSE(crypto::parseHexKey16("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz", key));
+    TEST_ASSERT_TRUE(crypto::parseHexKey16("00112233445566778899AABBCCDDEEFF", key));
+    TEST_ASSERT_EQUAL_UINT8(0x00U, key[0]);
+    TEST_ASSERT_EQUAL_UINT8(0xFFU, key[15]);
+
+    char fp1[5] = {}, fp2[5] = {};
+    crypto::keyFingerprint4(key, fp1);
+    TEST_ASSERT_EQUAL_UINT(4U, std::strlen(fp1));
+    key[15] ^= 0x01U;
+    crypto::keyFingerprint4(key, fp2);
+    TEST_ASSERT_TRUE(std::strcmp(fp1, fp2) != 0);
+}
+
+void test_ble_lr_v3_module_and_cab_packets_aes_ccm_roundtrip_and_tamper(void) {
+    uint8_t fleetKey[crypto::kKeyLen] = {};
+    uint8_t wrongKey[crypto::kKeyLen] = {};
+    TEST_ASSERT_TRUE(crypto::parseHexKey16("A1B2C3D4E5F60718293A4B5C6D7E8F90", fleetKey));
+    TEST_ASSERT_TRUE(crypto::parseHexKey16("A1B2C3D4E5F60718293A4B5C6D7E8F91", wrongKey));
+
+    // 1. ModulePacketV3 (90 B, trailer with 3 axles, sensors on 1 & 3, alarmId=42, 28.4 V)
+    blelr2::PacketHeaderV3 modHdr{};
+    modHdr.senderId24 = 0xAB12CDU;
+    modHdr.bootCount  = 17U;
+    modHdr.seq        = 105U;
+
+    blelr2::ModulePayloadV3 modBody{};
+    modBody.role           = blelr2::ROLE_TRAILER;
+    std::snprintf(modBody.assetId, sizeof(modBody.assetId), "TL_042");
+    modBody.driverSeverity = rules::SEV_RED;
+    modBody.alarmId        = 42U;
+    modBody.reasonCode     = blelr2::REASON_TEMP_CRITICAL_BRAKE;
+    std::snprintf(modBody.wheelCode, sizeof(modBody.wheelCode), "P3-L");
+    modBody.axleTotalCount = 3U;
+    modBody.axle1Num       = 1U;
+    modBody.axle2Num       = 3U;
+    modBody.vinDeciV       = 284U; // 28.4 V alternator rail (> 25.5 V!)
+    modBody.moduleFlags    = blelr2::MOD_FLAG_SD_MOUNTED | blelr2::MOD_FLAG_TRUCK_CLASS;
+    modBody.uptimeSec      = 9876U;
+    modBody.wheels[2].tempDeciC  = 1045; // 104.5 C
+    modBody.wheels[2].vibRmsX100 = 420;
+    modBody.wheels[2].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_ALARM_HOT;
+
+    uint8_t modWire[blelr2::kModuleWireSizeV3] = {};
+    TEST_ASSERT_TRUE(blelr2::sealModulePacketV3(modHdr, modBody, fleetKey, modWire));
+
+    // Wrap into BLE Ext Adv and extract back
+    uint8_t advBuf[128] = {};
+    const size_t advLen = blelr2::buildExtAdvRaw(modWire, sizeof(modWire), advBuf, sizeof(advBuf));
+    TEST_ASSERT_EQUAL_UINT(4U + blelr2::kModuleWireSizeV3, advLen);
+
+    const uint8_t* rawPayload = nullptr;
+    size_t rawLen = 0U;
+    TEST_ASSERT_TRUE(blelr2::extractExtAdvMfgPayload(advBuf, advLen, rawPayload, rawLen));
+    TEST_ASSERT_EQUAL_UINT(blelr2::kModuleWireSizeV3, rawLen);
+
+    blelr2::PacketHeaderV3 rxHdr{};
+    blelr2::ModulePayloadV3 rxBody{};
+    TEST_ASSERT_TRUE(blelr2::openModulePacketV3(rawPayload, rawLen, fleetKey, rxHdr, rxBody));
+    TEST_ASSERT_EQUAL_UINT32(0xAB12CDU, rxHdr.senderId24);
+    TEST_ASSERT_EQUAL_UINT32(17U, rxHdr.bootCount);
+    TEST_ASSERT_EQUAL_UINT32(105U, rxHdr.seq);
+    TEST_ASSERT_EQUAL_STRING("TL_042", rxBody.assetId);
+    TEST_ASSERT_EQUAL_UINT16(42U, rxBody.alarmId);
+    TEST_ASSERT_EQUAL_UINT8(3U, rxBody.axleTotalCount);
+    TEST_ASSERT_EQUAL_UINT8(1U, rxBody.axle1Num);
+    TEST_ASSERT_EQUAL_UINT8(3U, rxBody.axle2Num);
+    TEST_ASSERT_EQUAL_UINT16(284U, rxBody.vinDeciV);
+    TEST_ASSERT_EQUAL_STRING("P3-L", rxBody.wheelCode);
+    TEST_ASSERT_EQUAL_INT16(1045, rxBody.wheels[2].tempDeciC);
+
+    // Wrong key must reject & zero output
+    TEST_ASSERT_FALSE(blelr2::openModulePacketV3(rawPayload, rawLen, wrongKey, rxHdr, rxBody));
+    TEST_ASSERT_EQUAL_UINT16(0U, rxBody.alarmId);
+
+    // Tampered cleartext AAD (bootCount byte) must reject
+    modWire[9] ^= 0x01U;
+    TEST_ASSERT_FALSE(blelr2::openModulePacketV3(modWire, sizeof(modWire), fleetKey, rxHdr, rxBody));
+
+    // 2. CabPacketV3 (46 B exact match to cab-screen-firmware-spec 5.3)
+    blelr2::PacketHeaderV3 cabHdr{};
+    cabHdr.senderId24 = 0x112233U;
+    cabHdr.bootCount  = 5U;
+    cabHdr.seq        = 12U;
+
+    blelr2::CabPayloadV3 cabBody{};
+    cabBody.utcSec            = 1797600000UL;
+    cabBody.utcMs             = 450U;
+    cabBody.speedKmhX10       = 785U; // 78.5 km/h
+    cabBody.gnssQuality       = 2U;   // 3D fix
+    cabBody.flags             = blelr2::CAB_FLAG_MOVING;
+    cabBody.tractorId24       = 0x001001U;
+    cabBody.trailerId24       = 0xAB12CDU;
+    cabBody.ackTractorAlarmId = 0U;
+    cabBody.ackTrailerAlarmId = 42U;
+
+    uint8_t cabWire[blelr2::kCabWireSizeV3] = {};
+    TEST_ASSERT_TRUE(blelr2::sealCabPacketV3(cabHdr, cabBody, fleetKey, cabWire));
+
+    blelr2::PacketHeaderV3 rxCabHdr{};
+    blelr2::CabPayloadV3 rxCabBody{};
+    TEST_ASSERT_TRUE(blelr2::openCabPacketV3(cabWire, sizeof(cabWire), fleetKey, rxCabHdr, rxCabBody));
+    TEST_ASSERT_EQUAL_UINT32(1797600000UL, rxCabBody.utcSec);
+    TEST_ASSERT_EQUAL_UINT16(785U, rxCabBody.speedKmhX10);
+    TEST_ASSERT_EQUAL_UINT16(42U, rxCabBody.ackTrailerAlarmId);
+    TEST_ASSERT_EQUAL_UINT32(0xAB12CDU, rxCabBody.trailerId24);
+
+    // Cross-type confusion: CAB bytes must fail openModulePacketV3
+    TEST_ASSERT_FALSE(blelr2::openModulePacketV3(cabWire, sizeof(cabWire), fleetKey, rxHdr, rxBody));
+}
+
+void test_ble_lr_v3_replay_guard_rejects_duplicates_and_old_boots(void) {
+    blelr2::ReplayGuardV3 guard;
+    TEST_ASSERT_TRUE(guard.accept(blelr2::kPktTypeCab, 0x112233U, 1U, 1U));
+    TEST_ASSERT_FALSE(guard.accept(blelr2::kPktTypeCab, 0x112233U, 1U, 1U)); // Duplicate
+    TEST_ASSERT_FALSE(guard.accept(blelr2::kPktTypeCab, 0x112233U, 1U, 0U)); // Older seq
+    TEST_ASSERT_TRUE(guard.accept(blelr2::kPktTypeCab, 0x112233U, 1U, 5U));  // Newer seq
+    TEST_ASSERT_FALSE(guard.accept(blelr2::kPktTypeCab, 0x112233U, 0U, 99U));// Older boot
+    TEST_ASSERT_TRUE(guard.accept(blelr2::kPktTypeCab, 0x112233U, 2U, 1U));  // Reboot -> accepted!
+    // Different sender ID tracked independently
+    TEST_ASSERT_TRUE(guard.accept(blelr2::kPktTypeCab, 0x445566U, 1U, 1U));
+}
+
+void test_cab_wheel_states_and_silence_thresholds(void) {
+    cab::CabState st;
+    st.init(0xA1B2C3U, 5U, "3.0.0");
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_UNCONFIGURED, st.snapshot().screen);
+
+    st.setPairedTractor(0x100001U, "TR_001");
+    st.setPairedTrailer(0x200042U, "TL_042");
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_MAIN, st.snapshot().screen);
+
+    cab::GnssTelemetry g{};
+    g.quality = 2U; g.speedKmhX10 = 750U; g.utcSec = 1797674400UL; g.latDeg = 49.84; g.lonDeg = 24.03;
+    st.onGnssUpdate(g, 1000U);
+
+    blelr2::PacketHeaderV3 hdrTl{};
+    hdrTl.senderId24 = 0x200042U; hdrTl.bootCount = 1U; hdrTl.seq = 1U;
+    blelr2::ModulePayloadV3 bodyTl{};
+    bodyTl.role = blelr2::ROLE_TRAILER;
+    std::snprintf(bodyTl.assetId, sizeof(bodyTl.assetId), "TL_042");
+    bodyTl.axleTotalCount = 3U; bodyTl.axle1Num = 1U; bodyTl.axle2Num = 3U;
+    bodyTl.wheels[0].tempDeciC = 420; bodyTl.wheels[0].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_MOVING;
+    bodyTl.wheels[1].tempDeciC = 430; bodyTl.wheels[1].wheelFlags = blelr2::WHL_FLAG_TEMP_OPEN; // Open sensor!
+    bodyTl.wheels[2].tempDeciC = 440; bodyTl.wheels[2].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_MOVING;
+    bodyTl.wheels[3].tempDeciC = 450; bodyTl.wheels[3].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_MOVING;
+
+    st.onModulePacket(hdrTl, bodyTl, -68, 1000U);
+    st.update(2000U);
+    auto snap = st.snapshot();
+    // Trailer axle 1 L = OK (idx 8), axle 1 R = SENSOR_OPEN (idx 9), middle axle 2 = NO_SENSOR (idx 10,11), axle 3 = OK (idx 12,13)
+    TEST_ASSERT_EQUAL_UINT8(cab::WHL_OK, snap.wheels[8].visual);
+    TEST_ASSERT_EQUAL_UINT8(cab::WHL_SENSOR_OPEN, snap.wheels[9].visual);
+    TEST_ASSERT_EQUAL_UINT8(cab::WHL_NO_SENSOR, snap.wheels[10].visual);
+    TEST_ASSERT_EQUAL_UINT8(cab::WHL_NO_SENSOR, snap.wheels[11].visual);
+    TEST_ASSERT_EQUAL_UINT8(cab::WHL_OK, snap.wheels[12].visual);
+
+    // 16 s silence -> STALE (no buzzer)
+    const uint32_t buzBefore = snap.buzzerTriggerSeq;
+    st.onGnssUpdate(g, 17000U);
+    st.update(17000U);
+    snap = st.snapshot();
+    TEST_ASSERT_EQUAL_UINT8(cab::MOD_LINK_STALE, snap.trailer.link);
+    TEST_ASSERT_EQUAL_UINT8(cab::WHL_STALE, snap.wheels[8].visual);
+    TEST_ASSERT_EQUAL_UINT32(buzBefore, snap.buzzerTriggerSeq);
+
+    // 125 s silence -> LOST + NO_DATA + double-beep + REC_MODULE_LOST
+    st.onGnssUpdate(g, 126000U);
+    st.update(126000U);
+    snap = st.snapshot();
+    TEST_ASSERT_EQUAL_UINT8(cab::MOD_LINK_LOST, snap.trailer.link);
+    TEST_ASSERT_EQUAL_UINT8(cab::WHL_NO_DATA, snap.wheels[8].visual);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_MODULE_LOST, snap.buzzerPattern);
+    TEST_ASSERT_GREATER_THAN_UINT32(buzBefore, snap.buzzerTriggerSeq);
+
+    bool sawModuleLost = false;
+    cab::IngestRecordBin rec{};
+    while (st.popPendingRecord(rec)) {
+        if (rec.type == cab::REC_MODULE_LOST) sawModuleLost = true;
+    }
+    TEST_ASSERT_TRUE(sawModuleLost);
+}
+
+void test_cab_red_alarm_ack_stop_and_moving_with_red_rules(void) {
+    cab::CabState st;
+    st.init(0xA1B2C3U, 2U, "3.0.0");
+    st.setPairedTractor(0x100001U, "TR_001");
+    st.setPairedTrailer(0x200042U, "TL_042");
+
+    cab::GnssTelemetry g{};
+    g.quality = 2U; g.speedKmhX10 = 700U; g.utcSec = 1797674400UL; g.latDeg = 49.84; g.lonDeg = 24.03;
+    st.onGnssUpdate(g, 1000U);
+
+    blelr2::PacketHeaderV3 hdr{};
+    hdr.senderId24 = 0x200042U; hdr.bootCount = 1U; hdr.seq = 1U;
+    blelr2::ModulePayloadV3 body{};
+    body.role = blelr2::ROLE_TRAILER;
+    std::snprintf(body.assetId, sizeof(body.assetId), "TL_042");
+    body.axleTotalCount = 3U; body.axle1Num = 1U; body.axle2Num = 3U;
+    body.driverSeverity = rules::SEV_RED;
+    body.alarmId        = 7U;
+    body.reasonCode     = blelr2::REASON_TEMP_CRITICAL_BRAKE;
+    std::snprintf(body.wheelCode, sizeof(body.wheelCode), "P3-L");
+    body.wheels[2].tempDeciC  = 1040;
+    body.wheels[2].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_ALARM_HOT | blelr2::WHL_FLAG_MOVING;
+    body.wheels[3].tempDeciC  = 450;
+    body.wheels[3].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_MOVING;
+
+    st.onModulePacket(hdr, body, -70, 1000U);
+    TEST_ASSERT_TRUE(st.consumeImmediateCabTxRequest());
+    auto snap = st.snapshot();
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_RED_FULL, snap.screen);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_RED_CONTINUOUS, snap.buzzerPattern);
+    TEST_ASSERT_FALSE(snap.redAcked);
+
+    // Before ack, rotating knob does nothing
+    st.onKnobRotate(1, 1500U);
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_RED_FULL, st.snapshot().screen);
+
+    // Press knob -> "почув": silences continuous buzzer, stays on SCR_RED_FULL
+    st.onKnobPress(2000U);
+    snap = st.snapshot();
+    TEST_ASSERT_TRUE(snap.redAcked);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_OFF, snap.buzzerPattern);
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_RED_FULL, snap.screen);
+
+    // After ack, rotating knob views schematic with red top banner, returns to full red after 10 s
+    st.onKnobRotate(1, 3000U);
+    snap = st.snapshot();
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_MAIN, snap.screen);
+    TEST_ASSERT_TRUE(snap.redBannerMode);
+
+    hdr.seq = 2U;
+    st.onModulePacket(hdr, body, -70, 13500U);
+    st.onGnssUpdate(g, 13500U);
+    st.update(13500U);
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_RED_FULL, st.snapshot().screen);
+
+    // Stop (< 3 km/h) for 35 s -> stoppedDuringRed latched
+    g.speedKmhX10 = 0U;
+    for (uint32_t t = 20000U; t <= 60000U; t += 5000U) {
+        hdr.seq++;
+        st.onGnssUpdate(g, t);
+        st.onModulePacket(hdr, body, -70, t);
+        st.update(t);
+    }
+    TEST_ASSERT_TRUE(st.snapshot().redAcked);
+
+    // Drive off again (> 10 km/h) while still RED -> sounds as NEW alarm + moving_with_red event!
+    g.speedKmhX10 = 140U; // 14.0 km/h
+    hdr.seq++;
+    st.onGnssUpdate(g, 65000U);
+    st.onModulePacket(hdr, body, -70, 65000U);
+    st.update(65000U);
+    snap = st.snapshot();
+    TEST_ASSERT_FALSE(snap.redAcked);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_RED_CONTINUOUS, snap.buzzerPattern);
+
+    bool sawMovingWithRed = false;
+    cab::IngestRecordBin rec{};
+    while (st.popPendingRecord(rec)) {
+        if (rec.type == cab::REC_MOVING_WITH_RED) sawMovingWithRed = true;
+    }
+    TEST_ASSERT_TRUE(sawMovingWithRed);
+}
+
+void test_cab_parking_and_first_input_wakeup(void) {
+    cab::CabState st;
+    st.init(0xA1B2C3U, 3U, "3.0.0");
+    st.setPairedTractor(0x100001U, "TR_001");
+
+    cab::GnssTelemetry g{};
+    g.quality = 2U; g.speedKmhX10 = 0U; g.utcSec = 1797674400UL;
+    st.onGnssUpdate(g, 1000U);
+    st.update(1000U);
+    TEST_ASSERT_FALSE(st.snapshot().parkedScreenOff);
+
+    // Stay < 3 km/h for > 5 min -> screen goes dark
+    st.onGnssUpdate(g, 305000U);
+    st.update(305000U);
+    auto snap = st.snapshot();
+    TEST_ASSERT_TRUE(snap.parkedScreenOff);
+    TEST_ASSERT_EQUAL_UINT8(0U, snap.targetBacklightPct);
+
+    // First button press ONLY wakes screen and does NOT open menu!
+    st.onButtonShort(306000U);
+    snap = st.snapshot();
+    TEST_ASSERT_FALSE(snap.parkedScreenOff);
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_MAIN, snap.screen);
+
+    // Second button press now opens menu
+    st.onButtonShort(307000U);
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_MENU, st.snapshot().screen);
+}
+
+void test_cab_packet_builder_monotonic_nonce_across_reboot(void) {
+    uint8_t key[crypto::kKeyLen] = {};
+    TEST_ASSERT_TRUE(crypto::parseHexKey16("0123456789ABCDEF0123456789ABCDEF", key));
+
+    cab::CabPacketBuilder b1;
+    b1.init(0xA1B2C3U, 10U); // Boot 10
+
+    blelr2::CabPayloadV3 payload{};
+    payload.utcSec      = 1797674400UL;
+    payload.speedKmhX10 = 800U;
+    payload.gnssQuality = 2U;
+    payload.tractorId24 = 0x100001U;
+
+    uint8_t wire1[blelr2::kCabWireSizeV3] = {};
+    uint8_t wire2[blelr2::kCabWireSizeV3] = {};
+    blelr2::PacketHeaderV3 h1{}, h2{};
+    TEST_ASSERT_TRUE(b1.buildAndSeal(payload, key, wire1, &h1));
+    TEST_ASSERT_TRUE(b1.buildAndSeal(payload, key, wire2, &h2));
+    TEST_ASSERT_EQUAL_UINT32(1U, h1.seq);
+    TEST_ASSERT_EQUAL_UINT32(2U, h2.seq);
+
+    // Reboot: bootCount incremented to 11 -> seq resets to 1, nonce is strictly distinct!
+    cab::CabPacketBuilder b2;
+    b2.init(0xA1B2C3U, 11U);
+    uint8_t wire3[blelr2::kCabWireSizeV3] = {};
+    blelr2::PacketHeaderV3 h3{};
+    TEST_ASSERT_TRUE(b2.buildAndSeal(payload, key, wire3, &h3));
+    TEST_ASSERT_EQUAL_UINT32(11U, h3.bootCount);
+    TEST_ASSERT_EQUAL_UINT32(1U, h3.seq);
+
+    uint8_t n1[crypto::kNonceLen], n3[crypto::kNonceLen];
+    blelr2::buildNonceV3(h1, n1);
+    blelr2::buildNonceV3(h3, n3);
+    TEST_ASSERT_FALSE(crypto::constantTimeEqual(n1, n3, crypto::kNonceLen));
+}
+
+void test_cab_sun_clock_lviv_and_kyiv_solstices_and_equinoxes(void) {
+    cab::SunTimesUtc sun{};
+
+    // Lviv (49.84 N, 24.03 E) Summer Solstice 2026-06-21:
+    // Sunrise ~02:15 UTC (135 min), Sunset ~18:30 UTC (1110 min)
+    TEST_ASSERT_TRUE(cab::computeSunTimesUtc(2026, 6, 21, 49.8397, 24.0297, sun));
+    TEST_ASSERT_FLOAT_WITHIN(15.0f, 136.0f, static_cast<float>(sun.sunriseMinUtc));
+    TEST_ASSERT_FLOAT_WITHIN(15.0f, 1110.0f, static_cast<float>(sun.sunsetMinUtc));
+
+    // Lviv Winter Solstice 2026-12-21:
+    // Sunrise ~06:22 UTC (382 min), Sunset ~14:26 UTC (866 min)
+    TEST_ASSERT_TRUE(cab::computeSunTimesUtc(2026, 12, 21, 49.8397, 24.0297, sun));
+    TEST_ASSERT_FLOAT_WITHIN(15.0f, 382.0f, static_cast<float>(sun.sunriseMinUtc));
+    TEST_ASSERT_FLOAT_WITHIN(15.0f, 866.0f, static_cast<float>(sun.sunsetMinUtc));
+
+    // Kyiv (50.45 N, 30.52 E) Vernal Equinox 2026-03-20:
+    // Sunrise ~04:01 UTC (241 min), Sunset ~16:12 UTC (972 min)
+    TEST_ASSERT_TRUE(cab::computeSunTimesUtc(2026, 3, 20, 50.4501, 30.5234, sun));
+    TEST_ASSERT_FLOAT_WITHIN(15.0f, 241.0f, static_cast<float>(sun.sunriseMinUtc));
+    TEST_ASSERT_FLOAT_WITHIN(15.0f, 972.0f, static_cast<float>(sun.sunsetMinUtc));
+
+    // Kyiv Autumnal Equinox 2026-09-22:
+    // Sunrise ~03:44 UTC (224 min), Sunset ~15:57 UTC (957 min)
+    TEST_ASSERT_TRUE(cab::computeSunTimesUtc(2026, 9, 22, 50.4501, 30.5234, sun));
+    TEST_ASSERT_FLOAT_WITHIN(15.0f, 224.0f, static_cast<float>(sun.sunriseMinUtc));
+    TEST_ASSERT_FLOAT_WITHIN(15.0f, 957.0f, static_cast<float>(sun.sunsetMinUtc));
+
+    // Verify +30/-30 min theme rule on 2026-12-21 in Lviv (UTC 10:00 = day, UTC 14:10 = night)
+    const uint32_t dec21NoonUtc  = 1797847200UL; // 2026-12-21 10:00 UTC
+    const uint32_t dec21DuskUtc  = 1797862200UL; // 2026-12-21 14:10 UTC (within 30 min of 14:26 sunset!)
+    TEST_ASSERT_TRUE(cab::isDaytimeTheme(dec21NoonUtc, 49.8397, 24.0297, false));
+    TEST_ASSERT_FALSE(cab::isDaytimeTheme(dec21DuskUtc, 49.8397, 24.0297, true));
+}
+
+void test_cab_queue_codec_binary_json_and_corrupt_rejection(void) {
+    cab::IngestRecordBin r{};
+    r.type        = cab::REC_STATE;
+    r.bootCount   = 17U;
+    r.recSeq      = 4211U;
+    r.utcSec      = 1797585240UL;
+    r.latE6       = 49839700;
+    r.lonE6       = 24029700;
+    r.speedKmhX10 = 780U;
+    r.vbusMv      = 5040U;
+    r.flags       = cab::REC_FLAG_GNSS_VALID | cab::REC_FLAG_TRACTOR_ONLINE;
+    std::snprintf(r.tractorAsset, sizeof(r.tractorAsset), "TR_001");
+    std::snprintf(r.trailerAsset, sizeof(r.trailerAsset), "TL_042");
+    for (int i = 0; i < 8; ++i) r.wheels[i].slotMeta = 0xFFU;
+    r.wheels[0].slotMeta   = cab::packSlotMeta(false, 1U, false);
+    r.wheels[0].tempDeciC  = 415;
+    r.wheels[0].vibLevel   = 1U;
+    r.wheels[0].sev        = 0U;
+    cab::finalizeIngestRecord(r);
+
+    // Binary encode/decode roundtrip
+    uint8_t raw[sizeof(cab::IngestRecordBin)];
+    std::memcpy(raw, &r, sizeof(raw));
+    cab::IngestRecordBin dec{};
+    TEST_ASSERT_TRUE(cab::decodeIngestRecord(raw, sizeof(raw), dec));
+    TEST_ASSERT_EQUAL_UINT32(17U, dec.bootCount);
+    TEST_ASSERT_EQUAL_UINT32(4211U, dec.recSeq);
+    TEST_ASSERT_EQUAL_INT16(415, dec.wheels[0].tempDeciC);
+
+    // Corrupt byte -> rejected!
+    raw[20] ^= 0x40U;
+    TEST_ASSERT_FALSE(cab::decodeIngestRecord(raw, sizeof(raw), dec));
+
+    // JSON formatting & ack parsing
+    char json[1024] = {};
+    const size_t n = cab::formatIngestBatchJson("CAB_A1B2C3", "3.0.0", &dec, 1U, json, sizeof(json));
+    TEST_ASSERT_GREATER_THAN_UINT(80U, n);
+    TEST_ASSERT_NOT_NULL(std::strstr(json, "\"id\":\"17-4211\""));
+    TEST_ASSERT_NOT_NULL(std::strstr(json, "\"w\":\"T1-L\""));
+    TEST_ASSERT_NOT_NULL(std::strstr(json, "\"c\":41.5"));
+
+    TEST_ASSERT_TRUE(cab::parseIngestAckContainsId("{\"ack\":[\"17-4210\",\"17-4211\"],\"cfg\":3}", "17-4211"));
+    TEST_ASSERT_FALSE(cab::parseIngestAckContainsId("{\"ack\":[\"17-4210\"],\"cfg\":3}", "17-4211"));
+}
+
+void test_cab_knob_wheel_traversal_skips_unsensed_middle_axle(void) {
+    cab::CabState st;
+    cab::DemoScript demo;
+    demo.applyScenario(cab::DEMO_NORMAL, st, 10000U);
+
+    // Expected traversal order: T1-L, T1-R, T2-L, T2-R, P1-L, P1-R, P3-L, P3-R, then wraps to T1-L
+    static constexpr const char* kExpected[9] = {
+        "T1-L", "T1-R", "T2-L", "T2-R", "P1-L", "P1-R", "P3-L", "P3-R", "T1-L"
+    };
+    for (int i = 0; i < 9; ++i) {
+        st.onKnobRotate(1, 10000U + static_cast<uint32_t>(i) * 200U);
+        const auto snap = st.snapshot();
+        TEST_ASSERT_GREATER_OR_EQUAL_INT8(0, snap.selectedWheelIdx);
+        TEST_ASSERT_EQUAL_STRING(kExpected[i], snap.wheels[snap.selectedWheelIdx].code);
+    }
+
+    // Re-hitch scenario test
+    demo.applyScenario(cab::DEMO_REHOOK, st, 200000U);
+    auto rehookSnap = st.snapshot();
+    TEST_ASSERT_TRUE(rehookSnap.rehookPrompt.active);
+    TEST_ASSERT_EQUAL_STRING("TL_050", rehookSnap.rehookPrompt.candidateAsset);
+    // Confirm "Так" with knob press -> switches paired trailer to TL_050
+    st.onKnobPress(201000U);
+    TEST_ASSERT_EQUAL_STRING("TL_050", st.pairing().pairedTrailerAsset());
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_c3_edge_dsp_256pt_fft_1000hz_sine);
@@ -971,5 +1417,15 @@ int main(int argc, char** argv) {
     RUN_TEST(test_type_k_its90_linearization_cjc_and_open_circuit_detection);
     RUN_TEST(test_ble_lr_v2_ext_adv_pack_parse_and_crc_rejection);
     RUN_TEST(test_v2_four_wheel_module_thermocouple_alarm_on_axle2_with_open_tc_on_axle1);
+    RUN_TEST(test_aes128_ccm_rfc3610_vectors_and_key_helpers);
+    RUN_TEST(test_ble_lr_v3_module_and_cab_packets_aes_ccm_roundtrip_and_tamper);
+    RUN_TEST(test_ble_lr_v3_replay_guard_rejects_duplicates_and_old_boots);
+    RUN_TEST(test_cab_wheel_states_and_silence_thresholds);
+    RUN_TEST(test_cab_red_alarm_ack_stop_and_moving_with_red_rules);
+    RUN_TEST(test_cab_parking_and_first_input_wakeup);
+    RUN_TEST(test_cab_packet_builder_monotonic_nonce_across_reboot);
+    RUN_TEST(test_cab_sun_clock_lviv_and_kyiv_solstices_and_equinoxes);
+    RUN_TEST(test_cab_queue_codec_binary_json_and_corrupt_rejection);
+    RUN_TEST(test_cab_knob_wheel_traversal_skips_unsensed_middle_axle);
     return UNITY_END();
 }
