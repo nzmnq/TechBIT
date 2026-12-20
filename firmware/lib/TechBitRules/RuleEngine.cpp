@@ -383,21 +383,25 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
         TrackedAxleNode* partner = (partnerIdx >= 0) ? &nodes_[partnerIdx] : nullptr;
 
         const can2::AxleTelemetry t = axleView(unitPrimary[u], partnerIdx);
-        // Protect thermal rules from disconnected SHT40/NTC fallback readings (25.0°C with FLAG_*_OPEN):
-        // never compute L-vs-R ΔT against an open/absent sensor, and only evaluate absolute temp on valid sensors.
-        const bool leftTempOpen  = tempChannelOpen(t.statusFlags, false);
-        const bool rightTempOpen = tempChannelOpen(t.statusFlags, true);
+        // Protect thermal rules from disconnected SHT40/NTC fallback readings (25.0°C with FLAG_*_OPEN),
+        // and bypass all thermal math completely when tempRulesEnabled is false (vibration-only MVP v1).
+        const bool tempActive    = cfg_.tempRulesEnabled;
+        const bool leftTempOpen  = !tempActive || tempChannelOpen(t.statusFlags, false);
+        const bool rightTempOpen = !tempActive || tempChannelOpen(t.statusFlags, true);
         float maxTemp = 0.0f;
-        if (!leftTempOpen && !rightTempOpen) {
-            maxTemp = std::max(t.tempLeftC, t.tempRightC);
-        } else if (!leftTempOpen) {
-            maxTemp = t.tempLeftC;
-        } else if (!rightTempOpen) {
-            maxTemp = t.tempRightC;
+        float tempDelta = 0.0f;
+        if (tempActive) {
+            if (!leftTempOpen && !rightTempOpen) {
+                maxTemp = std::max(t.tempLeftC, t.tempRightC);
+            } else if (!leftTempOpen) {
+                maxTemp = t.tempLeftC;
+            } else if (!rightTempOpen) {
+                maxTemp = t.tempRightC;
+            }
+            tempDelta = (!leftTempOpen && !rightTempOpen)
+                            ? std::fabs(t.tempLeftC - t.tempRightC)
+                            : 0.0f;
         }
-        const float tempDelta = (!leftTempOpen && !rightTempOpen)
-                                    ? std::fabs(t.tempLeftC - t.tempRightC)
-                                    : 0.0f;
 
         // The right wheel of a pair keeps its state in the partner's own (left-channel) slot, so
         // what that wheel has learned survives the pair forming or breaking up.
@@ -523,9 +527,13 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
             (hotKurtosis >= cfg_.kurtosisWarn || hotHfEnergy >= cfg_.hfEnergyWarn);
 
         // Hard critical RED condition
+        const bool tempCritCond = tempActive &&
+            ((maxTemp >= cfg_.tempCritC) || (tempDelta >= cfg_.axleTempDeltaCritC));
+        const bool tempWarnCond = tempActive &&
+            ((maxTemp >= cfg_.tempWarnC) || (tempDelta >= cfg_.axleTempDeltaWarnC));
+
         const bool redCond =
-            (maxTemp >= cfg_.tempCritC) ||
-            (tempDelta >= cfg_.axleTempDeltaCritC) ||
+            tempCritCond ||
             baselineDriftCrit ||
             (!transientPothole && !roughRoadAllWheels &&
              maxSideVib >= cfg_.vibCritRmsMmS && peerRatio >= cfg_.vibDeltaRatioWarn);
@@ -533,8 +541,7 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
         // Warning YELLOW condition (sustained > 60 s ignores potholes!)
         const bool yellowCond =
             redCond ||
-            (maxTemp >= cfg_.tempWarnC) ||
-            (tempDelta >= cfg_.axleTempDeltaWarnC) ||
+            tempWarnCond ||
             mlBearingImpulse ||
             baselineDriftWarn ||
             (!transientPothole && !roughRoadAllWheels &&
@@ -549,7 +556,7 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
             // Vibration clauses only for a rolling wheel with a live road-reference partner:
             // resting sensors differ by amplifier noise, and a knock sensor's normal HF floor is ~0.64.
             ((hotMoving && hasRoadReference && sideRatio >= cfg_.shadowVibRatio) ||
-             tempDelta >= (cfg_.axleTempDeltaWarnC * kShadowTempDeltaFactor) ||
+             (tempActive && tempDelta >= (cfg_.axleTempDeltaWarnC * kShadowTempDeltaFactor)) ||
              (hotMoving && hasRoadReference && hotBase.ready &&
               hotZScore >= kZScoreShadowSupport && hotHfEnergy >= kShadowHfEnergyMin));
 
@@ -573,9 +580,9 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
         }
 
         const char* reason = "NORMAL";
-        if (maxTemp >= cfg_.tempCritC || tempDelta >= cfg_.axleTempDeltaCritC) {
+        if (tempCritCond) {
             reason = "TEMP_CRITICAL_BRAKE";
-        } else if (tempDelta >= cfg_.axleTempDeltaWarnC || maxTemp >= cfg_.tempWarnC) {
+        } else if (tempWarnCond) {
             reason = "TEMP_DELTA_HIGH";
         } else if (mlBearingImpulse) {
             reason = "ML_BEARING_IMPULSE";

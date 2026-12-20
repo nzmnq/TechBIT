@@ -50,6 +50,12 @@ private:
     float    sampleRateHz_;
     float    binWidthHz_;
     float    mvPerCount_;
+    float    invFrameDurationHz_;
+    float    invActiveBins_;
+    uint16_t kLowStart_;
+    uint16_t kLowEnd_;
+    uint16_t kMidEnd_;
+    uint16_t kHighEnd_;
     bool     initialized_;
 
     // Precomputed lookup tables (eliminates expensive sin/cos calls in real-time loop)

@@ -29,11 +29,13 @@
 
 | Прапорець | Оточення | MVP | Що вимикає |
 |---|---|---|---|
-| `TECHBIT_ENABLE_LTE` | `s3_master` | `0` | LTE-модем на UART1 і чергу LittleFS; час у логах тоді рахується від увімкнення (`1970-01-01…`) |
+| `TECHBIT_ENABLE_TEMP` | `c3_node`, `s3_master`, `c3_trailer_bridge` | `0` | Усю температурну логіку v1 (правила ΔT/°C, NVS-пороги температури та блок `TEMP` / `NO TEMP SENSOR` на круглому дисплеї); v1 працює суто по вібрації |
+| `ENABLE_SHT40` | `c3_node` | `0` | I2C-опитування `SHT40` і бібліотеку `Wire` (не блокує DMA, звільняє синій LED на `GPIO8`) |
+| `TECHBIT_ENABLE_LTE` | `s3_master` | `0` | LTE-модем на UART1 і чергу `LittleFS`; час у логах тоді рахується від увімкнення (`1970-01-01…`) |
 | `TECHBIT_ENABLE_STATUS_LEDS` | `s3_master` | `0` | Світлодіоди на `GPIO1/2/42` |
 | `TECHBIT_ENABLE_BUZZER` | `s3_master` | `0` | Зумер на `GPIO8` |
-| `TECHBIT_NODE_HAS_RIGHT_VIB` | `c3_node` | `0` | Другий п'єзоканал (`GPIO3`); права сторона тоді повторює ліву з прапорцем `FLAG_RIGHT_OPEN` |
-| `TECHBIT_NODE_HAS_NTC` | `c3_node` | `0` | Аналогові NTC (`GPIO0/4`); температура береться лише з `SHT40` |
+| `TECHBIT_NODE_HAS_RIGHT_VIB` | `c3_node` | `0` | Другий п'єзоканал (`GPIO3`), його буфери й дублювання DSP; права сторона дзеркалиться лише під час відправки з прапорцем `FLAG_RIGHT_OPEN` |
+| `TECHBIT_NODE_HAS_NTC` | `c3_node` | `0` | Аналогові NTC (`GPIO0/4`) |
 
 При `0` відповідні піни в `include/board_pins.h` не оголошуються взагалі, тож прошивка не може їх випадково смикати. `Serial` на `s3_master` іде через вбудований USB (`ARDUINO_USB_CDC_ON_BOOT=1`), тим самим портом, яким плата шиється.
 

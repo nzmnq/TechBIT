@@ -23,10 +23,12 @@ static constexpr int PIN_TEMP_LEFT_ADC   = 0;   // GPIO0 (ADC1_CH0) <- Optional 
 static constexpr int PIN_TEMP_RIGHT_ADC  = 4;   // GPIO4 (ADC1_CH4) <- Optional NTC R (not on rev 1.0 PCB)
 #endif
 
+#if ENABLE_SHT40
 // Temperature & Humidity I2C Sensor GY-SHT40 (J3 connector on PCB, 0x44 / 0x45)
 static constexpr int PIN_I2C_SDA         = 8;   // GPIO8 (shared with SuperMini blue LED!)
 static constexpr int PIN_I2C_SCL         = 9;   // GPIO9
 static constexpr uint8_t SHT40_I2C_ADDR  = 0x44;
+#endif
 
 // CAN Transceiver (SN65HVD230 / TJA1051 / MCP2562)
 static constexpr int PIN_CAN_TX          = 21;  // GPIO21 -> CAN TXD (KiCad PCB)

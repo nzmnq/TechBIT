@@ -7,6 +7,10 @@
 // Default 1 keeps the full v2 feature set; the first MVP boards set them to 0
 // because the hardware is not fitted (see board_pins.h).
 // ============================================================================
+// Temperature pipeline switch (0 = vibration-only MVP v1; 1 = full thermal + vibration for v2)
+#ifndef TECHBIT_ENABLE_TEMP
+#define TECHBIT_ENABLE_TEMP 1
+#endif
 // Cabin master (S3_Master_Hub rev 1.0 has only CAN + TFT + microSD wired)
 #ifndef TECHBIT_ENABLE_LTE
 #define TECHBIT_ENABLE_LTE 1          // LTE modem on UART1 + LittleFS offline queue
@@ -17,12 +21,15 @@
 #ifndef TECHBIT_ENABLE_BUZZER
 #define TECHBIT_ENABLE_BUZZER 1       // Critical (RED) buzzer
 #endif
-// Axle node (Wheel_Sensor_Amplifier rev 1.0 has one piezo on GPIO2 and one SHT40)
+// Axle node (Wheel_Sensor_Amplifier rev 1.0: single piezo on GPIO2, vibration-only MVP)
 #ifndef TECHBIT_NODE_HAS_RIGHT_VIB
 #define TECHBIT_NODE_HAS_RIGHT_VIB 1  // Second piezo channel (right wheel)
 #endif
 #ifndef TECHBIT_NODE_HAS_NTC
 #define TECHBIT_NODE_HAS_NTC 1        // Analog NTC temperature inputs (left + right)
+#endif
+#ifndef ENABLE_SHT40
+#define ENABLE_SHT40 TECHBIT_ENABLE_TEMP
 #endif
 
 namespace techbit {

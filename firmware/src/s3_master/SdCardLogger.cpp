@@ -14,10 +14,11 @@ namespace techbit {
 
 namespace {
 
-static constexpr const char* kRootDir       = "/techbit";
-static constexpr const char* kEventsDir     = "/techbit/events";
-static constexpr const char* kSystemLogPath = "/techbit/system.log";
-static constexpr uint32_t    kSdSpiFreqHz   = 4000000UL;
+static constexpr const char* kRootDir         = "/techbit";
+static constexpr const char* kEventsDir       = "/techbit/events";
+static constexpr const char* kSystemLogPath   = "/techbit/system.log";
+static constexpr uint32_t    kSdSpiFreqHz     = 4000000UL;
+static constexpr uint32_t    kSdFlushPeriodMs = 5000UL;
 
 const char* severityLabel(rules::AlertSeverity sev) {
     switch (sev) {
@@ -57,12 +58,14 @@ SdCardLogger::SdCardLogger()
       mounted_(false),
       telemetryPrepared_(false),
       bootId_(0),
+      lastFlushMs_(0),
       totalMb_(0),
       usedMb_(0),
       loggedRows_(0),
       savedEvents_(0) {}
 
 SdCardLogger::~SdCardLogger() {
+    closeTelemetryFile();
     if (mounted_) {
         SD.end();
         mounted_ = false;
@@ -71,12 +74,26 @@ SdCardLogger::~SdCardLogger() {
     spi_ = nullptr;
 }
 
+void SdCardLogger::closeTelemetryFile() {
+    if (telemetryFile_) {
+        telemetryFile_.flush();
+        telemetryFile_.close();
+    }
+}
+
+void SdCardLogger::flushTelemetry() {
+    if (mounted_ && telemetryFile_) {
+        telemetryFile_.flush();
+    }
+}
+
 bool SdCardLogger::begin(uint32_t bootId) {
     bootId_ = bootId;
     return mountInternal();
 }
 
 bool SdCardLogger::remount() {
+    closeTelemetryFile();
     SD.end();
     mounted_ = false;
     totalMb_ = 0;
@@ -139,6 +156,7 @@ void SdCardLogger::refreshUsageStats() {
         usedMb_  = 0;
         return;
     }
+    flushTelemetry();
     totalMb_ = static_cast<uint32_t>(SD.totalBytes() / (1024ULL * 1024ULL));
     usedMb_  = static_cast<uint32_t>(SD.usedBytes() / (1024ULL * 1024ULL));
 }
@@ -165,39 +183,39 @@ void SdCardLogger::logTelemetrySnapshot(const char* utcIso,
                                         uint8_t maxNodes) {
     if (!mounted_ || !nodes || maxNodes == 0U) return;
 
-    // One file per boot, 100 boots per folder so the per-second open never scans a long directory.
-    // Always append: opening with FILE_WRITE truncates, and the old "exists? append : write" check
-    // could wipe the whole history on one transient SPI error.
-    char dir[32];
-    char path[64];
-    std::snprintf(dir, sizeof(dir), "%s/log_%03lu",
-                  kRootDir, static_cast<unsigned long>(bootId_ / 100UL));
-    std::snprintf(path, sizeof(path), "%s/telemetry_b%05lu.csv",
-                  dir, static_cast<unsigned long>(bootId_));
+    // Keep the per-boot telemetry CSV handle open and flush every 5 s instead of reopening/closing
+    // FAT32 on every 1 Hz sample (cuts SPI stalls and microSD wear ~5x).
+    if (!telemetryFile_) {
+        char dir[32];
+        char path[64];
+        std::snprintf(dir, sizeof(dir), "%s/log_%03lu",
+                      kRootDir, static_cast<unsigned long>(bootId_ / 100UL));
+        std::snprintf(path, sizeof(path), "%s/telemetry_b%05lu.csv",
+                      dir, static_cast<unsigned long>(bootId_));
 
-    // File::size() is not valid on a file that append-mode has just created, so "is it new" has to
-    // be asked before opening. Once per mount is enough.
-    bool writeHeader = false;
-    if (!telemetryPrepared_) {
-        if (!SD.exists(dir) && !SD.mkdir(dir)) {
+        bool writeHeader = false;
+        if (!telemetryPrepared_) {
+            if (!SD.exists(dir) && !SD.mkdir(dir)) {
+                mounted_ = false;
+                return;
+            }
+            writeHeader = !SD.exists(path);
+        }
+
+        telemetryFile_ = SD.open(path, FILE_APPEND);
+        if (!telemetryFile_) {
             mounted_ = false;
             return;
         }
-        writeHeader = !SD.exists(path);
-    }
+        telemetryPrepared_ = true;
+        lastFlushMs_ = uptimeMs;
 
-    File f = SD.open(path, FILE_APPEND);
-    if (!f) {
-        mounted_ = false;
-        return;
-    }
-    telemetryPrepared_ = true;
-
-    if (writeHeader) {
-        f.println("utc_iso,uptime_ms,severity,wheel_code,node_id,slot,from_trailer,"
-                  "temp_l_c,temp_r_c,vib_l_mms,vib_r_mms,freq_l_hz,freq_r_hz,flags,"
-                  "side,crest_l,crest_r,kurt_l,kurt_r,hf_l,hf_r,z_l,z_r,"
-                  "moving_l,moving_r,silent_l,silent_r,reason");
+        if (writeHeader) {
+            telemetryFile_.println("utc_iso,uptime_ms,severity,wheel_code,node_id,slot,from_trailer,"
+                                   "temp_l_c,temp_r_c,vib_l_mms,vib_r_mms,freq_l_hz,freq_r_hz,flags,"
+                                   "side,crest_l,crest_r,kurt_l,kurt_r,hf_l,hf_r,z_l,z_r,"
+                                   "moving_l,moving_r,silent_l,silent_r,reason");
+        }
     }
 
     const char* tsStr  = (utcIso && utcIso[0] != '\0') ? utcIso : "1970-01-01T00:00:00Z";
@@ -249,8 +267,8 @@ void SdCardLogger::logTelemetrySnapshot(const char* utcIso,
             reasonStr);
 
         if (len > 0) {
-            if (f.println(row) == 0U) {
-                f.close();
+            if (telemetryFile_.println(row) == 0U) {
+                closeTelemetryFile();
                 mounted_ = false;
                 return;
             }
@@ -258,8 +276,10 @@ void SdCardLogger::logTelemetrySnapshot(const char* utcIso,
         }
     }
 
-    f.flush();
-    f.close();
+    if (uptimeMs - lastFlushMs_ >= kSdFlushPeriodMs) {
+        telemetryFile_.flush();
+        lastFlushMs_ = uptimeMs;
+    }
 }
 
 bool SdCardLogger::saveAnomalyBurst(uint32_t seq,
@@ -268,6 +288,7 @@ bool SdCardLogger::saveAnomalyBurst(uint32_t seq,
                                     const char* jsonPayload) {
     (void)severity;
     if (!mounted_ || !jsonPayload || jsonPayload[0] == '\0') return false;
+    flushTelemetry();
 
     if (!ensureDirectories()) {
         mounted_ = false;
