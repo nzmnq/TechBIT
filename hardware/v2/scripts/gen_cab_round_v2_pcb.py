@@ -5,6 +5,7 @@
 
   PY=/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/3.9/bin/python3.9
   $PY scripts/gen_cab_round_v2_pcb.py radio solve    # шукає місця деталям, пише scripts/cab_round_place.json
+  $PY scripts/gen_cab_round_v2_pcb.py radio resolve R1 C2   # те саме лише для названих і нових деталей, решта на місці
   $PY scripts/gen_cab_round_v2_pcb.py radio place    # розміщення з файла й ручні траси, перевірка накладень
   $PY scripts/gen_cab_round_v2_pcb.py radio route    # усе: розміщення, трасування, полігони
   (те саме з power)
@@ -246,7 +247,8 @@ def modem_rot(rot):
 
 
 # ------------------------------------------------------------------ розкладання
-def solve(geom, seeds=8, moves=3e7):
+def solve(geom, seeds=8, moves=3e7, keep=None):
+    """keep: ref -> (x, y, кут, бік) для деталей, які лишаються на своїх місцях (часткове розкладання)."""
     comps = geom.comps
     nets = {}
 
@@ -271,12 +273,18 @@ def solve(geom, seeds=8, moves=3e7):
         return vs
 
     table = fixed_table(geom)
+    table.update({ref: tuple(v) for ref, v in (keep or {}).items()})    # збережене місце важить більше за таблицю FIXED
     for ref, (x, y, rot, side) in table.items():
         add(ref, (x, y), single(ref, [(side, rot)]), [ref])
     if KEEP:
         add("keep", (0, 0), [(KEEP, [], {})], [])
     inblock = set()
     for name, parts in BLOCKS.items():
+        held = [p[0] for p in parts if p[0] in table]
+        if len(held) == len(parts):                             # блок цілком лишається на місці
+            continue
+        if held:
+            raise SystemExit(f"блок {name}: назвіть і решту його деталей, зараз закріплено лише {' '.join(held)}")
         vs = []
         for rot in (0, 90, 180, 270):
             rects, pads, place = [], [], {}
@@ -525,7 +533,7 @@ def preroute_bb(c, u, l, n1, n2):
     pin, track = local(c, u)
     for pins, pad, name in (((9, 8), 1, n1), ((6, 7), 2, n2)):
         pa, pb, pl = pin(u, pins[0]), pin(u, pins[1]), pin(l, pad)
-        track(name, [pa, pb], 0.3)
+        track(name, [pa, pb], 0.24)
         track(name, [pb, (pl[0], pb[1] + 0.75), pl], 0.45)
 
 
@@ -946,22 +954,28 @@ def write_project():
 
 def rf_fence(board, step=1.6, off=1.15):
     """Земляні переходи вздовж ліній антен."""
-    cu, gnd, n = Copper(board), board.FindNet("GND"), 0
+    cu, gnd, done = Copper(board), board.FindNet("GND"), []
     for t in [t for t in board.GetTracks() if t.GetNetname() in RF_NETS and not isinstance(t, pcbnew.PCB_VIA)]:
         x1, y1 = to_mm(t.GetStart().x) - OX, to_mm(t.GetStart().y) - OY
         x2, y2 = to_mm(t.GetEnd().x) - OX, to_mm(t.GetEnd().y) - OY
         d = math.hypot(x2 - x1, y2 - y1)
         if d < 0.8:
             continue
+        ux, uy = (x2 - x1) / d, (y2 - y1) / d
         for k in range(int(d / step) + 1):
-            for s in (off, -off):
-                x = x1 + (x2 - x1) * k * step / d - s * (y2 - y1) / d
-                y = y1 + (y2 - y1) * k * step / d + s * (x2 - x1) / d
-                if cu.via_ok(x, y, "GND"):
-                    a.add_via(board, gnd, x, y, 0.5, 0.3, locked=False)
-                    cu.add(board.GetTracks()[-1])
-                    n += 1
-    print("RF ground vias:", n)
+            for side in (1, -1):
+                # точне місце може бути зайняте площадкою: шукаємо найближче вільне, не далі 2 мм від лінії
+                spots = [(k * step + da, side * (off + do)) for do in (0, 0.15, 0.3, 0.45, 0.65, 0.85)
+                         for da in (0, 0.3, -0.3, 0.6, -0.6)]
+                for al, s in spots:
+                    x, y = x1 + ux * al - s * uy, y1 + uy * al + s * ux
+                    if any(math.hypot(x - p, y - q) < 0.9 for p, q in done):
+                        break                    # біля цього місця перехід уже стоїть
+                    if cu.via_ok(x, y, "GND"):
+                        a.add_via(board, gnd, x, y, 0.5, 0.3, locked=False)
+                        done.append((x, y))
+                        break
+    print("RF ground vias:", len(done))
 
 
 def main(args):
@@ -969,6 +983,15 @@ def main(args):
     comps, pad_net = a.load_netlist()
     if stage == "solve":
         save_table(solve(Geom(comps, pad_net), moves=float(args[1]) if len(args) > 1 else 3e7))
+    if stage == "resolve":                                      # лише названі й нові деталі, решта стоїть де стояла
+        was = json.load(open(PLACE_FILE, encoding="utf-8"))[BOARD]
+        free = set(args[1:])
+        unknown = sorted(free - set(comps))
+        if unknown:
+            raise SystemExit("немає у схемі: " + " ".join(unknown))
+        keep = {ref: v for ref, v in was.items() if ref in comps and ref not in free}
+        print("шукаємо місця для:", " ".join(sorted(set(comps) - set(keep) - set(fixed_table(None)))))
+        save_table(solve(Geom(comps, pad_net), keep=keep))
     path = os.path.join(PRJ, NAME + ".kicad_pcb")
     board, net = build(comps, pad_net)
     err = verify_layout(board)

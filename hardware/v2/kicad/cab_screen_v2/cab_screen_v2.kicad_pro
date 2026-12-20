@@ -339,7 +339,11 @@
       },
       {
         "netclass": "Power",
-        "pattern": "/power/SW_3V8"
+        "pattern": "/power/L1_3V8"
+      },
+      {
+        "netclass": "Power",
+        "pattern": "/power/L2_3V8"
       }
     ]
   },

@@ -2,7 +2,7 @@
 """Генератор схеми кабінного приладу TechBIT v2 (KiCad 10): одна плата `cab_screen_v2`.
 
 Прилад за формою як Spotify Car Thing: екран 3,5", праворуч ручка, під нею кнопка.
-  живлення  USB-C 5 В від зарядки водія, два понижувачі TPS563201: 3V3 і MODEM_3V8
+  живлення  USB-C 5 В від зарядки водія; 3V3 - понижувач TPS563201, MODEM_3V8 - понижувач-підвищувач TPS63020
   мозок     ESP32-S3-WROOM-1-N8R2
   екран     готовий модуль MSP3525 (3,5" IPS, ST7796U, без сенсора) на роз'ємі J4
   зв'язок   модем A7670E-FASE: LTE і GNSS
@@ -52,6 +52,7 @@ NPN, NMOS_P = c.NPN, c.NMOS_P
 R0402, C0402, R0603, C0603, C0805, C1206 = c.R0402, c.C0402, c.R0603, c.C0603, c.C0805, c.C1206
 SOT23, SOT23_6, SOD123F, SMA, TANT_D, UFL, FB0805 = c.SOT23, c.SOT23_6, c.SOD123F, c.SMA, c.TANT_D, c.UFL, c.FB0805
 S3 = c.S3
+VSON14 = r.VSON14
 FP_S3 = f"{LIB}:ESP32-S3-WROOM-1_EdgeNotch"
 FP_LCD = "Connector_PinSocket_2.54mm:PinSocket_1x14_P2.54mm_Vertical"
 FP_ENC = "Rotary_Encoder:RotaryEncoder_Alps_EC11E-Switch_Vertical_H20mm"
@@ -62,11 +63,12 @@ g.PARTS.update({
     "TPS563201": ("C116592", "TPS563201DDCR"),
     "2.2u/4.5A": ("C167206", "FXL0420-2R2-M"),
     "33k 1%": ("C4216", "0603WAF3302T5E"),
-    "39k 1%": ("C23153", "0603WAF3902T5E"),
+    "100n/0402": ("C1525", "CL05B104KO5NNNC"),
+    "1u/0402": ("C52923", "CL05A105KA5NQNC"),
     "ESP32-S3-WROOM-1-N8R2": ("C2913204", "ESP32-S3-WROOM-1-N8R2"),
     "EC11E15244B2": ("C470754", "EC11E15244B2"),
     "10n": ("C100042", "CC0603KRX7R9BB103"),                  # C57112 закінчився на LCSC
-    "47n/0402": ("C97998", "LQG15HS47NJ02D"),                # C27151 на LCSC більше немає
+    "27n/0402": ("C12669", "LQG15HS27NJ02D"),                # власний резонанс від 1,7 ГГц; у 47 нГн він від 1,0 ГГц
     "BTN": ("C393938", "TS665CJ"),
     "LCD MSP3525": ("C2905423", "KH-2.54FH-1X20P-H8.5"),      # гніздо 1 x 20, відрізати 14
 })
@@ -113,11 +115,46 @@ def buck(s, X, Y, u, k, rail, en, CI, CB, L_, RT, RTval, RB, CO, tp):
     return o[0] + 66, sy
 
 
+def buckboost(s, X, Y, u, k, rail, en, CI, CA, L_, RT, RB, RBval, CO, tp):
+    """TPS63020: вхід 5V, вихід rail. Vout = 0,5 В * (1 + RT/RB). Тримає вихід і тоді, коли вхід нижчий за нього."""
+    s.sym(f"{LIB}:TPS63020", u, "TPS63020", (X, Y))
+    x, y = s.P(u, 10)
+    s.wire((x, y), (x - 58, y))
+    s.pwr("5V", (x - 58, y))
+    s.hang(C, CI[0], "10u/10V", C0805, (x - 51, y))             # ліворуч від мітки EN, щоб написи не накладалися
+    s.hang(C, CI[1], "10u/10V", C0805, (x - 40, y))
+    s.stub(u, 12, "L", n=8, glob=en, shape="input")
+    side(s, "5V", s.P(u, 13), -1)                               # PS/SYNC = 1: завжди ШІМ 2,4 МГц, без пачок
+    ax, ay = s.P(u, 1)
+    s.wire((ax, ay), (ax - 12, ay))
+    s.lab(f"VINA_{k}", (ax - 11.5, ay))
+    s.hang(C, CA, "100n", C0603, (ax - 12, ay))
+    for pin in (2, 15):
+        s.pwr("GND", s.P(u, pin))
+    x8, y8 = s.P(u, 8)
+    x6, y6 = s.P(u, 6)
+    s.wire((x8, y8), (x8 + 4, y8), (x8 + 4, y8 - 6))
+    p = s.ser(L, L_, "1.5u/5A", r.L_BB, (x8 + 4, y8 - 6))
+    s.wire(p, (x6 + 14, y8 - 6), (x6 + 14, y6), (x6, y6))
+    s.lab(f"L1_{k}", (x8 + 0.5, y8))
+    s.lab(f"L2_{k}", (x6 + 5, y6))
+    vx, vy = s.P(u, 4)
+    s.wire((vx, vy), (vx + 72, vy))
+    c.fb_divider(s, vx + 22, vy, f"FB_{k}", RT, "1M", RB, RBval)
+    s.stub(u, 3, "R", f"FB_{k}", n=8)
+    s.ncp(u, 14)
+    for i, ref in enumerate(CO):
+        s.hang(C, ref, "22u/10V", C1206, (vx + 34 + 10 * i, vy))
+    s.pwr(rail, (vx + 64, vy))
+    s.tp(tp, rail, (vx + 72, vy))
+    return vx + 72, vy
+
+
 def sheet_power():
     s = Sheet("power", "Живлення: USB-C 5 В, 3V3, MODEM_3V8", 2)
     s.text("ВХІД: USB-C 5 В ВІД ЗАРЯДКИ ВОДІЯ", (20, 26), 2.2, True)
     s.text("R1, R2 (5,1 кОм) кажуть зарядці, що під'єднано споживача: працює й кабель C-C.\n"
-           "Потрібна зарядка 5 В / 3 А: модем бере імпульси. Нижче 4,5 В на вході понижувачі вже поза паспортом.\n"
+           "Потрібна зарядка 5 В / 3 А: модем бере імпульси. Нижче 4,5 В на вході U1 (3V3) уже поза паспортом.\n"
            "D+ і D- йдуть у ESP32-S3: через цей самий роз'єм прошиваємо прилад із комп'ютера.", (20, 42))
     s.sym("Connector:USB_C_Receptacle_USB2.0_16P", "J11", "USB-C", (40, 76),
           fp="Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12")
@@ -169,11 +206,14 @@ def sheet_power():
     # ---------------- понижувачі
     s.text("3V3 = 0,768 В * (1 + 33/10) = 3,30 В: ESP32, ПІДТЯЖКИ", (20, 112), 2.2, True)
     buck(s, 70, 132, "U1", "3V3", "3V3", None, "C10", "C11", "L1", "R10", "33k 1%", "R11", ("C12", "C13"), "TP2")
-    s.text("MODEM_3V8 = 0,768 В * (1 + 39/10) = 3,76 В: ЛИШЕ МОДЕМ", (20, 160), 2.2, True)
-    s.text("EN притягнутий до землі: без команди контролера модем знеструмлений. R23 розряджає вихід: після вимкнення\n"
-           "чекати щонайменше 3 с, щоб модем стартував із нуля.", (20, 168))
-    x, y = buck(s, 70, 188, "U2", "3V8", "MODEM_3V8", "MODEM_PWR_EN", "C20", "C21", "L2", "R20", "39k 1%", "R21",
-                ("C22", "C23"), "TP3")
+    s.text("MODEM_3V8 = 0,5 В * (1 + 1000/150) = 3,83 В: ЛИШЕ МОДЕМ", (20, 160), 2.2, True)
+    s.text("TPS63020 - понижувач-підвищувач: тримає 3,83 В, навіть коли кабель і зарядка під імпульсом модема просідають\n"
+           "до 4 В і нижче. Понижувач TPS563201 тут не годиться: із 5 В на 3,8 В йому бракує запасу за коефіцієнтом\n"
+           "заповнення (мін. пауза до 310 нс за 580 кГц). EN притягнутий до землі: без команди контролера модем\n"
+           "знеструмлений. R23 розряджає вихід: після вимкнення чекати щонайменше 3 с, щоб модем стартував із нуля.",
+           (20, 168))
+    x, y = buckboost(s, 100, 198, "U2", "3V8", "MODEM_3V8", "MODEM_PWR_EN", ("C20", "C21"), "C24", "L2", "R20", "R21",
+                     "150k 1%", ("C22", "C23", "C25"), "TP3")
     s.wire((x, y), (x + 8, y))
     s.hang(R, "R23", "1k", R0603, (x + 8, y))
     s.wire((200, 110), (226, 110))
@@ -355,8 +395,18 @@ def sheet_modem():
     s.wire(cpt, (cpt[0] + 10, cpt[1]))
     s.glab("MODEM_STATUS_N", (cpt[0] + 10, cpt[1]), 0, "output")
     s.text("MODEM_STATUS_N = 0: модем працює.", (284, 80))
+    s.wire((70, 146), (112, 146))
+    s.lab("GNSS_1V8", (70, 146))
+    s.hang(C, "C87", "100n/0402", C0402, (82, 146))
+    s.hang(C, "C88", "100n/0402", C0402, (97, 146))
+    s.hang(C, "C89", "1u/0402", C0402, (112, 146))
+    s.text("C87 і C89 - біля виводу 97 (живлення GNSS), C88 - біля виводу 116 (резервне живлення).", (70, 162))
+    s.text("L5: 27 нГн із власним резонансом від 1,7 ГГц - на 1575 МГц ще дросель.", (226, 144))
 
 ''' + src[b:]
+    if src.count('"47n/0402"') != 1:
+        raise SystemExit("sheet_modem: дросель L5 не знайдено")
+    src = src.replace('"47n/0402"', '"27n/0402"')
     ns = dict(vars(r), level_shifters=level_shifters)
     exec(compile(src, "sheet_modem", "exec"), ns)
     return ns["sheet_modem"]()
@@ -370,7 +420,7 @@ def write_root(sheets):
     root.text("Прилад на панелі: екран 3,5\", ручка, кнопка. Слухає основні модулі тягача й причепа по Bluetooth Long Range,\n"
               "показує стан 8 коліс, подає звук, шле дані через LTE, роздає модулям час і швидкість із GNSS.\n"
               "Обробки вібрації тут немає: вона в основних модулях. Живлення - 5 В USB-C від зарядки водія.", (20, 46), 1.8)
-    descr = {"power": "USB-C 5 В, захист,\nTPS563201 -> 3V3,\nTPS563201 -> MODEM_3V8",
+    descr = {"power": "USB-C 5 В, захист,\nTPS563201 -> 3V3,\nTPS63020 -> MODEM_3V8",
              "mcu": "ESP32-S3-WROOM-1,\nекран MSP3525, ручка,\nкнопка, базер",
              "modem": "A7670E-FASE: LTE і GNSS,\nnano-SIM, 2 x U.FL,\nрівні 1,8 <-> 3,3 В"}
     boxes = []
@@ -396,7 +446,7 @@ def write_root(sheets):
 # ====================================================== очікуваний нетлист
 # Таблицю складено від руки за задумом схеми, а не з виводу генератора: це незалежна перевірка.
 EXPECTED = f"""
-5V: J11.A4 J11.A9 J11.B4 J11.B9 D5.1 C1.1 C2.1 TP1.1 U5.5 R3.1 U1.3 U1.5 C10.1 U2.3 C20.1 J4.1 C67.1 C68.1 BZ1.1 D6.1
+5V: J11.A4 J11.A9 J11.B4 J11.B9 D5.1 C1.1 C2.1 TP1.1 U5.5 R3.1 U1.3 U1.5 C10.1 U2.10 U2.11 U2.13 C20.1 C21.1 J4.1 C67.1 C68.1 BZ1.1 D6.1
 CC1: J11.A5 R1.1
 CC2: J11.B5 R2.1
 USB_CON_DP: J11.A6 J11.B6 U5.1
@@ -408,11 +458,12 @@ BST_3V3: U1.6 C11.1
 SW_3V3: U1.2 C11.2 L1.1
 FB_3V3: U1.4 R10.2 R11.1
 3V3: L1.2 R10.1 C12.1 C13.1 TP2.1 U7.2 C62.1 C63.1 R61.1 R62.1 R40.1 R41.1 R42.1 R63.1 R97.1 R77.1
-BST_3V8: U2.6 C21.1
-SW_3V8: U2.2 C21.2 L2.1
-FB_3V8: U2.4 R20.2 R21.1
-MODEM_3V8: L2.2 R20.1 C22.1 C23.1 TP3.1 R23.1 FB8.1
-MODEM_PWR_EN: U2.5 R22.1 U7.6 TP7.1
+VINA_3V8: U2.1 C24.1
+L1_3V8: U2.8 U2.9 L2.1
+L2_3V8: U2.6 U2.7 L2.2
+FB_3V8: U2.3 R20.2 R21.1
+MODEM_3V8: U2.4 U2.5 R20.1 C22.1 C23.1 C25.1 TP3.1 R23.1 FB8.1
+MODEM_PWR_EN: U2.12 R22.1 U7.6 TP7.1
 EN: U7.3 R61.2 C64.1
 BOOT: U7.27 R62.2 SW2.1
 LCD_RST: U7.17 J4.4
@@ -450,7 +501,7 @@ MDM_TXD: U14.9 Q8.2
 MDM_RXD: U14.10 Q9.3 R99.2
 MDM_STATUS: U14.66 R78.1
 STATUS_B: R78.2 R79.1 Q10.1
-GNSS_1V8: R84.2 U14.97 U14.116
+GNSS_1V8: R84.2 U14.97 U14.116 C87.1 C88.1 C89.1
 MK_IN_3: U14.20 R85.1
 GNSS_EN: R85.2 U14.98
 U3_TXD: U14.50 R90.1
@@ -476,9 +527,9 @@ SIM_IO: R95.2 J13.7 U17.5
 RF_ANT: U14.60 C80.1
 RF_A: C80.2 C81.1 R80.1
 RF_B: R80.2 C82.1 J14.1
-GND: J11.A1 J11.A12 J11.B1 J11.B12 J11.SH R1.2 R2.2 D5.2 C1.2 C2.2 U5.2 R4.2 C3.2 U1.1 C10.2 R11.2 C12.2 C13.2 U2.1 C20.2 R21.2 C22.2 C23.2 R22.2 R23.2 TP4.1 U7.1 U7.40 U7.41 C62.2 C63.2 C64.2 SW2.2 SW3.C SW3.S2 SW3.MP C40.2 C41.2 C42.2 C65.2 SW1.2 J4.2 C67.2 C68.2 Q4.2 R39.2 Q10.2 R79.2 {r.MDM_GND} C81.2 C82.2 J14.2 C84.2 C85.2 J15.2 C70.2 C71.2 C72.2 C73.2 C74.2 C75.2 D15.2 Q6.2 R87.2 Q7.2 R89.2 C86.2 J13.5 J13.SH C78.2 U17.2
+GND: J11.A1 J11.A12 J11.B1 J11.B12 J11.SH R1.2 R2.2 D5.2 C1.2 C2.2 U5.2 R4.2 C3.2 U1.1 C10.2 R11.2 C12.2 C13.2 U2.2 U2.15 C20.2 C21.2 C24.2 R21.2 C22.2 C23.2 C25.2 R22.2 R23.2 TP4.1 U7.1 U7.40 U7.41 C62.2 C63.2 C64.2 SW2.2 SW3.C SW3.S2 SW3.MP C40.2 C41.2 C42.2 C65.2 SW1.2 J4.2 C67.2 C68.2 Q4.2 R39.2 Q10.2 R79.2 {r.MDM_GND} C81.2 C82.2 J14.2 C84.2 C85.2 J15.2 C70.2 C71.2 C72.2 C73.2 C74.2 C75.2 D15.2 Q6.2 R87.2 Q7.2 R89.2 C86.2 C87.2 C88.2 C89.2 J13.5 J13.SH C78.2 U17.2
 """
-EXPECTED_NC = ("J11.A8 J11.B8 U7.39 U7.38 U7.15 U7.12 U7.28 U7.29 U7.30 U7.35 U7.26 U7.16 U7.25 J4.10 J4.11 J4.12 J4.13 "
+EXPECTED_NC = ("U2.14 J11.A8 J11.B8 U7.39 U7.38 U7.15 U7.12 U7.28 U7.29 U7.30 U7.35 U7.26 U7.16 U7.25 J4.10 J4.11 J4.12 J4.13 "
                "U17.6 J13.6 U14.22 U14.52 U14.8 U14.7 U14.3 U14.4 U14.5 U14.34 U14.93 U14.100 "
                + " ".join(f"U14.{n}" for n in c.A7670_UNUSED
                           if n not in (20, 49, 50, 95, 96, 97, 98, 99, 100, 116))).split()
@@ -509,10 +560,18 @@ def fp_wroom():
 def write_footprints():
     d = os.path.join(OUT, f"{LIB}.pretty")
     os.makedirs(d, exist_ok=True)
-    shutil.copy(os.path.join(HERE, "..", "kicad", "comm_node_v2", "TechBIT_v2.pretty",
-                             "SIMCom_A7670_LCC-124.kicad_mod"), d)
+    # 20 внутрішніх земляних площадок 2,1 x 2,1 мм: вікно трафарета 1,7 x 1,7 мм (65 % площі), щоб модуль не «плавав»
+    t = open(os.path.join(HERE, "..", "kicad", "archive", "comm_node_v2", "TechBIT_v2.pretty",
+                          "SIMCom_A7670_LCC-124.kicad_mod"), encoding="utf-8").read()
+    big = '(size 2.1 2.1) (layers "F.Cu" "F.Paste" "F.Mask")'
+    if t.count(big) != 20:
+        raise SystemExit("SIMCom_A7670_LCC-124: внутрішніх земляних площадок не 20")
+    with open(os.path.join(d, "SIMCom_A7670_LCC-124.kicad_mod"), "w", encoding="utf-8") as f:
+        f.write(t.replace(big, big + " (solder_paste_margin -0.2)"))
     with open(os.path.join(d, "ESP32-S3-WROOM-1_EdgeNotch.kicad_mod"), "w", encoding="utf-8") as f:
         f.write(fp_wroom())
+    with open(os.path.join(d, r.DSJ14_NAME + ".kicad_mod"), "w", encoding="utf-8") as f:
+        f.write(r.fp_dsj14())
     with open(os.path.join(OUT, "fp-lib-table"), "w", encoding="utf-8") as f:
         f.write(f'(fp_lib_table\n  (version 7)\n  (lib (name "{LIB}")(type "KiCad")'
                 f'(uri "${{KIPRJMOD}}/{LIB}.pretty")(options "")(descr "TechBIT v2"))\n)\n')
@@ -530,7 +589,7 @@ def main():
     for sh in sheets:
         sh.write()
     write_root(sheets)
-    keep = RAILS | {"A7670E_GNSS"}
+    keep = RAILS | {"A7670E_GNSS", "TPS63020"}
     with open(os.path.join(OUT, f"{LIB}.kicad_sym"), "w", encoding="utf-8") as f:
         f.write('(kicad_symbol_lib\n\t(version 20251024)\n\t(generator "techbit_gen")\n'
                 '\t(generator_version "10.0")\n')
