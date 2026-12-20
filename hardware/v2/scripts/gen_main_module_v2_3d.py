@@ -5,6 +5,7 @@
   - USB_C_Receptacle_G-Switch_GT-USB-7051A.step
   - microSD_HC_Molex_47219-2001.step
   - SW_Push_1P1T_XKB_TS-1187A.step
+  - Fuse_Littelfuse-NANO2-452.step
 
 Пише у kicad/main_module_v2/3dmodels/. Чистий Python без сторонніх бібліотек.
 Конвенція координат KiCad STEP: X_step = X_fp, Y_step = -Y_fp, Z_step = Z_up (мм).
@@ -326,13 +327,23 @@ def make_ts1187a():
     sb.write(os.path.join(OUT, "SW_Push_1P1T_XKB_TS-1187A.step"))
 
 
+def make_nano2():
+    """Littelfuse NANO2 серії 452: 6,10 x 2,69 x 2,69 мм, керамічний корпус і два ковпачки."""
+    sb = StepBuilder("Fuse_Littelfuse-NANO2-452")
+    sb.add_box_fp(-1.85, 1.85, -1.25, 1.25, 0.10, 2.60, COL_IVORY)
+    for x0, x1 in ((-3.05, -1.85), (1.85, 3.05)):
+        sb.add_box_fp(x0, x1, -1.345, 1.345, 0.0, 2.69, COL_SHIELD)
+    sb.write(os.path.join(OUT, "Fuse_Littelfuse-NANO2-452.step"))
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     make_esp32_s3_wroom_1u()
     make_usbc()
     make_microsd()
     make_ts1187a()
-    print("generated 4 STEP models in", OUT)
+    make_nano2()
+    print("generated 5 STEP models in", OUT)
 
 
 if __name__ == "__main__":

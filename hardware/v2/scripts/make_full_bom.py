@@ -293,7 +293,7 @@ def what(value, ref):
 
 def load_module(mod):
     """Повертає (заводські рядки, усі позиції зі схеми, звідки взято заводські рядки)."""
-    out = os.path.join(ROOT, "kicad", mod["prj"], "output")
+    out = os.path.join(ROOT, "kicad", "archive", mod["prj"], "output")     # плати ревізії B лежать в архіві
     sch_path = os.path.join(out, mod["prj"] + "_bom.csv")
     jlc_path = os.path.join(out, "jlcpcb", mod["prj"] + "_bom_jlc.csv")
     sch = {}

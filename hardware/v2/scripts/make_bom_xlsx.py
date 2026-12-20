@@ -1048,7 +1048,7 @@ def write_sheet(ws, items):
 # своєї машини. Схеми такої плати ще немає, тож склад виводимо з нинішньої схеми основного модуля:
 # аркуш AFE (вібрація двох коліс) повторюємо, шину CAN прибираємо, термопари переводимо на ADS1118.
 VARIANT = "Варіант — 1 модуль на машину"
-SCH_DIR = os.path.join(B.ROOT, "kicad", "comm_node_v2")
+SCH_DIR = os.path.join(B.ROOT, "kicad", "archive", "comm_node_v2")     # плата ревізії B лежить в архіві
 
 
 def sheet_refs(name):
