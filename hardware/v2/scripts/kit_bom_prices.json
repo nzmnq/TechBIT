@@ -1857,20 +1857,21 @@
    "unit": "шт",
    "buy_qty": 10,
    "shop": "AliExpress",
-   "unit_price": 8,
-   "url": "https://aliexpress.com/w/wholesale-100uF-63V-SMD-electrolytic-10x10.html",
-   "shipping": "від ~400 грн (Choice), інакше залежить від продавця",
+   "unit_price": 22.569,
+   "url": "https://www.aliexpress.com/item/1005005427427871.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Radiomag",
    "alt_url": "https://www.rcscomponents.kiev.ua/product/100uf-63v-smd-10x10-5mm-ecs-vt-63v107m-elektrolitychnyi-kondensator-smd_225377.html",
    "alt_total": 62,
-   "status": "estimate",
-   "note": "10x10 SMD 100 мкФ 63 В, лот 10 шт; у Радіомаг ECS-VT 6,5 грн без ПДВ, мін. 8 шт, очікується 08.03.2027",
+   "status": "checked",
+   "note": "AliExpress Choice (у кошику): 10 шт 100uF 63V 10×10.5мм = 225,69 грн",
    "sch": [
     [
      "100u/63V",
      "CP_Elec_10x10"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "conn",
@@ -1929,17 +1930,17 @@
    "mpn": "15EDGRM-3.5-05P (аналог MC 1,5/5-GF-3,5)",
    "package": "крок 3,5 мм",
    "kit_qty": 8,
-   "unit": "лот",
-   "buy_qty": 2,
+   "unit": "наб",
+   "buy_qty": 1,
    "shop": "AliExpress",
-   "unit_price": 134.29,
-   "url": "https://www.aliexpress.com/item/1005002951702737.html",
-   "shipping": "ні (AliExpress Choice, безкоштовна доставка)",
+   "unit_price": 472.79,
+   "url": "https://www.aliexpress.com/item/1005012200993568.html",
+   "shipping": "так (Standard, безкоштовна доставка)",
    "alt_shop": "Radiomag",
    "alt_url": "https://www.rcscomponents.kiev.ua/search?q=15EDGRM-3.5-05P",
    "alt_total": 960,
    "status": "checked",
-   "note": "Лот 5 пар (розетка + вилка) 5P, SKU 5P; беремо 2 лоти = 10 пар на 8 потрібних. Ціна 134,29 грн за лот з Choice, 4 000+ продажів. Старе посилання 1005010389797955 разом з доставкою ~920 грн для 5P і 3P",
+   "note": "AliExpress (Googou Store, у кошику): 10 пар 15EDGKM/2EDGKM-3.5mm 5P curved pin З ФЛАНЦЯМИ (гвинтова фіксація) = 472,79 грн",
    "sch": [
     [
      "WHEEL_1L",
@@ -1957,7 +1958,8 @@
      "WHEEL_2R",
      "PhoenixContact_MC_1,5_5-GF-3.5_1x05_P3.50mm_Horizontal_ThreadedFlange"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "conn",
@@ -1966,23 +1968,24 @@
    "mpn": "15EDGRM-3.5-03P (аналог MC 1,5/3-GF-3,5)",
    "package": "крок 3,5 мм",
    "kit_qty": 2,
-   "unit": "лот",
+   "unit": "наб",
    "buy_qty": 1,
    "shop": "AliExpress",
-   "unit_price": 113.9,
-   "url": "https://www.aliexpress.com/item/1005002951702737.html",
-   "shipping": "ні (AliExpress Choice, безкоштовна доставка)",
+   "unit_price": 378.29,
+   "url": "https://www.aliexpress.com/item/1005012200993568.html",
+   "shipping": "так (Standard, безкоштовна доставка)",
    "alt_shop": "Radiomag",
    "alt_url": "https://www.rcscomponents.kiev.ua/search?q=15EDGRM-3.5-03P",
    "alt_total": null,
    "status": "checked",
-   "note": "Лот 5 пар (розетка + вилка) 3P, SKU 3P; потрібно 2 пари, 1 лот. Ціна 113,90 грн за лот з Choice",
+   "note": "AliExpress (Googou Store, у кошику): 10 пар 15EDGKM/2EDGKM-3.5mm 3P curved pin З ФЛАНЦЯМИ (гвинтова фіксація) = 378,29 грн",
    "sch": [
     [
      "PWR_IN",
      "PhoenixContact_MC_1,5_3-GF-3.5_1x03_P3.50mm_Horizontal_ThreadedFlange"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "conn",
@@ -2198,18 +2201,19 @@
    "shop": "AliExpress",
    "unit_price": 17.909,
    "url": "https://www.aliexpress.com/item/1005009717925296.html",
-   "shipping": "ні (AliExpress Choice, безкоштовна доставка)",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "LCSC C165948",
    "alt_url": "https://www.lcsc.com/product-detail/C165948.html",
    "alt_total": null,
    "status": "checked",
-   "note": "Choice, лот 10 шт за 179,09 грн, безкоштовна доставка. Потрібна 1 шт на комплект (основний модуль бере GT-USB-7051A з LCSC); точний код LCSC C165948",
+   "note": "AliExpress Choice (у кошику): 10 шт TYPE-C-31-M-12 = 179,09 грн (для cab_screen_v2)",
    "sch": [
     [
      "USB-C",
      "USB_C_Receptacle_HRO_TYPE-C-31-M-12"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "conn",
@@ -2425,14 +2429,15 @@
    "unit": "шт",
    "buy_qty": 10,
    "shop": "AliExpress",
-   "unit_price": 28.4,
+   "unit_price": 40.259,
    "url": "https://www.aliexpress.com/item/1005013541393120.html",
-   "shipping": "так (AliExpress Choice, кошик від ~10 USD)",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua (БЕЙСІТ)",
    "alt_url": "https://prom.ua/ua/p3216163198-kabelnyj-vvod-m16h15.html",
    "alt_total": 480,
-   "status": "estimate",
-   "note": "Набір 10 шт ~5,8 € (ціна залежить від розміру); у альтернативи отвори 4 мм — замало для КММ ~5 мм"
+   "status": "checked",
+   "note": "AliExpress Choice (у кошику): 10 шт M16 IP68 (2 отвори × 4 мм!) = 402,59 грн",
+   "in_cart": true
   },
   {
    "group": "main_off",
@@ -2442,16 +2447,17 @@
    "package": "",
    "kit_qty": 2,
    "unit": "шт",
-   "buy_qty": 10,
+   "buy_qty": 5,
    "shop": "AliExpress",
-   "unit_price": 10,
-   "url": "https://www.aliexpress.com/w/wholesale-m12-cable-gland-ip68-nylon.html",
-   "shipping": "так (AliExpress Choice, кошик від ~10 USD)",
+   "unit_price": 19.742,
+   "url": "https://www.aliexpress.com/item/1005009553387857.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=кабельний%20ввід%20M12",
    "alt_total": 60,
-   "status": "estimate",
-   "note": "Дешевше взяти набір 10 шт разом з M16 в одного продавця"
+   "status": "checked",
+   "note": "AliExpress Choice (у кошику): 5 шт M12x1.5 IP68 = 98,71 грн",
+   "in_cart": true
   },
   {
    "group": "main_off",
@@ -2482,14 +2488,15 @@
    "unit": "шт",
    "buy_qty": 2,
    "shop": "AliExpress",
-   "unit_price": 100,
-   "url": "https://www.aliexpress.com/item/1005007964430073.html",
-   "shipping": "так (AliExpress Choice, кошик від ~10 USD)",
+   "unit_price": 76.845,
+   "url": "https://www.aliexpress.com/item/1005010016099560.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/item/1005005281945233.html",
    "alt_total": 134,
    "status": "checked",
-   "note": "Вибрати SMA (не RP-SMA) і довжину 15 см"
+   "note": "AliExpress Choice (у кошику): 2 шт IPX→SMA-K (female) 15 см = 153,69 грн",
+   "in_cart": true
   },
   {
    "group": "main_off",
@@ -2501,14 +2508,15 @@
    "unit": "шт",
    "buy_qty": 2,
    "shop": "AliExpress",
-   "unit_price": 289,
-   "url": "https://www.aliexpress.com/item/1005013526878177.html",
-   "shipping": "так (AliExpress Choice, кошик від ~10 USD)",
+   "unit_price": 245.79,
+   "url": "https://www.aliexpress.com/item/1005005155227992.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress (HXANT cabinet)",
    "alt_url": "https://www.aliexpress.com/item/1005013315092002.html",
    "alt_total": 766,
    "status": "checked",
-   "note": "Часто має свій кабель 1,5-3 м — тоді RG58 подовжувач може бути коротшим або не потрібен"
+   "note": "AliExpress Choice (у кошику): 2 шт антена 2.4 ГГц 5dBi SMA male = 491,58 грн",
+   "in_cart": true
   },
   {
    "group": "main_off",
@@ -2518,16 +2526,17 @@
    "package": "",
    "kit_qty": 1,
    "unit": "шт",
-   "buy_qty": 1,
-   "shop": "AliExpress",
-   "unit_price": 295,
-   "url": "https://www.aliexpress.com/item/1005009356378807.html",
-   "shipping": "так (AliExpress Choice, кошик від ~10 USD)",
+   "buy_qty": 2,
+   "shop": "Radiomag (rcscomponents.kiev.ua)",
+   "unit_price": 62.4,
+   "url": "https://www.rcscomponents.kiev.ua/product/sma-vylka-na-kabel-em-sa001-rg58-ngt_73838.html",
+   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/item/1005004501793884.html",
    "alt_total": 330,
-   "status": "estimate",
-   "note": "5 м є у варіантах; ціна 3,71 € — для короткого, 5 м оцінено ~6 €. Перевірити пару роз'ємів male/female"
+   "status": "checked",
+   "note": "SMA-вилка EM-SA001-RG58-NGT Emico (код 73838, у кошику Radiomag), 2 шт × 52 без ПДВ; ціна з ПДВ 20% (кабель RG58 свій/окремо)",
+   "in_cart": true
   },
   {
    "group": "main_off",
@@ -2537,16 +2546,17 @@
    "package": "",
    "kit_qty": 1,
    "unit": "шт",
-   "buy_qty": 1,
-   "shop": "AliExpress",
-   "unit_price": 440,
-   "url": "https://www.aliexpress.com/item/1005009356378807.html",
-   "shipping": "так (AliExpress Choice, кошик від ~10 USD)",
+   "buy_qty": 2,
+   "shop": "Radiomag (rcscomponents.kiev.ua)",
+   "unit_price": 69.6,
+   "url": "https://www.rcscomponents.kiev.ua/product/sma-rozetka-na-kabel-em-sa013a-rg58-ngt_73840.html",
+   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
    "alt_shop": "AliExpress (LMR200 10 м, N–SMA)",
    "alt_url": "https://www.aliexpress.com/item/1005004161883467.html",
    "alt_total": 1146,
-   "status": "estimate",
-   "note": "RG58 на 2,4 ГГц ~0,8 дБ/м → ~8 дБ на 10 м; краще LMR200/240 або винести антену ближче"
+   "status": "checked",
+   "note": "SMA-розетка EM-SA013A-RG58-NGT Emico (код 73840, у кошику Radiomag), 2 шт × 58 без ПДВ; ціна з ПДВ 20% (кабель RG58 свій/окремо)",
+   "in_cart": true
   },
   {
    "group": "main_off",
@@ -2576,16 +2586,17 @@
    "package": "",
    "kit_qty": 2,
    "unit": "уп",
-   "buy_qty": 1,
+   "buy_qty": 10,
    "shop": "AliExpress",
-   "unit_price": 100,
-   "url": "https://www.aliexpress.com/w/wholesale-blade-fuse-3a.html",
-   "shipping": "так (AliExpress Choice, кошик від ~10 USD)",
+   "unit_price": 7.29,
+   "url": "https://www.aliexpress.com/item/1005006392461207.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=запобіжник%20ножовий%203А",
    "alt_total": 40,
-   "status": "estimate",
-   "note": "Пачка 10 шт, решта — запас"
+   "status": "checked",
+   "note": "AliExpress Choice (у кошику): 10 шт запобіжник 3А Standard ATC = 72,90 грн",
+   "in_cart": true
   },
   {
    "group": "main_off",
@@ -2595,16 +2606,17 @@
    "package": "",
    "kit_qty": 2,
    "unit": "уп",
-   "buy_qty": 1,
+   "buy_qty": 2,
    "shop": "AliExpress",
-   "unit_price": 150,
-   "url": "https://www.aliexpress.com/w/wholesale-waterproof-inline-blade-fuse-holder.html",
-   "shipping": "так (AliExpress Choice, кошик від ~10 USD)",
+   "unit_price": 80.63,
+   "url": "https://www.aliexpress.com/item/1005002366366037.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=тримач%20запобіжника%20герметичний",
    "alt_total": 120,
-   "status": "estimate",
-   "note": "Набір 5 шт"
+   "status": "checked",
+   "note": "AliExpress Choice (у кошику): 2 шт вологозахищений тримач Standard 16AWG = 161,26 грн",
+   "in_cart": true
   },
   {
    "group": "main_off",
@@ -2673,16 +2685,19 @@
    "package": "",
    "kit_qty": 1,
    "unit": "уп",
-   "buy_qty": 1,
+   "buy_qty": 0,
    "shop": "AliExpress",
-   "unit_price": 200,
-   "url": "https://www.aliexpress.com/w/wholesale-heat-shrink-tube-kit.html",
-   "shipping": "так (AliExpress Choice, кошик від ~10 USD)",
+   "unit_price": 0,
+   "url": "https://www.aliexpress.com/item/1005008187814593.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=набір%20термоусадки",
    "alt_total": 200,
-   "status": "estimate",
-   "note": "Бажано з клеєм 3:1 для роз'ємів датчиків"
+   "status": "checked",
+   "note": "вже є в наявності (збережено −373,29 грн)",
+   "in_cart": false,
+   "total_override": 0,
+   "bought": "є"
   },
   {
    "group": "main_off",
@@ -2715,12 +2730,13 @@
    "shop": "AliExpress",
    "unit_price": 980.79,
    "url": "https://www.aliexpress.com/item/1005013228285851.html",
-   "shipping": "ні (AliExpress Choice, безкоштовна доставка)",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress TFT ST7796S (не IPS), 507,09 грн",
    "alt_url": "https://www.aliexpress.com/item/1005007561214068.html",
    "alt_total": 507.09,
    "status": "checked",
-   "note": "IPS ST7796 без сенсора, Choice 980,79 грн. Дешевший TFT ST7796S 507,09 грн має гірші кути огляду. Курс 45.25"
+   "note": "AliExpress Choice (у кошику): дисплей 3.5\" IPS SPI ST7796 NO Touch = 980,79 грн",
+   "in_cart": true
   },
   {
    "group": "cab_off",
@@ -2734,12 +2750,13 @@
    "shop": "AliExpress",
    "unit_price": 83.61,
    "url": "https://www.aliexpress.com/item/1005004901805658.html",
-   "shipping": "ні (AliExpress Choice, безкоштовна доставка)",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom",
    "alt_url": "https://prom.ua/ua/p3202541771-antenna-2g3g4g-lte.html",
    "alt_total": 212,
    "status": "checked",
-   "note": "Антена LTE FPC з U.FL, Choice 83,61 грн. На Prom 212 грн"
+   "note": "AliExpress Choice (у кошику): антена LTE FPC 40×15мм U.FL-1 = 83,61 грн",
+   "in_cart": true
   },
   {
    "group": "cab_off",
@@ -2753,12 +2770,13 @@
    "shop": "AliExpress",
    "unit_price": 234.39,
    "url": "https://www.aliexpress.com/item/1005004477967641.html",
-   "shipping": "ні (AliExpress Choice, безкоштовна доставка)",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress лише GPS, 103,49 грн",
    "alt_url": "https://www.aliexpress.com/item/32661973474.html",
    "alt_total": 103.49,
    "status": "checked",
-   "note": "GPS + GLONASS + BeiDou, Choice 234,39 грн; лише GPS коштує 103,49 грн. На Prom 604 грн"
+   "note": "AliExpress Choice (у кошику): антена GPS+GLONASS+BD 25×25мм IPEX-1 = 234,39 грн",
+   "in_cart": true
   },
   {
    "group": "cab_off",
