@@ -5,6 +5,7 @@
 
   PY=/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/3.9/bin/python3.9
   $PY scripts/gen_cab_screen_v2_pcb.py solve    # шукає місця деталям, пише scripts/cab_round_place.json (розділ screen)
+  $PY scripts/gen_cab_screen_v2_pcb.py resolve U2 L2   # те саме лише для названих і нових деталей; решта не рухається
   $PY scripts/gen_cab_screen_v2_pcb.py place    # розміщення з файла й ручні траси, перевірка накладень
   $PY scripts/gen_cab_screen_v2_pcb.py route    # усе: розміщення, трасування, полігони
 
@@ -40,7 +41,8 @@ r.TIDY = True
 r.SOLVER_AREA = f"box 0.4 0.4 {W - 0.4} {H - 0.4}"
 r.ROUTER_AREA = [f"keep 7 {NX - 0.8} -1 {W + 1} {NY + 0.8}"]
 
-a.NETCLASSES = {"Power": dict(track=0.5, nets=["5V", "3V3", "MODEM_3V8", "/modem/VBAT", "/power/SW_3V3", "/power/SW_3V8"])}
+a.NETCLASSES = {"Power": dict(track=0.5, nets=["5V", "3V3", "MODEM_3V8", "/modem/VBAT", "/power/SW_3V3", "/power/L1_3V8",
+                                                "/power/L2_3V8"])}
 
 # ------------------------------------------------------------------ місця
 
@@ -52,7 +54,7 @@ def buck(u, cin, cb, l, rt, rb, cout):
 
 
 r.BLOCKS = {"B33": buck("U1", "C10", "C11", "L1", "R10", "R11", ("C12", "C13")),
-            "B38": buck("U2", "C20", "C21", "L2", "R20", "R21", ("C22", "C23"))}
+            "B38": r.buckboost("U2", "L2", "C24", "R20", "R21", ("C20", "C21"), ("C22", "C23", "C25"))}
 
 MX, MY = 14.0, 24.0                         # центр модема; верх його креслення (LTE, VBAT) - угору
 MODEM_NEAR = [("C80", 0, -14.4, 90), ("R80", 0, -16.4, 90), ("C81", 1.6, -15.4, 0), ("C82", 1.6, -17.3, 0),
@@ -74,24 +76,27 @@ r.SPRINGS = """C1.1 J11.A4 2; C2.1 J11.A4 2; D5.1 J11.A4 3; U5.1 J11.A6 3; U5.3 
     C62.1 U7.2 2; C63.1 U7.2 4; C64.1 U7.3 3; R61.2 U7.3 1; C3.1 U7.4 2; R4.1 C3.1 1; R3.2 C3.1 1; C67.1 J4.1 2; C68.1 J4.1 3;
     R37.1 U7.20 2; R38.1 U7.19 2; C70.1 U14.55 3; C71.1 U14.55 3; FB8.2 C70.1 2; D15.1 U14.55 2; C86.1 U14.15 2;
     C78.1 J13.1 3; U17.1 J13.1 1; C85.1 L5.2 5; R83.1 C85.1 3; C65.1 SW1.1 1; C40.1 SW3.A 1; C41.1 SW3.B 1; C42.1 SW3.S1 1;
-    U2.3 J11.A4 1; U1.3 J11.A4 0.5; FB8.1 C22.1 2; D6.1 BZ1.1 1; J13.1 U14.30 1"""
+    U2.10 J11.A4 1; U1.3 J11.A4 0.5; FB8.1 C22.1 2; D6.1 BZ1.1 1; J13.1 U14.30 1;
+    C87.1 U14.97 4; C88.1 U14.116 4; C89.1 U14.97 3; Q6.3 U14.1 3; Q7.3 U14.16 3;
+    R86.2 Q6.1 3; R87.1 Q6.1 3; R88.2 Q7.1 3; R89.1 Q7.1 3"""
 r.NETW = {"GND": 0, "3V3": 0.15, "5V": 0.3, "/modem/VBAT": 0.3, "MODEM_3V8": 0.5}
 
 r.TP_LABEL = {"TP1": "5V", "TP2": "3V3", "TP3": "3V8", "TP4": "GND", "TP5": "TX0", "TP6": "RX0", "TP7": "EN38", "TP17": "VB",
               "TP18": "D+", "TP19": "D-", "TP20": "BT", "TP21": "LOG", "TP22": "1V8"}
 r.TP_OFF = {"TP5": (-2.6, 0), "TP6": (-2.6, 0), "TP20": (2.2, 0)}
-r.SOLID_PADS = {("U1", "1"), ("U2", "1"), ("C10", "2"), ("C20", "2"), ("C22", "2"), ("C23", "2"), ("D5", "2")} | \
+r.SOLID_PADS = {("U1", "1"), ("U2", "2"), ("U2", "15"), ("C10", "2"), ("C20", "2"), ("C21", "2"), ("C22", "2"), ("C23", "2"),
+                ("C25", "2"), ("D5", "2")} | \
                {("J11", p) for p in ("A1", "A12", "B1", "B12")}
 # рис. 4 документа SIMCom: під модемом дві ділянки без міді
 r.MODEM_KEEPOUT = [(MX + x1, MY + y1, MX + x2, MY + y2) for x1, y1, x2, y2 in ((-10.9, -9.2, -8.85, -6.8), (1.45, 2.1, 3.55, 4.2))]
 f_, b_ = pcbnew.F_SilkS, pcbnew.B_SilkS
-r.SILK = [("TechBIT CAB SCREEN v2 A", 46.5, 2.6, 1.2, f_, 0), ("LTE", 9.2, 3.5, 1.0, f_, 0), ("GNSS", 4.0, 47.4, 0.9, f_, 0),
+r.SILK = [("TechBIT CAB SCREEN v2 A", 46.5, 2.6, 1.2, f_, 0), ("LTE", 9.2, 3.5, 1.0, f_, 0), ("GNSS", 3.2, 47.4, 0.9, f_, 0),
           ("14", 60.6, 9.6, 0.8, f_, 0), ("1 VCC", 63.0, 48.2, 0.8, f_, 0), ("BTN", 79.0, 47.9, 0.8, f_, 0),
           ("BOOT", 85.6, 48.2, 0.8, f_, 0), ("TechBIT CAB SCREEN v2 A", 46.5, 4.0, 1.2, b_, 0)]
 
 r.WIDE = {n: (0.15, 0.40) for n in ("5V", "MODEM_3V8", "/modem/VBAT", "3V3")}
 r.WIDE.update({n: (0.15, 0.25) for n in ("/mcu/BUZ_D", "/modem/GNSS_1V8", "/modem/VDD_1V8")})
-r.FIRST = ["/power/FB_3V3", "/power/FB_3V8", "/power/USB_CON_DP", "/power/USB_CON_DN"]
+r.FIRST = ["/power/FB_3V3", "/power/FB_3V8", "/power/VINA_3V8", "/power/USB_CON_DP", "/power/USB_CON_DN"]
 
 
 # ------------------------------------------------------------------ контур
@@ -137,7 +142,7 @@ def preroute_buck(c, u, k, cb, l, rt, rb):
 
 def preroute(c):
     preroute_buck(c, "U1", "3V3", "C11", "L1", "R10", "R11")
-    preroute_buck(c, "U2", "3V8", "C21", "L2", "R20", "R21")
+    r.preroute_bb(c, "U2", "L2", "/power/L1_3V8", "/power/L2_3V8")
     w = r.RF_W
     c.track("/modem/RF_ANT", [c.xy("U14", 60), c.xy("C80", 1)], w)
     c.track("Net-(C80-Pad2)", [c.xy("C80", 2), c.xy("R80", 1)], w)

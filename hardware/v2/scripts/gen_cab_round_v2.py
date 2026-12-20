@@ -67,7 +67,8 @@ L0402 = "Inductor_SMD:L_0402_1005Metric"
 L_BUCK = "Inductor_SMD:L_Changjiang_FXL0630"
 L_BB = "Inductor_SMD:L_Changjiang_FXL0420"
 NANO2 = "Fuse:Fuse_Littelfuse-NANO2-451_453"
-VSON14 = "Package_SON:VSON-14-1EP_3x4.45mm_P0.65mm_EP1.6x4.2mm_ThermalVias"
+DSJ14_NAME = "Texas_DSJ_VSON-14-1EP_3x4mm_P0.5mm_EP1.58x2.85mm_ThermalVias"
+VSON14 = f"{LIB}:{DSJ14_NAME}"               # TPS63020DSJ; VSON-14 із бібліотеки KiCad має крок 0,65 мм - не той корпус
 RVC20 = "Package_DFN_QFN:Texas_RVC0020A_WQFN-20-1EP_3x4mm_P0.5mm_EP1.6x2.6mm_ThermalVias"
 WIRE2 = "Connector_Wire:SolderWire-0.75sqmm_1x02_P4.8mm_D1.25mm_OD2.3mm"
 HDR16 = "Connector_PinHeader_2.00mm:PinHeader_2x08_P2.00mm_Vertical"
@@ -1037,6 +1038,46 @@ def fp_waveshare():
     return "\n".join(o)
 
 
+def fp_dsj14():
+    """TPS63020DSJ, корпус DSJ (R-PVSON-N14) 3 x 4 мм, крок 0,5 мм: за кресленнями TI 4208212-3/C (корпус),
+    4208549 (термоплощадка 1,58 x 2,85 мм) і 4210895-2/E (площадки 0,6 x 0,24 мм, ряди через 2,8 мм, трафарет).
+    Виводи 1-7 ліворуч згори вниз, 8-14 праворуч знизу вгору, 15 - термоплощадка (PGND).
+    Мідь під маскою на торцях корпуса тримає чужі доріжки подалі від відкритих перемичок термоплощадки.
+    Отвори 0,3 мм стоять на осі, у проміжку між вікнами трафарета; крайні два - під маскою."""
+    o = [f'''(footprint "{DSJ14_NAME}"
+\t(version 20241229)
+\t(generator "techbit_gen")
+\t(layer "F.Cu")
+\t(descr "Texas Instruments DSJ (R-PVSON-N14), 3x4 mm, 0.5 mm pitch, thermal pad 1.58x2.85 mm; land pattern 4210895-2/E (https://www.ti.com/lit/ds/symlink/tps63020.pdf)")
+\t(tags "VSON DSJ TPS63020")
+\t(property "Reference" "REF**" (at 0 -3.0 0) (layer "F.SilkS") {FNT})
+\t(property "Value" "{DSJ14_NAME}" (at 0 3.0 0) (layer "F.Fab") {FNT})
+\t(attr smd)''']
+    for a, b in (((-1.5, -2.11), (1.5, -2.11)), ((-1.5, 2.11), (1.5, 2.11))):
+        o.append(f'\t(fp_line (start {a[0]} {a[1]}) (end {b[0]} {b[1]}) (stroke (width 0.12) (type solid)) (layer "F.SilkS"))')
+    o.append('\t(fp_poly (pts (xy -1.95 -1.81) (xy -2.43 -1.81) (xy -1.95 -2.29) (xy -1.95 -1.81)) '
+             '(stroke (width 0.12) (type solid)) (fill yes) (layer "F.SilkS"))')
+    o.append('\t(fp_rect (start -1.95 -2.25) (end 1.95 2.25) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd"))')
+    o.append('\t(fp_poly (pts (xy -0.75 -2) (xy 1.5 -2) (xy 1.5 2) (xy -1.5 2) (xy -1.5 -1.25)) '
+             '(stroke (width 0.1) (type solid)) (fill no) (layer "F.Fab"))')
+    for n in range(1, 15):
+        x, y = (-1.4, -1.5 + 0.5 * (n - 1)) if n <= 7 else (1.4, 1.5 - 0.5 * (n - 8))
+        o.append(f'\t(pad "{n}" smd roundrect (at {x} {y}) (size 0.6 0.24) (layers "F.Cu" "F.Mask" "F.Paste") '
+                 f'(roundrect_rratio 0.5))')
+    o.append('\t(pad "15" smd rect (at 0 0) (size 1.58 4.0) (layers "F.Cu"))')
+    o.append('\t(pad "15" smd rect (at 0 0) (size 1.58 2.85) (layers "F.Cu" "F.Mask"))')
+    for y in (-1.72, -0.8, 0, 0.8, 1.72):
+        o.append(f'\t(pad "15" thru_hole circle (at 0 {y}) (size 0.5 0.5) (drill 0.3) (property pad_prop_heatsink) '
+                 f'(layers "*.Cu") (remove_unused_layers no))')
+    for x in (-0.475, 0.475):                    # 4 вікна 0,55 x 1,25 мм: 61 % площі термоплощадки
+        for y in (-0.725, 0.725):
+            o.append(f'\t(pad "" smd rect (at {x} {y}) (size 0.55 1.25) (layers "F.Paste"))')
+    o.append('\t(model "${KICAD10_3DMODEL_DIR}/Package_DFN_QFN.3dshapes/DFN-14-1EP_3x4mm_P0.5mm_EP1.7x3.3mm.step" '
+             '(offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))')
+    o.append(')\n')
+    return "\n".join(o)
+
+
 def write_footprints():
     d = os.path.join(OUT, f"{LIB}.pretty")
     os.makedirs(d, exist_ok=True)
@@ -1045,6 +1086,7 @@ def write_footprints():
         shutil.copy(os.path.join(HERE, "..", "kicad", "comm_node_v2", "TechBIT_v2.pretty",
                                  "SIMCom_A7670_LCC-124.kicad_mod"), d)
         own["Waveshare_ESP32-S3-LCD-1.28_Headers"] = fp_waveshare()
+        own[DSJ14_NAME] = fp_dsj14()
     else:
         own["Supercap_D10.0mm_L30.0mm_P5.00mm_Lying"] = fp_supercap()
     for name, body in own.items():

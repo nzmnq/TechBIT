@@ -6,6 +6,7 @@
 1. Мідь: опір, спад напруги, струм через переходи (метод той самий, що в check_cab_round_v2.py).
 2. Екран: виводи роз'єму й отвори стоять там, де вони на кресленні модуля; кожен вивід має потрібне коло;
    деталі під екраном не впираються в нього.
+3. Модем: конденсатори розв'язки GNSS біля своїх виводів, лінії PWRKEY і RESET короткі, корпус U2 із кроком 0,5 мм.
 """
 import os
 import sys
@@ -17,8 +18,8 @@ from check_cab_round_v2 import HERE, OX, OY, copper  # noqa: E402
 
 VB = "J11.A4 J11.A9 J11.B4 J11.B9"
 #        коло, звідки, куди, струм у найгіршому випадку, А
-CASES = [("5V", VB, "U2.3", 2.0), ("5V", VB, "U1.3", 0.6), ("5V", VB, "J4.1", 0.3), ("5V", VB, "BZ1.1", 0.1),
-         ("MODEM_3V8", "L2.2", "FB8.1", 2.0), ("/modem/VBAT", "FB8.2", "U14.55 U14.56 U14.57", 2.0),
+CASES = [("5V", VB, "U2.10 U2.11", 2.0), ("5V", VB, "U1.3", 0.6), ("5V", VB, "J4.1", 0.3), ("5V", VB, "BZ1.1", 0.1),
+         ("MODEM_3V8", "U2.4 U2.5", "FB8.1", 2.0), ("/modem/VBAT", "FB8.2", "U14.55 U14.56 U14.57", 2.0),
          ("/modem/VBAT", "C70.1 C71.1", "U14.55 U14.56 U14.57", 2.0), ("3V3", "L1.2", "U7.2", 0.5)]
 # Модуль MSP3525 (креслення LCDwiki), вигляд спереду, роз'єм праворуч: правий край плати модуля на x = 65, верх на y = 0,75
 RIGHT, TOP, LENGTH, HIGH = 65.0, 0.75, 98.0, 55.5
@@ -69,9 +70,40 @@ def display(b):
     return len(err)
 
 
+# конденсатор, вивід модема, найбільша відстань між площадками, мм
+NEAR = [("C87", 97, 4.0), ("C89", 97, 4.0), ("C88", 116, 6.0), ("C86", 15, 10.0)]
+# високоомні кола керування модемом: найбільша довжина доріжок, мм
+SHORT = {"/modem/PWRKEY": 20.0, "/modem/MDM_RST": 20.0}
+
+
+def modem(b):
+    """Розв'язка GNSS стоїть біля своїх виводів, лінії PWRKEY і RESET короткі, корпус U2 має крок 0,5 мм."""
+    err = []
+
+    def pad(ref, num):
+        return next(p for p in b.FindFootprintByReference(ref).Pads() if p.GetNumber() == str(num)).GetPosition()
+
+    def dist(p, q):
+        return pcbnew.ToMM(((p.x - q.x) ** 2 + (p.y - q.y) ** 2) ** 0.5)
+
+    for ref, pin, lim in NEAR:
+        d = dist(pad(ref, 1), pad("U14", pin))
+        if d > lim:
+            err.append(f"{ref}: {d:.1f} mm from U14.{pin}, limit {lim} mm")
+    for net, lim in SHORT.items():
+        n = sum(pcbnew.ToMM(t.GetLength()) for t in b.GetTracks() if t.GetNetname() == net and t.Type() != pcbnew.PCB_VIA_T)
+        if n > lim:
+            err.append(f"{net}: {n:.1f} mm of track, limit {lim} mm")
+    pitch = dist(pad("U2", 1), pad("U2", 2))
+    if abs(pitch - 0.5) > 0.01:
+        err.append(f"U2: pad pitch {pitch:.2f} mm, TPS63020DSJ needs 0.50 mm")
+    print("\n".join(err) or "modem OK")
+    return len(err)
+
+
 def main():
     b = pcbnew.LoadBoard(os.path.join(HERE, "..", "kicad", "cab_screen_v2", "cab_screen_v2.kicad_pcb"))
-    sys.exit(bool(copper(CASES, b, pcbnew.In2_Cu, (90, 57)) + display(b)))
+    sys.exit(bool(copper(CASES, b, pcbnew.In2_Cu, (90, 57)) + display(b) + modem(b)))
 
 
 if __name__ == "__main__":
