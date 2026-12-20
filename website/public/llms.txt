@@ -1,35 +1,44 @@
 # WheelGuard by TechBIT
 
-> WheelGuard is a continuous wheel, brake, and hub-bearing temperature and vibration monitoring system for heavy trucks and semi-trailers, engineered by TechBIT in Lviv, Ukraine. It pairs 1 compact frame-mounted module per 4 wheels (2 axles) on both the tractor and the semi-trailer with a 3.5-inch cab display unit that warns the driver and dispatcher before a seized brake caliper or failing wheel bearing escalates into roadside breakdown or fire.
+> WheelGuard is a continuous wheel, brake, and hub-bearing monitoring system for commercial heavy trucks, semi-trailers, and reefers, developed by TechBIT in Lviv, Ukraine. It warns both the driver (on a 3.5-inch cab display) and the fleet dispatcher early when a sticking brake caliper, failing wheel bearing, or overheating wheel develops — helping freight carriers avoid costly roadside breakdowns, downtime, and wheel-end fires.
 
-## Core Architecture
+## Key B2B Fleet Benefits
 
-- **Frame-mounted modules (1 per 4 wheels / 2 axle pairs):** One sealed module on the tractor chassis monitors all 4 tractor wheels (front + drive axles). A second module on the semi-trailer chassis monitors 4 working wheels (2 working axles; the middle lift axle is not monitored).
-- **Axle-pair asymmetry detection:** Each wheel is continuously compared against its opposite wheel on the same axle pair using both temperature and vibration channels. Symmetric heating on long mountain descents is separated from single-wheel anomalies such as a sticking caliper or failing hub bearing.
-- **Automatic trailer recognition:** When a tractor couples to another equipped semi-trailer, the cab unit automatically pairs with the trailer module over a dedicated wireless link — no manual pairing or extra trailer cable plug.
-- **Cab display unit (3.5-inch display):** Mounted in the cab on USB 5V power with a rotary control knob, one button, an audible buzzer, and a single cellular SIM + GNSS location channel for fleet dispatcher alerts.
-- **Commercial terms:** Price on request (depends on fleet size, axle layout, and tractor/trailer ratio). No recurring software fees are forced by default; telemetry connectivity uses one standard SIM card in the cab unit.
+- **Early warning before breakdown or fire:** Detects overheating brakes, sticking calipers, and deteriorating hub bearings while driving, well before smoke, hub failure, or tire ignition.
+- **False-alarm filtering on descents:** WheelGuard uses a proprietary monitoring algorithm that distinguishes normal road and mountain-descent braking heat from genuine wheel-end faults, keeping drivers focused.
+- **Zero batteries inside wheels:** Powered from standard 24 V tractor and semi-trailer electrical systems — no wheel-mounted coin batteries to replace in winter and no interference during tire service.
+- **Automatic swappable semi-trailer support:** Tractors automatically connect to any equipped semi-trailer upon coupling over a wireless link, with no extra trailer cables or manual driver setup.
+- **Driver cab display + fleet dispatcher alerts:** Clear 3.5-inch cab display (USB 5 V) highlights the exact affected wheel position with an audible alert; a single SIM + GNSS channel per rig notifies dispatch with live location.
+- **Complements existing TPMS & GPS telematics:** Monitors brakes and wheel hubs directly (where tire TPMS reacts too late) without occupying tire valves or conflicting with existing fleet telematics.
+- **Commercial terms:** Price on request based on fleet tractor/trailer ratio and axle layout. No mandatory software subscription for the cab display.
+
+## Verified Industry Context
+
+- ~60% of commercial truck and trailer fires originate in the wheel and brake area (TT Club, *TT Talk*, 2024, international freight insurance data).
+- Direct non-fire hub repair in Ukraine starts from $600 (~$500 hub assembly + ~$100 labor), before towing or downtime (TechBIT Ukrainian carrier interviews).
+- Unplanned commercial truck downtime averages $448–$760/day (TMC / FleetNet America, since 2018, USA).
+- Marginal trucking operating cost averages $1.452/km, or $1.152/km excluding fuel (ATRI, 2025 data published 2026, USA, converted from $/mile).
 
 ## Key Pages (Ukrainian — Primary)
 
-- [Головна сторінка WheelGuard](https://wheelguard.com.ua/): Огляд системи, 3D-рендери встановлення на автопоїзді, інтерактивна архітектурна схема та перехід до консультації.
-- [Як працює WheelGuard](https://wheelguard.com.ua/yak-pratsiuie/): Принцип парного порівняння осі, 1 рамний модуль на 4 колеса, 3.5-дюймовий екран у кабіні та сценарії тривог.
-- [Порівняння підходів](https://wheelguard.com.ua/porivniannia/): Порівняння WheelGuard із ручним оглядом, шинною TPMS, термоіндикаторними накладками та штатною телематикою тягача.
-- [Часті питання (FAQ)](https://wheelguard.com.ua/pytannia/): Відповіді щодо встановлення, обслуговування, заміни напівпричепа, підйомних осей, живлення, роботи без зв'язку та вартості.
-- [Команда TechBIT](https://wheelguard.com.ua/pro-nas/): Хто розробляє WheelGuard у Львові (Назарій Доскочинський, Тарас Недовіз, Матвій Івков) і як зв'язатися напряму.
-- [Контакти](https://wheelguard.com.ua/kontakty/): Прямий телефон, Viber, Telegram і пошта для узгодження комплектації.
-- [Статті та технічна база](https://wheelguard.com.ua/statti/): Практичні розбори вартості простою, причин загоряння коліс, діагностики ступиць, змінних причепів і відмінностей від TPMS.
-- [Політика конфіденційності](https://wheelguard.com.ua/polityka-konfidentsiinosti/): Сайт не використовує cookies і не збирає персональні дані через форми.
+- [Головна сторінка WheelGuard](https://wheelguard.com.ua/): Огляд рішення для автопарків і рефрижераторів, 3D-візуалізація, інтерактивні дорожні сценарії та розрахунок втрат від простою.
+- [Як працює WheelGuard](https://wheelguard.com.ua/yak-pratsiuie/): Як система попереджає водія та диспетчера без хибних тривог на спусках, працює без батарейок у колесах і зі змінними напівпричепами.
+- [Порівняння підходів](https://wheelguard.com.ua/porivniannia/): Порівняння WheelGuard із ручним пірометром, шинною TPMS та термоковпачками.
+- [Часті питання (FAQ)](https://wheelguard.com.ua/pytannia/): Відповіді для власників автопарків щодо комплектації, підйомних осей, перечеплення причепів, живлення, 1 SIM та вартості.
+- [Команда TechBIT](https://wheelguard.com.ua/pro-nas/): Хто створює WheelGuard у Львові (Назарій Доскочинський, Тарас Недовіз, Матвій Івков).
+- [Контакти](https://wheelguard.com.ua/kontakty/): Прямий телефон, Viber, Telegram і пошта для комерційного прорахунку.
+- [Статті та база знань](https://wheelguard.com.ua/statti/): Практичні розбори вартості простою, причин загоряння коліс, діагностики ступиць, змінних причепів і відмінностей від TPMS.
+- [Політика конфіденційності](https://wheelguard.com.ua/polityka-konfidentsiinosti/): Статичний сайт без cookies і форм збору персональних даних.
 
-## Key Pages (English — International / Partners)
+## Key Pages (English — International Fleets & Partners)
 
-- [WheelGuard Overview (EN)](https://wheelguard.com.ua/en/): Product architecture, 3D visual renders, and value proposition for commercial fleets and partners.
-- [How WheelGuard Works (EN)](https://wheelguard.com.ua/en/how-it-works/): Frame-mounted 4-wheel modules, axle-pair differential analysis, wireless trailer handoff, and 3.5-inch cab display.
-- [Market & Risk Context (EN)](https://wheelguard.com.ua/en/market/): Verified fire, breakdown, and downtime benchmarks (TT Club, TMC/FleetNet America, ATRI, Ukrainian carrier interviews).
-- [TechBIT Team (EN)](https://wheelguard.com.ua/en/team/): Engineering founders in Lviv, Ukraine.
-- [Contact TechBIT (EN)](https://wheelguard.com.ua/en/contact/): Direct engineering and commercial contact details.
+- [WheelGuard Overview (EN)](https://wheelguard.com.ua/en/): Fleet monitoring value proposition, 3D visuals, and road scenarios for commercial carriers and partners.
+- [How WheelGuard Works (EN)](https://wheelguard.com.ua/en/how-it-works/): Operational overview, fleet benefits, and comparison against TPMS and manual checks.
+- [Market & Risk Context (EN)](https://wheelguard.com.ua/en/market/): Verified wheel-fire, hub-repair, downtime, and operating-cost benchmarks.
+- [TechBIT Team (EN)](https://wheelguard.com.ua/en/team/): Founding team in Lviv, Ukraine.
+- [Contact TechBIT (EN)](https://wheelguard.com.ua/en/contact/): Direct commercial and fleet specification inquiries.
 
-## Technical Articles (Ukrainian)
+## Fleet Articles (Ukrainian)
 
 - [Скільки коштує одне заклинене колесо на трасі](https://wheelguard.com.ua/statti/skilky-koshtuie-odne-zaklynene-koleso/)
 - [Чому горять колеса і гальма у вантажівок та напівпричепів](https://wheelguard.com.ua/statti/chomu-horiat-kolesa-i-halma-u-vantazhivok/)

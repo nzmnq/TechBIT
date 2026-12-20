@@ -99,15 +99,15 @@ export default function EnMarketPage() {
         {[
           {
             title: 'Mixed tractor-to-trailer fleets',
-            body: 'Fleets that swap semi-trailers across tractors cannot rely on extra umbilical cables or manual sensor re-learning. WheelGuard pairs equipped trailers automatically over wireless.',
+            body: 'Fleets that swap semi-trailers across tractors cannot rely on extra umbilical cables or manual re-learning. WheelGuard connects equipped trailers automatically after coupling.',
           },
           {
             title: 'Cross-border & mountain routes',
-            body: 'Long mountain descents trigger false alarms on naive fixed-threshold sensors. Axle-pair differential monitoring separates symmetric braking heat from a single-wheel fault.',
+            body: 'Long mountain descents trigger nuisance warnings on simple fixed-threshold sensors. WheelGuard’s proprietary detection algorithm filters out normal braking heat while flagging real wheel-end faults.',
           },
           {
-            title: 'Lean maintenance economics',
-            body: 'One frame module per 4 wheels and a single SIM card in the cab keep both hardware count and recurring cellular overhead low across tractor-trailer fleets.',
+            title: 'Lean fleet economics',
+            body: 'Zero wheel batteries to replace and a single SIM card in the cab keep both workshop maintenance and recurring connectivity overhead low across tractor-trailer fleets.',
           },
         ].map((card) => (
           <article key={card.title} className="surface-card rounded-2xl p-6">
@@ -124,14 +124,14 @@ export default function EnMarketPage() {
               Interested in fleet deployment or regional partnership?
             </h2>
             <p className="mt-1 text-sm text-ink-secondary">
-              Speak directly with the engineering founders in Lviv, Ukraine.
+              Speak directly with the founding team in Lviv, Ukraine.
             </p>
           </div>
           <Link
             href="/en/how-it-works/"
             className="pressable inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl bg-white ps-4 pe-3.5 text-sm font-semibold text-ink ring-1 ring-ink/12 hover:bg-surface-subtle"
           >
-            <span>See architecture</span>
+            <span>How it works</span>
             <ArrowRightIcon size={15} />
           </Link>
         </div>

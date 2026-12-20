@@ -101,11 +101,11 @@ export function RenderShowcase({
   const defaultCaption =
     locale === 'uk'
       ? variant === 'truck360'
-        ? '8 контрольованих коліс (тягач + 2 робочі осі напівпричепа), 2 модулі на рамі та блок у кабіні.'
-        : 'Монтаж герметичного модуля на рамі: 4 сенсорні лінії до ступиць, радіоантена та живлення 24 В.'
+        ? 'Огляд розміщення WheelGuard на автопоїзді: контроль коліс тягача й напівпричепа та екран у кабіні водія.'
+        : 'Захищене розміщення бортового блоку WheelGuard на рамі зі штатним живленням 24 В.'
       : variant === 'truck360'
-        ? '8 monitored wheel positions (tractor + 2 working trailer axles), 2 frame modules, and cab unit.'
-        : 'Chassis-mounted 4-wheel module close-up: four hub sensor cables, radio antenna feed, and 24V power.';
+        ? 'WheelGuard full-rig overview: continuous wheel monitoring across tractor and semi-trailer with a cab display.'
+        : 'Protected chassis-mounted WheelGuard unit running on standard 24V vehicle power.';
 
   const playLabel =
     locale === 'uk'
@@ -120,25 +120,25 @@ export function RenderShowcase({
     locale === 'uk'
       ? variant === 'truck360'
         ? [
-            { dot: 'bg-accent-on-dark', text: 'Датчики на 8 колесах' },
-            { dot: 'bg-node-module-on-dark', text: '2 рамні модулі з антенами' },
-            { dot: 'bg-node-cab-on-dark', text: 'Кабінний блок 3.5"' },
+            { dot: 'bg-accent-on-dark', text: 'Точки контролю на колесах' },
+            { dot: 'bg-node-module-on-dark', text: 'Бортові блоки на рамі' },
+            { dot: 'bg-node-cab-on-dark', text: 'Дисплей у кабіні 3.5″' },
           ]
         : [
-            { dot: 'bg-node-module-on-dark', text: 'Корпус рамного модуля' },
-            { dot: 'bg-accent-on-dark', text: '4 кабелі до датчиків на ступицях' },
-            { dot: 'bg-node-link-on-dark', text: 'Кабель радіоантени' },
+            { dot: 'bg-node-module-on-dark', text: 'Герметичний бортовий блок' },
+            { dot: 'bg-accent-on-dark', text: 'Захищене підключення вузлів' },
+            { dot: 'bg-node-link-on-dark', text: 'Бездротовий зв’язок із кабіною' },
           ]
       : variant === 'truck360'
         ? [
-            { dot: 'bg-accent-on-dark', text: '8 wheel sensors' },
-            { dot: 'bg-node-module-on-dark', text: '2 frame modules with antennas' },
-            { dot: 'bg-node-cab-on-dark', text: '3.5" cab unit' },
+            { dot: 'bg-accent-on-dark', text: 'Monitored wheel positions' },
+            { dot: 'bg-node-module-on-dark', text: 'Chassis onboard units' },
+            { dot: 'bg-node-cab-on-dark', text: '3.5″ cab display' },
           ]
         : [
-            { dot: 'bg-node-module-on-dark', text: 'Frame module housing' },
-            { dot: 'bg-accent-on-dark', text: '4 cables to the hub sensors' },
-            { dot: 'bg-node-link-on-dark', text: 'Radio antenna cable' },
+            { dot: 'bg-node-module-on-dark', text: 'Sealed onboard unit' },
+            { dot: 'bg-accent-on-dark', text: 'Protected wheel-end connections' },
+            { dot: 'bg-node-link-on-dark', text: 'Wireless link to cab' },
           ];
 
   return (

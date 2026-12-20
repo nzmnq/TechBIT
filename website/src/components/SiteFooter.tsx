@@ -41,8 +41,8 @@ export function SiteFooter({ locale }: { locale: Locale }) {
             </Link>
             <p className="mt-3 max-w-sm text-sm leading-relaxed text-ink-secondary">
               {isUk
-                ? 'Система безперервного контролю температури та вібрації гальм, коліс і підшипників вантажних автомобілів та напівпричепів. Розробка TechBIT, Львів.'
-                : 'Continuous temperature and vibration monitoring for heavy truck and semi-trailer brakes, wheels, and hub bearings. Engineered by TechBIT in Lviv, Ukraine.'}
+                ? 'Система безперервного контролю гальм, коліс і підшипників комерційних вантажівок та напівпричепів. Розробка TechBIT, Львів.'
+                : 'Continuous brake, wheel, and hub-bearing monitoring for commercial trucks and semi-trailers. Developed by TechBIT in Lviv, Ukraine.'}
             </p>
           </div>
 

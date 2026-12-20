@@ -23,9 +23,9 @@ export const metadata = buildPageMetadata({
   locale: 'uk',
   path: '/',
   useRawTitle: true,
-  title: 'WheelGuard (TechBIT) — система контролю температури гальм, коліс і підшипників вантажівок',
+  title: 'WheelGuard (TechBIT) — система контролю гальм, коліс і підшипників вантажівок',
   description:
-    'WheelGuard від TechBIT (Львів) — система безперервного контролю температури та вібрації гальм, ступиць і коліс тягача й напівпричепа. 1 рамний модуль на 4 колеса, 3.5" дисплей у кабіні, авторозпізнавання причепів.',
+    'WheelGuard від TechBIT (Львів) — система безперервного контролю гальм, ступиць і підшипників тягача й напівпричепа. Раннє попередження водія та диспетчера без хибних тривог, без батарейок у колесах і з автоматичним підхопленням змінних причепів.',
 });
 
 const WRAP = 'mx-auto max-w-6xl px-4 sm:px-6 lg:px-8';
@@ -85,11 +85,11 @@ export default function HomePage() {
             </h1>
 
             <p className="mt-5 max-w-[54ch] text-[17px] leading-relaxed text-ink-secondary">
-              <strong className="font-bold text-ink">WheelGuard</strong> безперервно стежить за температурою й вібрацією кожного колеса тягача й напівпричепа і попереджає водія та диспетчера ще на початку перегріву.
+              <strong className="font-bold text-ink">WheelGuard</strong> безперервно контролює стан гальм, ступиць і підшипників тягача й напівпричепа та завчасно попереджає водія й диспетчера до поломки, простою або займання.
             </p>
 
             <div className="mt-7 grid gap-3 sm:flex sm:flex-wrap">
-              <CallButton locale="uk" label="Подзвонити інженеру" className="pressable btn btn-primary w-full sm:w-auto" />
+              <CallButton locale="uk" label="Отримати консультацію" className="pressable btn btn-primary w-full sm:w-auto" />
               <a
                 href={CONTACTS.telegramHref}
                 target="_blank"
@@ -101,24 +101,24 @@ export default function HomePage() {
               </a>
             </div>
             <p className="mt-3 max-w-[54ch] text-sm text-ink-muted">
-              Ціна за запитом. Підкажіть кількість тягачів, причепів і схему осей — підготуємо специфікацію та прорахунок.
+              Ціна за запитом. Підкажіть кількість тягачів, причепів і схему осей — підготуємо специфікацію та прорахунок під ваш автопарк.
             </p>
 
             <h2 className="ds-h2-sm mt-12">
-              <span className="ds-num">1</span> Особливості
+              <span className="ds-num">1</span> Переваги для автопарку
             </h2>
             <ul className="ds-list mt-4 space-y-2.5 text-[15px] text-ink-secondary sm:text-base">
               <li>
-                <b className="text-ink">Парне порівняння</b> лівого й правого колеса кожної осі — без хибних тривог на спусках
+                <b className="text-ink">Без хибних тривог на спусках</b> — власний алгоритм відрізняє звичайне гальмування від реальної несправності колеса
               </li>
               <li>
-                <b className="text-ink">1 рамний модуль на 4 колеса</b>, живлення від бортової мережі 24 В, без батарейок на ступицях
+                <b className="text-ink">Жодних батарейок у колесах</b> — живлення від штатної бортової мережі 24 В без заміни елементів і проблем на шиномонтажі
               </li>
               <li>
-                <b className="text-ink">Автоматичне підхоплення</b> змінного напівпричепа бездротовим каналом
+                <b className="text-ink">Змінні напівпричепи без налаштувань</b> — автоматичне підхоплення причепа після зчеплення без додаткових кабелів у кабіну
               </li>
               <li>
-                <b className="text-ink">Тривога водію</b> на 3.5″ екрані, <b className="text-ink">диспетчеру</b> — через 1 SIM + GNSS. Канал сповіщення:{' '}
+                <b className="text-ink">Сигнал водію та диспетчеру</b> — наочний 3.5″ екран у кабіні та сповіщення диспетчеру з геолокацією через 1 SIM на весь автопоїзд. Канал сповіщення:{' '}
                 <Tbd>Lorem ipsum (SMS / Telegram / вебпанель)</Tbd>
               </li>
             </ul>
@@ -130,12 +130,12 @@ export default function HomePage() {
               locale="uk"
               priority
               figureLabel="Рисунок 1."
-              caption="Розміщення на автопоїзді: 8 датчиків на ступицях, 2 рамні модулі, кабінний блок 3.5″."
+              caption="Огляд встановлення WheelGuard на автопоїзді: контроль коліс тягача й напівпричепа та екран у кабіні водія."
             />
 
             <div className="mt-10">
               <p className="ds-table-title">
-                <b>Таблиця 1.</b> Основні параметри
+                <b>Таблиця 1.</b> Експлуатаційні параметри
               </p>
               <table className="ds-table mt-2">
                 <thead>
@@ -146,23 +146,23 @@ export default function HomePage() {
                 </thead>
                 <tbody>
                   <tr>
-                    <td className="ds-strong">Живлення рамного модуля</td>
+                    <td className="ds-strong">Живлення на тягачі й причепі</td>
                     <td className="font-mono text-ink">24 В</td>
                   </tr>
                   <tr>
-                    <td className="ds-strong">Живлення кабінного блока</td>
+                    <td className="ds-strong">Живлення дисплея в кабіні</td>
                     <td className="text-ink">USB <span className="font-mono">5 В</span></td>
                   </tr>
                   <tr>
-                    <td className="ds-strong">Поріг різниці ліве / праве</td>
+                    <td className="ds-strong">Захист від вологи й пилу</td>
                     <td><Tbd>Lorem ipsum</Tbd></td>
                   </tr>
                   <tr>
-                    <td className="ds-strong">Інтервал вимірювань</td>
+                    <td className="ds-strong">Час монтажу на СТО</td>
                     <td><Tbd>Lorem ipsum</Tbd></td>
                   </tr>
                   <tr>
-                    <td className="ds-strong">Робоча температура модуля</td>
+                    <td className="ds-strong">Умови експлуатації (температура)</td>
                     <td><Tbd>Lorem ipsum</Tbd></td>
                   </tr>
                 </tbody>
@@ -172,7 +172,7 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* ================= APPLICATIONS · DESCRIPTION · TABLE 1 ================= */}
+      {/* ================= APPLICATIONS · DESCRIPTION ================= */}
       <section className={`${WRAP}`}>
         <div className="grid gap-10 border-t border-hair pt-10 md:grid-cols-2 lg:grid-cols-12">
           <div className="lg:col-span-5">
@@ -197,10 +197,9 @@ export default function HomePage() {
               <span className="ds-num">3</span> Опис
             </h2>
             <p className="mt-4 text-[15px] leading-relaxed text-ink-secondary">
-              WheelGuard — це система безперервного контролю температури та вібрації колісних вузлів тягача й напівпричепа. Один герметичний модуль на рамі обслуговує одразу 4 колеса (2 осі), бездротово з’єднується з 3.5-дюймовим екраном у кабіні та попереджає водія й диспетчера ще на початку перегріву.
+              WheelGuard — це система безперервного контролю гальм, ступиць і підшипників комерційних вантажівок та напівпричепів від компанії TechBIT (Львів). Система працює автоматично під час кожного рейсу, виявляє перегрів і знос колісних вузлів на ранній стадії та миттєво повідомляє водія на дисплеї в кабіні й диспетчера автопарку.
             </p>
           </div>
-
         </div>
       </section>
 
@@ -209,14 +208,14 @@ export default function HomePage() {
         <div className="mb-6 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
           <div>
             <h2 id="schematic-heading" className="ds-h2">
-              <span className="ds-num">4</span> Схема роботи і сценарії
+              <span className="ds-num">4</span> Що бачать водій і диспетчер у рейсі
             </h2>
             <p className="mt-3 max-w-[62ch] text-base leading-relaxed text-ink-secondary">
-              Замість одного фіксованого порогу система порівнює ліве і праве колесо кожної осі. <b className="text-ink">Рівномірний нагрів на спуску — норма, одне гаряче колесо — тривога.</b>
+              Власний алгоритм WheelGuard розпізнає реальну несправність і відсіює хибні тривоги. <b className="text-ink">Штатне гальмування на спуску — спокійний екран, перегрів конкретного колеса — миттєве попередження.</b>
             </p>
           </div>
           <Link href="/yak-pratsiuie/" className="text-link inline-flex min-h-11 shrink-0 items-center gap-1.5 text-sm font-semibold">
-            <span>Повний інженерний розбір</span>
+            <span>Детальніше про роботу</span>
             <ArrowRightIcon size={14} />
           </Link>
         </div>
@@ -282,19 +281,19 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* ================= 6 CONSTRUCTION ================= */}
+      {/* ================= 6 RELIABILITY ================= */}
       <section aria-labelledby="module-heading" className={`${WRAP} pt-20`}>
         <h2 id="module-heading" className="ds-h2">
-          <span className="ds-num">6</span> Конструкція: електроніка на рамі
+          <span className="ds-num">6</span> Надійність у щоденній експлуатації
         </h2>
         <p className="mt-3 max-w-[62ch] text-base leading-relaxed text-ink-secondary">
-          Ми відмовилися від окремих батарейкових модулів на кожному колесі. Вся електроніка збору й обробки сигналу винесена в один герметичний корпус на рамі, захищений від ударів каміння та зручний для огляду на СТО.
+          Обладнання WheelGuard розроблене спеціально під умови українських і міжнародних трас: бруд, сіль, мийка під тиском, морози та постійні перечеплення причепів без додаткового навантаження на механіків і водіїв.
         </p>
 
         <div className="mt-8 grid border-t-2 border-ink md:grid-cols-2">
           {[
-            { n: '6.1', title: 'Без батарейок на ступицях', text: 'Живлення береться від штатної бортової мережі 24 В на тягачі та напівпричепі.' },
-            { n: '6.2', title: 'Без роз’єму в кабіну', text: 'Модуль причепа передає телеметрію на кабінний блок 3.5″ бездротовим каналом і розпізнається після перечеплення.' },
+            { n: '6.1', title: 'Без батарейок у колесах', text: 'Живлення береться від штатної бортової мережі 24 В тягача й напівпричепа — нічого не сідає взимку й не пошкоджується на шиномонтажі.' },
+            { n: '6.2', title: 'Перечеплення без зайвих кабелів', text: 'Між тягачем і напівпричепом не потрібно тягнути додатковий роз’єм: при зчепленні з іншим оснащеним причепом моніторинг вмикається автоматично.' },
           ].map((item, i) => (
             <div
               key={item.n}
@@ -315,18 +314,18 @@ export default function HomePage() {
               variant="truckZoom"
               locale="uk"
               figureLabel="Рисунок 3."
-              caption="Рамний модуль на рамі причепа: живлення 24 В і чотири кабелі до датчиків на ступицях."
+              caption="Захищене розміщення бортового блоку WheelGuard на рамі зі штатним живленням 24 В."
             />
           </div>
           <figure className="lg:col-span-5">
             <div className="ds-grid flex aspect-[16/9] flex-col items-center justify-center border border-dashed border-ink/50 px-6 text-center lg:aspect-auto lg:h-[calc(100%-2.25rem)]">
-              <p className="text-xs font-bold uppercase tracking-[0.12em] text-ink">Фото прототипу</p>
+              <p className="text-xs font-bold uppercase tracking-[0.12em] text-ink">Фото обладнання</p>
               <p className="mt-2 max-w-[30ch] text-sm">
                 <Tbd>Lorem ipsum dolor sit amet, consectetur adipiscing elit</Tbd>
               </p>
             </div>
             <figcaption className="ds-caption mt-2.5 text-center">
-              <b>Рисунок 4.</b> Прототип на стенді. <Tbd>Lorem ipsum</Tbd>
+              <b>Рисунок 4.</b> Зразок обладнання на стенді. <Tbd>Lorem ipsum</Tbd>
             </figcaption>
           </figure>
         </div>
@@ -335,12 +334,12 @@ export default function HomePage() {
       {/* ================= 7 KIT ================= */}
       <section aria-labelledby="kit-heading" className={`${WRAP} pt-20`}>
         <h2 id="kit-heading" className="ds-h2">
-          <span className="ds-num">7</span> Комплект на один автопоїзд
+          <span className="ds-num">7</span> Склад рішення для автопоїзда
         </h2>
         <p className="mb-8 mt-3 max-w-[62ch] text-base leading-relaxed text-ink-secondary">
-          Комплектація масштабується під реальне співвідношення тягачів і напівпричепів: можна оснастити більше причепів, ніж тягачів, без купівлі зайвих екранів чи SIM-карток.
+          Комплектація масштабується під реальне співвідношення тягачів і напівпричепів в автопарку: можна оснастити більше причепів, ніж тягачів, без купівлі зайвих екранів чи додаткових SIM-карток.
         </p>
-        <KitVisuals locale="uk" title="Таблиця 7-1. Склад комплекту" />
+        <KitVisuals locale="uk" title="Таблиця 7-1. Основні складові рішення" />
       </section>
 
       {/* ================= 8 QUESTIONS ================= */}
@@ -355,7 +354,7 @@ export default function HomePage() {
               <span className="ds-num">8.1</span> TPMS і пірометр
             </h3>
             <p className="mt-3 text-[15px] leading-relaxed text-ink-secondary">
-              Шинна TPMS вимірює повітря всередині шини, куди тепло від заклиненого супорта доходить із великим запізненням. Ручний пірометр працює лише на стоянках. WheelGuard контролює самі колісні вузли безперервно під час руху.
+              Шинна TPMS стежить за тиском повітря всередині шини, куди тепло від заклиненого супорта доходить із великим запізненням. Ручний пірометр працює лише на зупинках. WheelGuard безперервно контролює самі гальмівні й ступичні вузли під час руху.
             </p>
             <Link href="/porivniannia/" className="pressable btn btn-secondary mt-5">
               <span>Повне порівняння</span>
@@ -384,7 +383,7 @@ export default function HomePage() {
               Підберемо конфігурацію під ваш <span className="text-accent">автопарк.</span>
             </h2>
             <p className="mt-5 max-w-[54ch] text-base leading-relaxed text-white/75">
-              Без форм і кол-центру: телефонуйте напряму. На зв’язку {CONTACTS.contactPersonUk}, {contactRole} {BRAND.companyName}. Надішлемо специфікацію та прорахунок вартості за запитом.
+              Без форм і кол-центру: телефонуйте напряму. На зв’язку {CONTACTS.contactPersonUk}, {contactRole} {BRAND.companyName}. Надішлемо комерційну специфікацію та прорахунок вартості за запитом.
             </p>
             <div className="mt-8">
               <ContactActions locale="uk" dark />
@@ -433,19 +432,19 @@ export default function HomePage() {
             <ArrowRightIcon size={14} />
           </Link>
         </div>
-        <ul>
+
+        <ul className="divide-y divide-hair">
           {latestArticles.map((article) => (
-            <li key={article.slug} className="border-b border-hair">
+            <li key={article.slug} className="flex flex-col gap-1 py-4 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
               <Link
                 href={`/statti/${article.slug}/`}
-                className="group flex min-h-14 items-center justify-between gap-4 py-3 text-[15px]"
+                className="text-base font-bold text-ink transition-colors duration-150 hover:text-accent-text"
               >
-                <span className="font-semibold text-ink group-hover:text-accent-text">{article.title}</span>
-                <span className="inline-flex shrink-0 items-center gap-2 font-mono text-xs text-ink-muted">
-                  {article.readingTimeMinutes} хв
-                  <ArrowRightIcon size={14} />
-                </span>
+                {article.title}
               </Link>
+              <span className="shrink-0 font-mono text-xs tabular-nums text-ink-muted">
+                {article.category} · {article.readingTimeMinutes} хв
+              </span>
             </li>
           ))}
         </ul>

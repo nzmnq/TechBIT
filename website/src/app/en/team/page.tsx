@@ -12,9 +12,9 @@ import { ContactActions } from '@/components/ContactActions';
 export const metadata = buildPageMetadata({
   locale: 'en',
   path: '/en/team/',
-  title: 'TechBIT Engineering Team — Lviv, Ukraine',
+  title: 'TechBIT Team — WheelGuard in Lviv, Ukraine',
   description:
-    'Meet the TechBIT engineering team behind WheelGuard in Lviv, Ukraine: Nazarii Doskochynskyi, Taras Nedoviz, and Matvii Ivkov.',
+    'Meet the TechBIT team behind WheelGuard in Lviv, Ukraine: Nazarii Doskochynskyi, Taras Nedoviz, and Matvii Ivkov.',
 });
 
 export default function EnTeamPage() {
@@ -34,10 +34,10 @@ export default function EnTeamPage() {
 
       <header className="max-w-3xl">
         <h1 className="ds-display text-[2rem] text-ink sm:text-[2.75rem]">
-          The engineers building WheelGuard
+          The team building WheelGuard
         </h1>
         <p className="mt-4 text-base leading-relaxed text-ink-secondary sm:text-lg">
-          <strong className="font-semibold text-ink">TechBIT</strong> is an engineering team based in Lviv, Ukraine. We design the hardware modules, axle-pair diagnostic logic, wireless tractor–trailer pairing, and cab display interface end to end.
+          <strong className="font-semibold text-ink">TechBIT</strong> is a Ukrainian team based in Lviv. We design commercial-grade wheel-monitoring hardware, proprietary fault-detection algorithms, and driver-ready cab interfaces built for real European and Ukrainian freight corridors.
         </p>
       </header>
 
@@ -53,9 +53,9 @@ export default function EnTeamPage() {
       </section>
 
       <section className="mt-12 surface-card rounded-none p-6 sm:p-8">
-        <h2 className="text-xl font-semibold text-ink">Direct engineering dialogue</h2>
+        <h2 className="text-xl font-semibold text-ink">Direct conversation with the team</h2>
         <p className="mt-2 text-sm text-ink-secondary">
-          Reach out directly to review technical requirements, axle layouts, or fleet rollouts.
+          Reach out directly to discuss fleet requirements, axle layouts, or rollout timelines.
         </p>
         <div className="mt-5">
           <ContactActions locale="en" />

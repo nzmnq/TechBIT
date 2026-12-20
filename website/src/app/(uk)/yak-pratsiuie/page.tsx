@@ -18,7 +18,7 @@ export const metadata = buildPageMetadata({
   path: '/yak-pratsiuie/',
   title: 'Як працює система контролю коліс і гальм WheelGuard',
   description:
-    'Технічний розбір архітектури WheelGuard: 1 рамний модуль на 4 колеса, парне порівняння лівого й правого колеса осі, авторозпізнавання причепів та 3.5-дюймовий блок у кабіні водія.',
+    'Як WheelGuard допомагає автопаркам виявляти перегрів гальм і знос підшипників у дорозі: без хибних тривог на спусках, без батарейок у колесах, з автоматичним підхопленням змінних причепів і 3.5″ екраном у кабіні.',
 });
 
 export default function HowItWorksUkPage() {
@@ -42,13 +42,13 @@ export default function HowItWorksUkPage() {
           Як працює контроль гальм, коліс і підшипників у WheelGuard
         </h1>
         <p className="mt-4 max-w-[64ch] text-base leading-relaxed text-ink-secondary sm:text-lg">
-          <strong className="font-semibold text-ink">WheelGuard</strong> побудований навколо трьох інженерних рішень: один компактний рамний модуль на 4 колеса, парний аналіз асиметрії температури й вібрації по осі та автоматичне бездротове підключення будь-якого оснащеного напівпричепа до 3.5-дюймового дисплея в кабіні.
+          <strong className="font-semibold text-ink">WheelGuard</strong> автоматично відстежує стан колісних вузлів тягача та напівпричепа протягом усього рейсу. Власний алгоритм розпізнає реальну несправність на ранній стадії й відсіює хибні тривоги, а водій і диспетчер отримують зрозумілий сигнал із точною позицією колеса.
         </p>
       </header>
 
       <section aria-labelledby="interactive-schema-heading" className="mt-10">
         <h2 id="interactive-schema-heading" className="mb-4 text-2xl font-semibold tracking-tight text-ink">
-          Інтерактивна схема автопоїзда та сценарії тривог
+          Інтерактивний огляд дорожніх сценаріїв
         </h2>
         <WheelGuardSchematic locale="uk" />
       </section>
@@ -58,51 +58,51 @@ export default function HowItWorksUkPage() {
           <RenderShowcase
             variant="truckZoom"
             locale="uk"
-            caption="Один модуль на рамі об’єднує 4 колісні канали, живлення 24 В і виносну радіоантену зв’язку з кабіною."
+            caption="Захищене встановлення бортового обладнання WheelGuard на рамі зі штатним живленням 24 В."
           />
         </div>
         <div className="lg:col-span-5">
           <h2 id="zoom-render-heading" className="text-2xl font-semibold tracking-tight text-ink">
-            Чому датчики підключені дротами до рами, а зв’язок із кабіною — бездротовий?
+            Спроєктовано так, щоб не створювати клопоту механікам і водіям
           </h2>
           <p className="mt-3 text-sm leading-relaxed text-ink-secondary sm:text-base">
-            На самій ступиці важкі умови: вібрація, мороз, нагрів до високих температур, вода та реагенти. Розміщення батарейки всередині колісного датчика означає регулярну заміну елементів і втрату сигналу взимку.
+            Колісні вузли вантажівки щодня працюють під впливом бруду, солі, води та перепадів температур. Системи з батарейками в колесах потребують регулярного обслуговування, часто розряджаються взимку та заважають під час шиномонтажу.
           </p>
           <p className="mt-3 text-sm leading-relaxed text-ink-secondary sm:text-base">
-            У WheelGuard чотири датчики під’єднані до одного герметичного модуля на рамі, який живиться від бортової мережі 24 В. Водночас між причепом і кабіною немає жодного додаткового кабелю — зв’язок іде захищеним радіоканалом, тому перечеплення займає нуль секунд налаштування.
+            У WheelGuard основне обладнання захищене на рамі та живиться від штатної бортової мережі 24 В. Водночас причіп і кабіна працюють без жодних додаткових кабелів, тому перечеплення напівпричепа не вимагає від водія жодних дій.
           </p>
         </div>
       </section>
 
-      <section aria-labelledby="algorithm-heading" className="mt-14">
-        <h2 id="algorithm-heading" className="text-2xl font-semibold tracking-tight text-ink">
-          Чотири рівні діагностики в русі
+      <section aria-labelledby="workflow-heading" className="mt-14">
+        <h2 id="workflow-heading" className="text-2xl font-semibold tracking-tight text-ink">
+          Чотири кроки від виявлення проблеми до безпечної зупинки
         </h2>
         <div className="mt-6 grid gap-4 md:grid-cols-2">
           {[
             {
               step: '01',
-              title: 'Парне порівняння лівого і правого колеса осі',
-              body: 'Обидва колеса однієї осі працюють за однакової погоди, швидкості та інтенсивності гальмування. На затяжному спуску обидві сторони гріються симетрично — система не відволікає водія. Коли підклинює один супорт, різниця ΔT стрімко зростає.',
+              title: 'Безперервний контроль у рейсі',
+              body: 'Система постійно відстежує стан гальмівних і ступичних вузлів тягача та причепа, не залежачи від зупинок, погоди чи людського фактора.',
             },
             {
               step: '02',
-              title: 'Поєднання температури з вібраційним каналом',
-              body: 'Руйнування підшипника ступиці часто починається зі зміни вібрації вузла ще до різкого стрибка температури. Спільний аналіз двох фізичних величин підвищує точність раннього попередження.',
+              title: 'Відсіювання хибних тривог',
+              body: 'Власний інтелектуальний алгоритм WheelGuard відрізняє робочий нагрів на затяжному спуску від аварійного перегріву супорта чи зносу підшипника — водія не турбують зайві спрацювання.',
             },
             {
               step: '03',
-              title: 'Точна локалізація колеса на 3.5" екрані в кабіні',
-              body: 'Під час тривоги спрацьовує звуковий зумер, а на дисплеї підсвічується конкретна позиція (наприклад, «Причіп • Пара 2 • Праве») разом із поточною температурою та різницею по осі. Керування — поворотний енкодер і одна кнопка.',
+              title: 'Точний сигнал на 3.5″ екрані в кабіні',
+              body: 'При виявленні загрози спрацьовує гучний звуковий сигнал, а на дисплеї одразу підсвічується конкретне колесо тягача або напівпричепа, щоб водій встиг безпечно зупинитися.',
             },
             {
               step: '04',
-              title: 'Сповіщення диспетчера через 1 SIM + GNSS',
-              body: 'У кабінному блоці встановлена одна SIM-картка та приймач геолокації GNSS. При критичній події диспетчер отримує дані про конкретний автопоїзд, проблемне колесо і координати, щоб завчасно спланувати сервіс.',
+              title: 'Сповіщення диспетчера з координатами',
+              body: 'Через одну SIM-картку в кабіні система надсилає диспетчеру автопарку повідомлення з позицією проблемного колеса та геолокацією, щоб завчасно скоординувати сервіс і уникнути зриву доставки.',
             },
           ].map((card) => (
             <article key={card.step} className="surface-card rounded-2xl p-6">
-              <span className="tabular-nums text-xs font-semibold text-accent-text">Етап {card.step}</span>
+              <span className="tabular-nums text-xs font-semibold text-accent-text">Крок {card.step}</span>
               <h3 className="mt-1.5 text-lg font-semibold text-ink">{card.title}</h3>
               <p className="mt-2 text-sm leading-relaxed text-ink-secondary">{card.body}</p>
             </article>
@@ -112,7 +112,7 @@ export default function HowItWorksUkPage() {
 
       <section aria-labelledby="components-heading" className="mt-14">
         <h2 id="components-heading" className="mb-5 text-2xl font-semibold tracking-tight text-ink">
-          Вузли комплекту на автопоїзд
+          Складові рішення на автопоїзд
         </h2>
         <KitVisuals locale="uk" />
       </section>
@@ -124,7 +124,7 @@ export default function HowItWorksUkPage() {
               Маєте нестандартну схему осей або кілька причепів на один тягач?
             </h2>
             <p className="mt-2 text-sm text-ink-secondary">
-              Обговоримо вашу конфігурацію, кількість робочих і підйомних осей та надамо специфікацію. Також перегляньте{' '}
+              Підберемо конфігурацію під ваш склад автопарку й підготуємо комерційну пропозицію. Також перегляньте{' '}
               <Link href="/porivniannia/" className="font-semibold text-accent-text underline">
                 порівняння з TPMS та іншими підходами
               </Link>{' '}
@@ -139,7 +139,7 @@ export default function HowItWorksUkPage() {
             href="/kontakty/"
             className="pressable inline-flex min-h-12 shrink-0 items-center gap-2 border-[1.5px] border-ink bg-ink ps-5 pe-4 text-[15px] font-bold text-white hover:bg-ink-hover"
           >
-            <span>Зв’язатися з інженером</span>
+            <span>Отримати прорахунок</span>
             <ArrowRightIcon size={16} />
           </Link>
         </div>

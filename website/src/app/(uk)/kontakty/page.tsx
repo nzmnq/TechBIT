@@ -30,7 +30,7 @@ export default function ContactsUkPage() {
           Контакти TechBIT (WheelGuard)
         </h1>
         <p className="mt-4 text-base leading-relaxed text-ink-secondary sm:text-lg">
-          Ми не ховаємо контакти за формами зворотного зв’язку. Зателефонуйте або напишіть напряму — обговоримо технічні деталі, кількість тягачів та напівпричепів і підготуємо комерційну специфікацію.
+          Ми не ховаємо контакти за формами зворотного зв’язку. Зателефонуйте або напишіть напряму — обговоримо склад вашого автопарку й підготуємо комерційну специфікацію.
         </p>
       </header>
 
@@ -100,18 +100,18 @@ export default function ContactsUkPage() {
               Що варто підготувати перед розмовою?
             </h2>
             <p className="mt-2 text-sm text-ink-secondary">
-              Щоб ми могли швидко порахувати склад комплекту під ваш парк, достатньо чотирьох відповідей:
+              Щоб ми могли швидко порахувати склад рішення під ваш парк, достатньо чотирьох відповідей:
             </p>
             <ol className="mt-4 list-decimal space-y-2 pl-5 text-sm text-ink-secondary">
               <li>Скільки тягачів і скільки напівпричепів плануєте оснастити.</li>
               <li>Які типи осей переважають (наприклад, 2-вісний тягач + 3-вісний напівпричіп із підйомною віссю).</li>
               <li>Чи відбувається регулярне перечеплення причепів між тягачами.</li>
-              <li>Чи потрібні сповіщення диспетчеру з геолокацією (через 1 SIM у кабіні).</li>
+              <li>Чи потрібні сповіщення диспетчеру з геолокацією.</li>
             </ol>
           </div>
 
           <div className="surface-card rounded-none p-6">
-            <h2 className="text-lg font-semibold text-ink">Інженерна команда</h2>
+            <h2 className="text-lg font-semibold text-ink">Команда TechBIT</h2>
             <ul className="mt-3 space-y-2.5 text-sm text-ink-secondary">
               {TEAM_MEMBERS.map((m) => (
                 <li key={m.id} className="flex flex-col">
@@ -121,7 +121,7 @@ export default function ContactsUkPage() {
               ))}
             </ul>
             <p className="mt-4 text-xs text-ink-muted">
-              Докладніше про ролі — на сторінці{' '}
+              Докладніше про команду — на сторінці{' '}
               <Link href="/pro-nas/" className="font-semibold text-accent-text underline">
                 Команда TechBIT
               </Link>

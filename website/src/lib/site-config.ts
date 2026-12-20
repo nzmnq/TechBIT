@@ -70,9 +70,9 @@ export const TEAM_MEMBERS: readonly TeamMember[] = [
     roleUk: 'Співзасновник, архітектура системи та апаратна частина',
     roleEn: 'Co-founder, System Architecture & Hardware',
     bioUk:
-      'Відповідає за конструкцію рамних модулів, вузлів кріплення датчиків на ступицях, стендові випробування та технічний супровід автопарків.',
+      'Відповідає за промислове виконання обладнання для комерційного транспорту, стендові випробування та технічний супровід автопарків.',
     bioEn:
-      'Leads frame-module hardware architecture, hub sensor mounting mechanics, bench validation, and technical deployment with commercial fleets.',
+      'Leads commercial-grade hardware design, durability validation, and technical deployment with freight fleets.',
     initials: 'НД',
   },
   {
@@ -80,23 +80,23 @@ export const TEAM_MEMBERS: readonly TeamMember[] = [
     nameUk: 'Тарас Недовіз',
     nameEn: 'Taras Nedoviz',
     roleUk: 'Співзасновник, електроніка та вбудоване ПЗ',
-    roleEn: 'Co-founder, Electronics & Embedded Firmware',
+    roleEn: 'Co-founder, Electronics & Embedded Software',
     bioUk:
-      'Розробляє логіку збору сигналів температури та вібрації, алгоритм парного порівняння осей, бездротовий канал тягач–причіп і логіку тривог.',
+      'Відповідає за електроніку, інтелектуальні алгоритми розпізнавання несправностей і стабільність системи сповіщень у дорозі.',
     bioEn:
-      'Builds temperature and vibration acquisition, axle-pair differential detection, wireless tractor–trailer pairing, and alert reliability logic.',
+      'Leads electronics engineering, proprietary fault-detection algorithms, and roadside alert reliability.',
     initials: 'ТН',
   },
   {
     id: 'matvii',
     nameUk: 'Матвій Івков',
     nameEn: 'Matvii Ivkov',
-    roleUk: 'Співзасновник, інтерфейс кабіни та веб-інфраструктура',
-    roleEn: 'Co-founder, Cab Interface & Web Infrastructure',
+    roleUk: 'Співзасновник, інтерфейс кабіни та робота з клієнтами',
+    roleEn: 'Co-founder, Cab Interface & Fleet Operations',
     bioUk:
-      'Проєктує інтерфейс 3.5-дюймового дисплея для водія, сценарії сповіщень диспетчеру, тестовий веб-стенд і технічну документацію.',
+      'Відповідає за інтерфейс дисплея водія, сповіщення для диспетчерів, комунікацію з перевізниками та впровадження системи в автопарках.',
     bioEn:
-      'Designs the 3.5-inch driver display interface, dispatcher alert workflows, test workbench software, and technical documentation.',
+      'Leads driver display usability, dispatcher notification workflows, carrier communication, and fleet rollouts.',
     initials: 'МІ',
   },
 ] as const;

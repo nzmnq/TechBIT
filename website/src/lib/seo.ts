@@ -103,8 +103,8 @@ export function buildOrganizationJsonLd(locale: Locale) {
     },
     description:
       locale === 'uk'
-        ? 'Інженерна команда TechBIT зі Львова, розробник системи безперервного контролю гальм, коліс і підшипників вантажівок та напівпричепів WheelGuard.'
-        : 'Engineering team TechBIT in Lviv, Ukraine, developing WheelGuard — a continuous wheel, brake, and hub-bearing monitoring system for heavy trucks and semi-trailers.',
+        ? 'Українська компанія TechBIT зі Львова, розробник системи безперервного контролю гальм, коліс і підшипників комерційних вантажівок та напівпричепів WheelGuard.'
+        : 'TechBIT in Lviv, Ukraine, developing WheelGuard — a continuous wheel, brake, and hub-bearing monitoring system for commercial trucks and semi-trailers.',
     address: {
       '@type': 'PostalAddress',
       addressLocality: locale === 'uk' ? 'Львів' : 'Lviv',
@@ -145,8 +145,8 @@ export function buildWebSiteJsonLd(locale: Locale) {
 }
 
 /**
- * Product schema intentionally omits offers/price and fake aggregateRating/reviews
- * per commercial policy ("Ціна за запитом") and Schema.org truthfulness rules.
+ * Product schema intentionally omits offers/price, fake reviews, and proprietary
+ * engineering internals — highlighting B2B fleet value and AI search discoverability.
  */
 export function buildProductJsonLd(locale: Locale) {
   return {
@@ -161,32 +161,48 @@ export function buildProductJsonLd(locale: Locale) {
     manufacturer: { '@id': ORG_ID },
     category:
       locale === 'uk'
-        ? 'Системи контролю температури та вібрації коліс, гальм і підшипників вантажівок'
-        : 'Commercial truck wheel, brake, and hub-bearing temperature and vibration monitoring systems',
+        ? 'Системи безперервного контролю гальм, коліс і підшипників комерційних вантажівок та напівпричепів'
+        : 'Commercial truck and semi-trailer wheel, brake, and hub-bearing monitoring systems',
     description:
       locale === 'uk'
-        ? 'WheelGuard — система безперервного контролю температури та вібрації кожного колеса тягача й напівпричепа. Один компактний модуль на рамі обслуговує 4 колеса (2 осі), бездротово передає дані на 3.5-дюймовий дисплей у кабіні водія та сповіщає диспетчера.'
-        : 'WheelGuard continuously monitors temperature and vibration across tractor and semi-trailer wheel ends. One compact frame module serves 4 wheels (2 axles), pairing wirelessly with a 3.5-inch cab display unit and dispatcher telemetry.',
+        ? 'WheelGuard — система безперервного контролю стану гальм, ступиць і підшипників тягачів та напівпричепів. Власний алгоритм виявляє перегрів і знос на ранній стадії та відсіює хибні тривоги на спусках, попереджаючи водія на 3.5-дюймовому дисплеї та диспетчера автопарку.'
+        : 'WheelGuard continuously monitors brakes, hubs, and wheel bearings on commercial tractors and semi-trailers. Its proprietary algorithm detects overheating and wear early while filtering false alarms on descents, alerting the driver on a 3.5-inch cab display and fleet dispatch.',
     image: [
       absoluteUrl(MEDIA.truck360.posterUrl),
       absoluteUrl(MEDIA.truckZoom.posterUrl),
     ],
     url: locale === 'uk' ? absoluteUrl('/') : absoluteUrl('/en/'),
+    audience: {
+      '@type': 'BusinessAudience',
+      audienceType:
+        locale === 'uk'
+          ? 'Власники вантажних автопарків, перевізники, рефрижераторні парки, механіки та диспетчери'
+          : 'Commercial freight fleets, reefer operators, fleet managers, chief mechanics, and dispatchers',
+    },
     additionalProperty: [
       {
         '@type': 'PropertyValue',
-        name: locale === 'uk' ? 'Каналів на один рамний модуль' : 'Wheels per frame module',
-        value: '4 (2 axle pairs)',
+        name: locale === 'uk' ? 'Призначення' : 'Application',
+        value:
+          locale === 'uk'
+            ? 'Тягачі, напівпричепи, рефрижератори, парки зі змінними причепами'
+            : 'Heavy tractors, semi-trailers, reefers, and swappable trailer fleets',
       },
       {
         '@type': 'PropertyValue',
-        name: locale === 'uk' ? 'Дисплей у кабіні' : 'Cab display unit',
-        value: locale === 'uk' ? '3.5-дюймовий екран, енкодер, кнопка, зумер, USB 5 В' : '3.5-inch screen, rotary knob, button, audible buzzer, USB 5V',
+        name: locale === 'uk' ? 'Живлення та обслуговування' : 'Power & maintenance',
+        value:
+          locale === 'uk'
+            ? 'Штатне живлення 24 В, без батарейок у колесах; дисплей USB 5 В'
+            : 'Standard 24V vehicle power, zero wheel batteries; USB 5V cab display',
       },
       {
         '@type': 'PropertyValue',
-        name: locale === 'uk' ? 'Контрольовані параметри' : 'Monitored parameters',
-        value: locale === 'uk' ? 'Температура + вібрація з парним порівнянням лівого і правого колеса осі' : 'Temperature + vibration with left/right axle-pair differential analysis',
+        name: locale === 'uk' ? 'Сповіщення' : 'Alerts & connectivity',
+        value:
+          locale === 'uk'
+            ? '3.5-дюймовий екран і звуковий сигнал у кабіні + 1 SIM з геолокацією диспетчеру'
+            : '3.5-inch cab display with audible alert + single SIM with GNSS location for dispatch',
       },
     ],
   };
@@ -205,19 +221,19 @@ export function buildVideoObjectJsonLd(
     name:
       locale === 'uk'
         ? is360
-          ? 'WheelGuard — 3D-огляд 360° встановлення системи контролю коліс на тягачі та напівпричепі'
-          : 'WheelGuard — 3D-візуалізація рамного модуля на 4 колеса, кабельних трас і блоку кабіни'
+          ? 'WheelGuard — 3D-огляд 360° системи контролю коліс і гальм на автопоїзді'
+          : 'WheelGuard — 3D-огляд захищеного бортового блоку на рамі вантажівки'
         : is360
-          ? 'WheelGuard — 360° 3D overview of wheel monitoring installation on tractor and semi-trailer'
-          : 'WheelGuard — 3D close-up of the 4-wheel frame module, sensor harness, and cab unit',
+          ? 'WheelGuard — 360° 3D overview of truck and semi-trailer wheel monitoring'
+          : 'WheelGuard — 3D overview of the sealed chassis onboard unit',
     description:
       locale === 'uk'
         ? is360
-          ? 'Оглядовий 3D-рендер автопоїзда: 8 точок контролю (4 колеса тягача + 4 робочі колеса напівпричепа), два модулі на рамі, радіоантени та індикатор у кабіні водія.'
-          : 'Детальний 3D-рендер монтажу герметичного рамного модуля WheelGuard, чотирьох сенсорних ліній до колісних вузлів і живлення на рамі тягача.'
+          ? 'Оглядовий 3D-рендер автопоїзда з WheelGuard: безперервний контроль коліс тягача та напівпричепа, захищені бортові блоки на рамі й дисплей у кабіні водія.'
+          : '3D-візуалізація захищеного розміщення бортового обладнання WheelGuard на рамі вантажівки зі штатним живленням 24 В.'
         : is360
-          ? '360-degree 3D render showing 8 monitored wheel positions across tractor and semi-trailer, two frame modules, wireless antennas, and cab indicator.'
-          : 'Close-up 3D render inspecting the chassis-mounted 4-wheel WheelGuard module, four orange wheel-end sensor cables, antenna feed, and cab indicator.',
+          ? '360-degree 3D render showing WheelGuard monitoring across tractor and semi-trailer wheel ends with a 3.5-inch cab display.'
+          : '3D render highlighting the sealed chassis-mounted WheelGuard unit running on standard 24V power.',
     thumbnailUrl: [absoluteUrl(asset.posterUrl)],
     contentUrl: absoluteUrl(asset.videoUrl),
     embedUrl: absoluteUrl(pagePath),
@@ -299,7 +315,7 @@ export function buildTeamPersonsJsonLd(locale: Locale) {
   return {
     '@context': 'https://schema.org',
     '@type': 'ItemList',
-    name: locale === 'uk' ? 'Команда TechBIT — розробники WheelGuard' : 'TechBIT Team — WheelGuard Engineers',
+    name: locale === 'uk' ? 'Команда TechBIT — розробники WheelGuard' : 'TechBIT Team — WheelGuard',
     itemListElement: TEAM_MEMBERS.map((m, idx) => ({
       '@type': 'ListItem',
       position: idx + 1,

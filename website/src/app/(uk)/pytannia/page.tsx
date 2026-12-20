@@ -11,7 +11,7 @@ export const metadata = buildPageMetadata({
   path: '/pytannia/',
   title: 'Часті питання про WheelGuard (FAQ)',
   description:
-    'Відповіді на практичні питання перевізників і механіків про WheelGuard: кількість модулів, підйомна вісь, перечеплення напівпричепів, живлення, 1 SIM-картка та ціна за запитом.',
+    'Відповіді на практичні питання власників автопарків і механіків про WheelGuard: комплектація на тягачі й причепи, змінні напівпричепи, живлення без батарейок у колесах, 1 SIM-картка та ціна за запитом.',
 });
 
 export default function FaqPage() {
@@ -34,7 +34,7 @@ export default function FaqPage() {
           Часті питання про систему контролю коліс WheelGuard
         </h1>
         <p className="mt-3 text-base leading-relaxed text-ink-secondary">
-          Зібрали ключові технічні та комерційні питання, які найчастіше ставлять власники автопарків, механіки й логісти перед встановленням системи.
+          Зібрали ключові практичні та комерційні питання, які найчастіше ставлять власники автопарків, головні механіки й логісти перед впровадженням системи.
         </p>
       </header>
 
@@ -47,11 +47,11 @@ export default function FaqPage() {
         <p className="mt-2 text-sm text-ink-secondary">
           Напишіть або зателефонуйте нам напряму, або перегляньте{' '}
           <Link href="/yak-pratsiuie/" className="font-semibold text-accent-text underline">
-            інтерактивну схему WheelGuard
+            огляд роботи WheelGuard
           </Link>{' '}
           та{' '}
           <Link href="/statti/" className="font-semibold text-accent-text underline">
-            технічні статті
+            практичні статті для автопарків
           </Link>
           .
         </p>
