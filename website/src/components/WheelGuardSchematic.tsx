@@ -4,9 +4,9 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { Locale } from '@/lib/site-config';
 
 /*
- * Plan view of the rig, drawn top-down the way a mechanic reads axle positions:
- * cab at the top, tractor axles, fifth wheel, trailer axles. Plain HTML, so the
- * temperatures stay real text at every width and the layout never scrolls sideways.
+ * Plan view of the rig, drawn top-down the way a fleet manager or driver reads
+ * wheel positions: cab at the top, tractor axles, fifth wheel, trailer axles.
+ * Plain HTML, so values stay real text at every width and never scroll sideways.
  * Colour only marks wheel state: normal is uncoloured, warm is amber, alert is red,
  * no data is slate.
  */
@@ -27,7 +27,7 @@ interface ScenarioConfig {
   tab: Copy;
   screenBadge: Copy;
   screenLine1: Copy;
-  screenLine2: string;
+  screenLine2: Copy;
   summary: Copy;
   tone: Tone;
   buzzerActive: boolean;
@@ -35,17 +35,17 @@ interface ScenarioConfig {
   wheels: Record<WheelKey, WheelReading>;
 }
 
-/* Story order: calm first, then the case that must not alarm, then the real alarm. */
+/* Story order: calm first, then descent without false alarm, then real overheat, then trailer swap. */
 const SCENARIOS: readonly ScenarioConfig[] = [
   {
     id: 'normal',
     tab: { uk: 'Штатний рух', en: 'Normal cruise' },
-    screenBadge: { uk: 'НОРМА • 8 КОЛІС', en: 'NORMAL • 8 WHEELS' },
-    screenLine1: { uk: 'ВСІ 4 ПАРИ В НОРМІ', en: 'ALL 4 PAIRS NORMAL' },
-    screenLine2: '44–54 °C  •  Δ ≤ 2°',
+    screenBadge: { uk: 'НОРМА • АВТОПОЇЗД', en: 'NORMAL • RIG OK' },
+    screenLine1: { uk: 'ВСІ КОЛЕСА В НОРМІ', en: 'ALL WHEELS NORMAL' },
+    screenLine2: { uk: 'Робочий режим', en: 'Steady state' },
     summary: {
-      uk: 'Усі 4 колеса тягача та 4 робочі колеса напівпричепа працюють у штатному діапазоні. На 3.5" екрані в кабіні відображається спокійний статус без нав’язливих сигналів.',
-      en: 'All 4 tractor wheels and 4 working semi-trailer wheels are balanced within normal temperatures. The 3.5" cab screen stays calm and legible without distracting the driver.',
+      uk: 'Усі контрольовані колеса тягача та напівпричепа працюють у штатному діапазоні. Екран 3.5″ у кабіні показує спокійний статус і не відволікає водія.',
+      en: 'All monitored tractor and semi-trailer wheels are operating within normal range. The 3.5″ cab display stays calm without distracting the driver.',
     },
     tone: 'neutral',
     buzzerActive: false,
@@ -64,12 +64,12 @@ const SCENARIOS: readonly ScenarioConfig[] = [
   {
     id: 'downhill',
     tab: { uk: 'Затяжний спуск', en: 'Long descent' },
-    screenBadge: { uk: 'СИМЕТРИЧНИЙ НАГРІВ', en: 'SYMMETRIC HEAT' },
-    screenLine1: { uk: 'СПУСК • ВСІ ОСІ', en: 'DESCENT • BALANCED' },
-    screenLine2: '116 / 119 °C (Δ 3°)',
+    screenBadge: { uk: 'РОБОЧЕ НАВАНТАЖЕННЯ', en: 'NORMAL BRAKING LOAD' },
+    screenLine1: { uk: 'СПУСК • БЕЗ ТРИВОГ', en: 'DESCENT • NO ALARM' },
+    screenLine2: { uk: 'Контроль активний', en: 'Monitoring active' },
     summary: {
-      uk: 'На гірському спуску гальма нагріваються рівномірно з обох боків осі (різниця в межах 2–4 °C). Алгоритм парного порівняння бачить симетрію і не відволікає водія хибними тривогами.',
-      en: 'On a mountain descent both wheels on every axle heat up together within 2–4 °C. Axle-pair differential comparison recognizes symmetric braking load and avoids nuisance false alarms.',
+      uk: 'На гірському спуску гальма природно нагріваються сильніше. Власний алгоритм WheelGuard розпізнає штатний режим гальмування й відсіює хибні тривоги, не відволікаючи водія.',
+      en: 'On long mountain descents brakes naturally run hotter. WheelGuard’s proprietary algorithm recognizes normal braking load and filters out false alarms.',
     },
     tone: 'warm',
     buzzerActive: false,
@@ -88,12 +88,12 @@ const SCENARIOS: readonly ScenarioConfig[] = [
   {
     id: 'asymmetry',
     tab: { uk: 'Підклинив супорт', en: 'Sticking caliper' },
-    screenBadge: { uk: 'ТРИВОГА • П2-ПР', en: 'ALERT • TR2-R' },
-    screenLine1: { uk: 'ПРИЧІП • ПАРА 2 ПР', en: 'TRAILER • PAIR 2 R' },
-    screenLine2: '148 °C  (Δ +86 °C)',
+    screenBadge: { uk: 'ТРИВОГА • ПРИЧІП', en: 'ALERT • TRAILER' },
+    screenLine1: { uk: 'ЗАДНЯ ВІСЬ • ПРАВЕ', en: 'REAR AXLE • RIGHT' },
+    screenLine2: { uk: 'ПЕРЕГРІВ • 148 °C', en: 'OVERHEAT • 148 °C' },
     summary: {
-      uk: 'Праве колесо задньої робочої осі напівпричепа на 86 °C гарячіше за ліве колесо тієї ж осі, а вібрація зростає. Кабінний блок 3.5" вмикає звуковий сигнал і показує точну позицію колеса, а диспетчер отримує сповіщення з координатами.',
-      en: 'The right rear working wheel on the semi-trailer runs 86 °C hotter than its left axle mate while vibration rises. The 3.5" cab unit triggers the buzzer with the exact wheel position and alerts the dispatcher with GNSS coordinates.',
+      uk: 'Власний алгоритм завчасно виявляє небезпечний перегрів конкретного колеса напівпричепа. Кабінний блок 3.5″ вмикає звуковий сигнал і показує точну позицію колеса, а диспетчер отримує сповіщення з координатами.',
+      en: 'WheelGuard’s proprietary algorithm detects abnormal overheating on a specific semi-trailer wheel early. The 3.5″ cab unit sounds the buzzer with the exact wheel position and alerts dispatch with GNSS coordinates.',
     },
     tone: 'alert',
     buzzerActive: true,
@@ -111,13 +111,13 @@ const SCENARIOS: readonly ScenarioConfig[] = [
   },
   {
     id: 'linkloss',
-    tab: { uk: 'Втрата зв’язку', en: 'Link loss' },
-    screenBadge: { uk: 'НЕМАЄ ЗВ’ЯЗКУ ПРИЧЕПА', en: 'TRAILER LINK LOST' },
-    screenLine1: { uk: 'ПРИЧІП: ПОШУК МОДУЛЯ', en: 'TRAILER: LINK CHECK' },
-    screenLine2: 'ТЯГАЧ OK • ПРИЧІП —',
+    tab: { uk: 'Перечеплення причепа', en: 'Trailer swap' },
+    screenBadge: { uk: 'ПРИЧІП ВІД’ЄДНАНО', en: 'TRAILER DISCONNECTED' },
+    screenLine1: { uk: 'ОЧІКУВАННЯ ПРИЧЕПА', en: 'AUTO-CONNECT READY' },
+    screenLine2: { uk: 'Тягач під контролем', en: 'Tractor monitored' },
     summary: {
-      uk: 'Система показує, що зв’язку з причепом немає, а не малює «норму». Після підчеплення іншого оснащеного напівпричепа зв’язок відновлюється автоматично без ручного налаштування.',
-      en: 'WheelGuard shows that the trailer module is not connected instead of a false normal. Coupling to another equipped semi-trailer pairs automatically with zero manual setup.',
+      uk: 'Якщо тягач їде без оснащеного причепа або перечіплюється, система чесно показує статус і не малює «норму». Після зчеплення з іншим оснащеним причепом контроль відновлюється автоматично без дій водія.',
+      en: 'When the tractor runs bobtail or swaps trailers, WheelGuard clearly shows trailer status instead of false green. Coupling to another equipped semi-trailer restores monitoring automatically with zero driver setup.',
     },
     tone: 'offline',
     buzzerActive: false,
@@ -138,49 +138,46 @@ const SCENARIOS: readonly ScenarioConfig[] = [
 const WHEEL_KEYS: readonly WheelKey[] = ['t1L', 't1R', 't2L', 't2R', 'tr1L', 'tr1R', 'tr2L', 'tr2R'];
 
 const TEXT = {
-  title: { uk: 'Схема автопоїзда: вид згори', en: 'Rig plan view, top-down' },
   figure: { uk: 'Рисунок 2.', en: 'Figure 2.' },
   caption: {
-    uk: 'Автопоїзд згори в чотирьох дорожніх сценаріях. Значення температур ілюстративні.',
-    en: 'The rig from above in four road scenarios. Temperatures are illustrative.',
+    uk: 'Приклад відображення стану коліс автопоїзда в чотирьох дорожніх ситуаціях. Показники ілюстративні.',
+    en: 'Illustrative top-down view of rig status across four real road scenarios.',
   },
   hint: {
-    uk: 'Оберіть сценарій і подивіться, що бачать водій і диспетчер.',
-    en: 'Pick a scenario to see what the driver and dispatcher see.',
+    uk: 'Оберіть дорожню ситуацію і подивіться, що бачать водій і диспетчер.',
+    en: 'Pick a road scenario to see what the driver and dispatcher see.',
   },
-  tablist: { uk: 'Сценарії роботи WheelGuard', en: 'WheelGuard operating scenarios' },
+  tablist: { uk: 'Дорожні сценарії WheelGuard', en: 'WheelGuard road scenarios' },
   front: { uk: 'Кабіна', en: 'Cab' },
-  cabUnit: { uk: 'Кабінний блок 3.5″', en: '3.5″ cab unit' },
+  cabUnit: { uk: 'Екран водія 3.5″', en: '3.5″ driver screen' },
   tractor: { uk: 'Тягач', en: 'Tractor' },
   trailer: { uk: 'Напівпричіп', en: 'Semi-trailer' },
-  module1: { uk: 'Модуль 1', en: 'Module 1' },
-  module2: { uk: 'Модуль 2', en: 'Module 2' },
   axle: { uk: 'Вісь', en: 'Axle' },
-  lift: { uk: 'Підйомна вісь, без датчиків', en: 'Lift axle, unmonitored' },
-  hitch: { uk: 'Сідло', en: 'Fifth wheel' },
-  linkOk: { uk: 'бездротовий канал на зв’язку', en: 'wireless link connected' },
-  linkLost: { uk: 'немає зв’язку з причепом', en: 'trailer link lost' },
+  lift: { uk: 'Підйомна вісь (опціонально)', en: 'Lift axle (optional)' },
+  hitch: { uk: 'Зчеплення', en: 'Coupling' },
+  linkOk: { uk: 'автоматичний зв’язок активний', en: 'automatic trailer connection active' },
+  linkLost: { uk: 'причіп від’єднано', en: 'trailer disconnected' },
   left: { uk: 'ліве', en: 'left' },
   right: { uk: 'праве', en: 'right' },
   noData: { uk: 'немає даних', en: 'no data' },
   screen: { uk: '3.5″ екран у кабіні', en: '3.5″ cab screen' },
-  buzzerOn: { uk: 'Зумер увімкнено', en: 'Buzzer on' },
-  buzzerOff: { uk: 'Зумер мовчить', en: 'Buzzer silent' },
-  modules: { uk: 'Модулів на автопоїзд', en: 'Modules per rig' },
-  modulesValue: { uk: '2 (4 + 4 колеса)', en: '2 (4 + 4 wheels)' },
-  sims: { uk: 'SIM-карток', en: 'SIM cards' },
+  buzzerOn: { uk: 'Звукова тривога', en: 'Audible alert' },
+  buzzerOff: { uk: 'Спокійний режим', en: 'Silent mode' },
+  coverage: { uk: 'Охоплення рейсу', en: 'Rig coverage' },
+  coverageValue: { uk: 'Тягач + напівпричіп', en: 'Tractor + semi-trailer' },
+  sims: { uk: 'SIM-карток на автопоїзд', en: 'SIM cards per rig' },
   simsValue: { uk: '1, у кабіні', en: '1, in the cab' },
-  legendSensor: { uk: 'датчик на ступиці', en: 'hub sensor' },
-  legendWarm: { uk: 'симетричний нагрів', en: 'symmetric heat' },
-  legendAlert: { uk: 'тривога', en: 'alert' },
-  legendOffline: { uk: 'немає даних', en: 'no data' },
+  legendSensor: { uk: 'точка контролю', en: 'monitored wheel' },
+  legendWarm: { uk: 'робочий нагрів', en: 'normal braking heat' },
+  legendAlert: { uk: 'перегрів (тривога)', en: 'overheat alert' },
+  legendOffline: { uk: 'від’єднано', en: 'disconnected' },
 } as const satisfies Record<string, Copy>;
 
 const STATE_NAMES: Record<WheelState, Copy> = {
   ok: { uk: 'норма', en: 'normal' },
-  warm: { uk: 'симетричний нагрів', en: 'symmetric heat' },
+  warm: { uk: 'робочий нагрів', en: 'normal braking heat' },
   alert: { uk: 'тривога', en: 'alert' },
-  offline: { uk: 'немає зв’язку', en: 'no link' },
+  offline: { uk: 'від’єднано', en: 'disconnected' },
 };
 
 const TONE_TEXT: Record<Tone, string> = {
@@ -288,15 +285,11 @@ export function WheelGuardSchematic({ locale }: { locale: Locale }) {
     return () => mq.removeEventListener('change', update);
   }, []);
 
-  // Pause the alarm blink off-screen. On first view, let the caliper case heat up once
-  // so the visitor sees the change instead of arriving at a finished alarm.
   useEffect(() => {
     const root = rootRef.current;
     const tablist = tablistRef.current;
     if (!root || !tablist) return;
     let timer = 0;
-    // The whole figure can be taller than a phone screen, so visibility for the
-    // blink uses any overlap, and the intro waits for the scenario tabs themselves.
     const visibility = new IntersectionObserver((entries) => setIsVisible(Boolean(entries[0]?.isIntersecting)));
     const intro = new IntersectionObserver(
       (entries) => {
@@ -370,20 +363,6 @@ export function WheelGuardSchematic({ locale }: { locale: Locale }) {
     </div>
   );
 
-  const renderModule = (label: string, dim: boolean) => (
-    <div className={AXLE_GRID}>
-      <span />
-      <span
-        className={`wg-tile flex h-8 items-center justify-center border-[1.5px] bg-white text-xs font-bold ${
-          dim ? 'border-[#94A3B8] text-ink-muted' : 'border-node-module text-node-module'
-        }`}
-      >
-        {label}
-      </span>
-      <span />
-    </div>
-  );
-
   const linkLine = (
     <div className="flex justify-center py-1.5" aria-hidden="true">
       <span
@@ -442,76 +421,74 @@ export function WheelGuardSchematic({ locale }: { locale: Locale }) {
         {/* Rig plan, front at the top */}
         <div className="ds-grid border-b border-ink px-4 py-6 sm:px-8 lg:border-b-0 lg:border-r">
           <div className="mx-auto w-full max-w-md">
-          <div className="flex items-center justify-center gap-2">
-            <span className="border-[1.5px] border-ink bg-white px-3 py-1.5 text-xs font-bold text-ink">
-              {t(TEXT.front)}
-            </span>
-            <span className="border-[1.5px] border-node-cab bg-white px-3 py-1.5 text-xs font-bold text-node-cab">
-              {t(TEXT.cabUnit)}
-            </span>
-          </div>
-
-          <div className="mt-3 border-t border-ink pt-2.5">
-            <p className="mb-2 text-xs font-bold uppercase tracking-[0.1em] text-ink">{tractor}</p>
-            <div className="space-y-2">
-              {renderAxle('t1L', 't1R', tractor, 1)}
-              {renderModule(t(TEXT.module1), false)}
-              {renderAxle('t2L', 't2R', tractor, 2)}
+            <div className="flex items-center justify-center gap-2">
+              <span className="border-[1.5px] border-ink bg-white px-3 py-1.5 text-xs font-bold text-ink">
+                {t(TEXT.front)}
+              </span>
+              <span className="border-[1.5px] border-node-cab bg-white px-3 py-1.5 text-xs font-bold text-node-cab">
+                {t(TEXT.cabUnit)}
+              </span>
             </div>
-          </div>
 
-          {linkLine}
-          <p
-            className={`wg-tile text-center text-xs font-semibold ${
-              scenario.linkHealthy ? 'text-node-link' : 'text-ink-muted'
-            }`}
-          >
-            {t(TEXT.hitch)} · {scenario.linkHealthy ? t(TEXT.linkOk) : t(TEXT.linkLost)}
-          </p>
-          {linkLine}
-
-          <div
-            className={`wg-tile border-t pt-2.5 ${
-              scenario.linkHealthy ? 'border-ink' : 'border-dashed border-[#94A3B8]'
-            }`}
-          >
-            <p className="mb-2 text-xs font-bold uppercase tracking-[0.1em] text-ink">{trailer}</p>
-            <div className="space-y-2">
-              {renderAxle('tr1L', 'tr1R', trailer, 1)}
-              {renderModule(t(TEXT.module2), !scenario.linkHealthy)}
-              <div className={AXLE_GRID} aria-hidden="true">
-                <span className="h-12 border-[1.5px] border-dashed border-ink/35 bg-white/60" />
-                <div className="relative flex h-12 items-center justify-center">
-                  <span className="absolute inset-x-0 top-1/2 border-t-2 border-dashed border-ink/40" />
-                  <span className="relative bg-white px-1.5 text-xs font-semibold text-ink-muted">
-                    {t(TEXT.axle)} 2
-                  </span>
-                </div>
-                <span className="h-12 border-[1.5px] border-dashed border-ink/35 bg-white/60" />
+            <div className="mt-3 border-t border-ink pt-2.5">
+              <p className="mb-2 text-xs font-bold uppercase tracking-[0.1em] text-ink">{tractor}</p>
+              <div className="space-y-3">
+                {renderAxle('t1L', 't1R', tractor, 1)}
+                {renderAxle('t2L', 't2R', tractor, 2)}
               </div>
-              <p className="text-center text-xs text-ink-muted">{t(TEXT.lift)}</p>
-              {renderAxle('tr2L', 'tr2R', trailer, 3)}
             </div>
-          </div>
 
-          <ul className="mt-3 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs text-ink-secondary">
-            <li className="inline-flex items-center gap-1.5">
-              <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
-              {t(TEXT.legendSensor)}
-            </li>
-            <li className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-3.5 border-[1.5px] border-[#D97706] bg-[#FFFBEB]" aria-hidden="true" />
-              {t(TEXT.legendWarm)}
-            </li>
-            <li className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-3.5 bg-[#DC2626]" aria-hidden="true" />
-              {t(TEXT.legendAlert)}
-            </li>
-            <li className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-3.5 border-[1.5px] border-dashed border-[#94A3B8]" aria-hidden="true" />
-              {t(TEXT.legendOffline)}
-            </li>
-          </ul>
+            {linkLine}
+            <p
+              className={`wg-tile text-center text-xs font-semibold ${
+                scenario.linkHealthy ? 'text-node-link' : 'text-ink-muted'
+              }`}
+            >
+              {t(TEXT.hitch)} · {scenario.linkHealthy ? t(TEXT.linkOk) : t(TEXT.linkLost)}
+            </p>
+            {linkLine}
+
+            <div
+              className={`wg-tile border-t pt-2.5 ${
+                scenario.linkHealthy ? 'border-ink' : 'border-dashed border-[#94A3B8]'
+              }`}
+            >
+              <p className="mb-2 text-xs font-bold uppercase tracking-[0.1em] text-ink">{trailer}</p>
+              <div className="space-y-2.5">
+                {renderAxle('tr1L', 'tr1R', trailer, 1)}
+                <div className={AXLE_GRID} aria-hidden="true">
+                  <span className="h-12 border-[1.5px] border-dashed border-ink/35 bg-white/60" />
+                  <div className="relative flex h-12 items-center justify-center">
+                    <span className="absolute inset-x-0 top-1/2 border-t-2 border-dashed border-ink/40" />
+                    <span className="relative bg-white px-1.5 text-xs font-semibold text-ink-muted">
+                      {t(TEXT.axle)} 2
+                    </span>
+                  </div>
+                  <span className="h-12 border-[1.5px] border-dashed border-ink/35 bg-white/60" />
+                </div>
+                <p className="text-center text-xs text-ink-muted">{t(TEXT.lift)}</p>
+                {renderAxle('tr2L', 'tr2R', trailer, 3)}
+              </div>
+            </div>
+
+            <ul className="mt-4 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs text-ink-secondary">
+              <li className="inline-flex items-center gap-1.5">
+                <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
+                {t(TEXT.legendSensor)}
+              </li>
+              <li className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-3.5 border-[1.5px] border-[#D97706] bg-[#FFFBEB]" aria-hidden="true" />
+                {t(TEXT.legendWarm)}
+              </li>
+              <li className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-3.5 bg-[#DC2626]" aria-hidden="true" />
+                {t(TEXT.legendAlert)}
+              </li>
+              <li className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-3.5 border-[1.5px] border-dashed border-[#94A3B8]" aria-hidden="true" />
+                {t(TEXT.legendOffline)}
+              </li>
+            </ul>
           </div>
         </div>
 
@@ -528,7 +505,7 @@ export function WheelGuardSchematic({ locale }: { locale: Locale }) {
                 </p>
                 <p className="mt-3 font-mono text-xs font-medium tracking-wide text-[#CBD5E1]">{t(scenario.screenLine1)}</p>
                 <p className="mt-1.5 font-mono text-xl font-bold tabular-nums text-white sm:text-2xl">
-                  {scenario.screenLine2}
+                  {t(scenario.screenLine2)}
                 </p>
               </div>
             </div>
@@ -549,8 +526,8 @@ export function WheelGuardSchematic({ locale }: { locale: Locale }) {
 
           <dl className="mt-auto grid grid-cols-2 gap-4 border-t border-ink pt-4 text-sm">
             <div>
-              <dt className="text-ink-muted">{t(TEXT.modules)}</dt>
-              <dd className="font-bold tabular-nums text-ink">{t(TEXT.modulesValue)}</dd>
+              <dt className="text-ink-muted">{t(TEXT.coverage)}</dt>
+              <dd className="font-bold text-ink">{t(TEXT.coverageValue)}</dd>
             </div>
             <div>
               <dt className="text-ink-muted">{t(TEXT.sims)}</dt>

@@ -16,9 +16,9 @@ import { ContactActions } from '@/components/ContactActions';
 export const metadata = buildPageMetadata({
   locale: 'en',
   path: '/en/how-it-works/',
-  title: 'How WheelGuard Works — Architecture & Diagnostics',
+  title: 'How WheelGuard Works — Fleet Overview & Benefits',
   description:
-    'Engineering overview of WheelGuard: 1 frame module per 4 wheels, axle-pair temperature and vibration asymmetry detection, automatic wireless trailer recognition, and 3.5-inch cab display.',
+    'How WheelGuard monitors heavy truck and semi-trailer wheel ends in operation: false-alarm filtering on descents, zero hub batteries, automatic trailer recognition, and 3.5-inch cab display.',
 });
 
 export default function EnHowItWorksPage() {
@@ -42,13 +42,13 @@ export default function EnHowItWorksPage() {
           How WheelGuard monitors heavy truck and semi-trailer wheel ends
         </h1>
         <p className="mt-4 max-w-[64ch] text-base leading-relaxed text-ink-secondary sm:text-lg">
-          <strong className="font-semibold text-ink">WheelGuard</strong> combines chassis-mounted 4-wheel modules, axle-pair temperature and vibration comparison, automatic wireless trailer pairing, and a dedicated 3.5-inch cab display unit with a single SIM + GNSS channel.
+          <strong className="font-semibold text-ink">WheelGuard</strong> runs continuously on every trip. Its proprietary detection algorithm filters out normal road and descent braking loads while flagging genuine caliper, hub, or bearing faults early — on the driver’s 3.5-inch cab display and in fleet dispatch alerts.
         </p>
       </header>
 
       <section aria-labelledby="en-schema-title" className="mt-10">
         <h2 id="en-schema-title" className="mb-4 text-2xl font-semibold tracking-tight text-ink">
-          Interactive rig schematic & alert scenarios
+          Interactive road scenarios
         </h2>
         <WheelGuardSchematic locale="en" />
       </section>
@@ -58,25 +58,25 @@ export default function EnHowItWorksPage() {
           <RenderShowcase
             variant="truckZoom"
             locale="en"
-            caption="Sealed 4-channel module bolted to the chassis frame, running armored sensor leads to four wheel hubs with zero hub batteries."
+            caption="Sealed chassis-mounted WheelGuard unit powered from standard 24V vehicle power with zero wheel batteries."
           />
         </div>
         <div className="lg:col-span-5">
           <h2 id="en-module-title" className="text-2xl font-semibold tracking-tight text-ink">
-            Wired to the frame, wireless to the cab
+            Low-maintenance reliability for fleets and workshops
           </h2>
           <p className="mt-3 text-sm leading-relaxed text-ink-secondary sm:text-base">
-            Wheel hubs endure continuous vibration, road salt, water spray, and extreme thermal swings. Putting coin-cell batteries on rotating hubs creates ongoing maintenance liabilities.
+            Commercial wheel hubs endure vibration, road salt, water spray, and extreme winter cold. Battery-powered wheel sensors require recurring replacements and frequently get damaged during tire changes.
           </p>
           <p className="mt-3 text-sm leading-relaxed text-ink-secondary sm:text-base">
-            WheelGuard runs armored sensor lines from 4 hubs into a single sealed 24V frame module, while keeping tractor-to-trailer communication completely wireless so trailers can be swapped freely without extra umbilical cables.
+            WheelGuard runs on standard 24V vehicle power with sealed onboard units, while tractor-to-trailer communication works automatically over wireless so drivers never plug an extra cable or manually re-pair swapped trailers.
           </p>
         </div>
       </section>
 
       <section aria-labelledby="en-blocks-title" className="mt-14">
         <h2 id="en-blocks-title" className="mb-5 text-2xl font-semibold tracking-tight text-ink">
-          Hardware architecture blocks
+          Key elements of the solution
         </h2>
         <KitVisuals locale="en" />
       </section>
@@ -90,14 +90,14 @@ export default function EnHowItWorksPage() {
 
       <section className="mt-12 surface-card rounded-none p-6 sm:p-8">
         <h2 className="text-xl font-semibold text-ink">
-          Need a layout for your fleet’s axle configuration?
+          Need a configuration tailored to your fleet?
         </h2>
         <p className="mt-2 text-sm text-ink-secondary">
           Review the{' '}
           <Link href="/en/market/" className="font-semibold text-accent-text underline">
             verified industry risk data
           </Link>{' '}
-          or talk directly with our engineers in Lviv.
+          or reach out directly to our team in Lviv.
         </p>
         <div className="mt-5">
           <ContactActions locale="en" />

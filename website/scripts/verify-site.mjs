@@ -42,7 +42,7 @@ const REQUIRED_STATIC_FILES = [
   'media/truck-zoom-poster.webp',
 ];
 
-// Compliance & brand guardrails
+// Compliance, brand, and IP-protection guardrails (never expose internal algorithms or board topology)
 const FORBIDDEN_PATTERNS = [
   /\bESP32\b/i,
   /\bPCM1808\b/i,
@@ -64,6 +64,22 @@ const FORBIDDEN_PATTERNS = [
   /захищає/i,
   /пілот/i,
   /\bprevents\b/i,
+  // IP-protection: hide proprietary algorithm math, channel counts, and internal wiring topology
+  /парн(е|ого|им|ому)\s+порівнянн/i,
+  /axle-pair/i,
+  /\bdifferential\b/i,
+  /асиметр/i,
+  /\basymmetry\b/i,
+  /симетричн(ий|о|е)\s+нагрів/i,
+  /\bsymmetric\s+(heat|heating|braking)/i,
+  /енкодер/i,
+  /rotary\s+knob/i,
+  /4-канальн/i,
+  /4-channel/i,
+  /1\s+(рамний\s+)?модуль\s+на\s+4/i,
+  /1\s+(frame\s+)?module\s+per\s+4/i,
+  /обрив(у)?\s+(кабел|сенсорн)/i,
+  /open-cable/i,
 ];
 
 const errors = [];
@@ -139,7 +155,7 @@ for (const { route, lang, expectHreflang } of EXPECTED_ROUTES) {
     fail(`${route}: expected exactly 1 <h1>, found ${h1Matches.length}`);
   }
 
-  // Check valid JSON-LD blocks
+  // Check valid JSON-LD blocks + IP protection inside JSON-LD too
   const ldMatches = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/gi)];
   if (ldMatches.length === 0) {
     fail(`${route}: no JSON-LD structured data found`);
@@ -149,6 +165,11 @@ for (const { route, lang, expectHreflang } of EXPECTED_ROUTES) {
         const parsed = JSON.parse(m[1]);
         if (parsed['@type'] === 'Product' && parsed.offers) {
           fail(`${route}: Product JSON-LD must not include offers/price`);
+        }
+        for (const pattern of FORBIDDEN_PATTERNS) {
+          if (pattern.test(m[1])) {
+            fail(`${route}: forbidden pattern matched in JSON-LD: ${pattern}`);
+          }
         }
       } catch (e) {
         fail(`${route}: invalid JSON-LD block (${e.message})`);
@@ -192,7 +213,7 @@ for (const route of ['/', '/en/', '/yak-pratsiuie/', '/en/how-it-works/']) {
   }
 }
 
-// 4. Verify robots.txt, sitemap.xml, and llms.txt contents
+// 4. Verify robots.txt, sitemap.xml, and llms.txt contents (including IP-protection on llms.txt)
 const robotsTxt = fs.readFileSync(path.join(OUT_DIR, 'robots.txt'), 'utf8');
 if (!robotsTxt.includes('OAI-SearchBot') || !robotsTxt.includes('GPTBot') || !robotsTxt.includes('sitemap.xml')) {
   fail('robots.txt missing expected AI search/training bot directives or sitemap URL');
@@ -208,6 +229,11 @@ const llmsTxt = fs.readFileSync(path.join(OUT_DIR, 'llms.txt'), 'utf8');
 if (!llmsTxt.includes('WheelGuard') || !llmsTxt.includes('+380 (96) 923-04-68') || /Осьовик/i.test(llmsTxt)) {
   fail('llms.txt failed WheelGuard branding or contact check');
 }
+for (const pattern of FORBIDDEN_PATTERNS) {
+  if (pattern.test(llmsTxt)) {
+    fail(`llms.txt: forbidden pattern matched: ${pattern}`);
+  }
+}
 
 if (errors.length > 0) {
   console.error(`WheelGuard verification FAILED (${errors.length} issue(s)):`);
@@ -217,4 +243,4 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log(`WheelGuard verification PASSED: ${EXPECTED_ROUTES.length} static routes, ${REQUIRED_STATIC_FILES.length} required assets, JSON-LD, hreflang, VideoObject, robots.txt, sitemap.xml, llms.txt, and compliance checks all clean.`);
+console.log(`WheelGuard verification PASSED: ${EXPECTED_ROUTES.length} static routes, ${REQUIRED_STATIC_FILES.length} required assets, JSON-LD, hreflang, VideoObject, robots.txt, sitemap.xml, llms.txt, and IP/compliance checks all clean.`);

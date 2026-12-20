@@ -19,7 +19,7 @@ export const metadata = buildPageMetadata({
   useRawTitle: true,
   title: 'WheelGuard (TechBIT) — Commercial Truck Wheel, Brake & Bearing Monitoring',
   description:
-    'WheelGuard by TechBIT (Lviv, Ukraine) continuously monitors wheel-end temperature and vibration on tractors and semi-trailers. One frame module per 4 wheels, wireless trailer auto-pairing, and a 3.5-inch cab display.',
+    'WheelGuard by TechBIT (Lviv, Ukraine) continuously monitors brakes, hubs, and wheel bearings on tractors and semi-trailers. Early alerts without false alarms on descents, zero wheel batteries, and automatic trailer handoff.',
 });
 
 export default function EnHomePage() {
@@ -41,15 +41,15 @@ export default function EnHomePage() {
             </h1>
 
             <p className="mt-4 text-base leading-relaxed text-ink-secondary sm:text-[17px]">
-              <strong className="font-semibold text-ink">WheelGuard</strong> continuously tracks temperature and vibration across tractor and semi-trailer wheel ends. One chassis-mounted module serves 4 wheels (2 axles), pairs wirelessly with any equipped trailer, and alerts the driver on a 3.5-inch cab screen plus the dispatcher via a single SIM + GNSS link.
+              <strong className="font-semibold text-ink">WheelGuard</strong> continuously monitors brake, hub, and wheel-bearing condition across tractors and semi-trailers — warning the driver on a clear 3.5-inch cab display and alerting the dispatcher with GNSS location before a breakdown or roadside fire escalates.
             </p>
 
             <ul className="mt-5 grid gap-2 text-sm text-ink sm:grid-cols-2">
               {[
-                '1 frame module per 4 wheels (zero hub batteries)',
-                'Left/right axle-pair asymmetry detection',
+                'Zero batteries inside wheels (24V vehicle power)',
+                'Proprietary algorithm filters false alarms on descents',
                 'Automatic wireless trailer handoff',
-                '3.5" cab display + single SIM/GNSS uplink',
+                '3.5" cab display + single SIM/GNSS for dispatch',
               ].map((point) => (
                 <li key={point} className="flex items-start gap-2">
                   <CheckIcon size={16} className="mt-0.5 shrink-0 text-accent-text" />
@@ -63,7 +63,7 @@ export default function EnHomePage() {
                 href="/en/contact/"
                 className="pressable inline-flex min-h-12 items-center gap-2 border-[1.5px] border-ink bg-ink ps-5 pe-4 text-[15px] font-bold text-white hover:bg-ink-hover"
               >
-                <span>Request fleet specification</span>
+                <span>Request fleet quote</span>
                 <ArrowRightIcon size={16} />
               </Link>
               <Link
@@ -75,7 +75,7 @@ export default function EnHomePage() {
             </div>
 
             <p className="mt-3 text-xs leading-relaxed text-ink-muted">
-              Engineered by {BRAND.companyName}, {BRAND.cityEn}. Pricing on request by fleet size and axle count. Direct engineering line:{' '}
+              Developed by {BRAND.companyName}, {BRAND.cityEn}. Pricing on request by fleet size and axle layout. Direct line:{' '}
               <a href={CONTACTS.phoneHref} className="tabular-nums font-semibold text-ink hover:text-accent-text">
                 {CONTACTS.phoneDisplay}
               </a>
@@ -87,7 +87,7 @@ export default function EnHomePage() {
               variant="truck360"
               locale="en"
               priority
-              caption="Full tractor and semi-trailer installation: 4 tractor wheel sensors, 4 working semi-trailer wheel sensors, 2 frame modules, and cab unit."
+              caption="Full tractor and semi-trailer coverage: continuous wheel-end monitoring across the rig with a clear 3.5-inch driver display."
             />
           </div>
         </div>
@@ -126,7 +126,7 @@ export default function EnHomePage() {
       <section aria-labelledby="en-schematic-heading" className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
         <div className="mb-6 max-w-3xl">
           <h2 id="en-schematic-heading" className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
-            How WheelGuard separates real wheel faults from normal downhill braking
+            What the driver and dispatcher see on the road
           </h2>
         </div>
         <WheelGuardSchematic locale="en" />
@@ -138,22 +138,22 @@ export default function EnHomePage() {
             <RenderShowcase
               variant="truckZoom"
               locale="en"
-              caption="One sealed chassis module serves four wheel-end sensor cables on 24V vehicle power, paired wirelessly to the 3.5-inch cab display."
+              caption="Sealed chassis-mounted WheelGuard unit running on standard 24V power with wireless cab connectivity."
             />
           </div>
           <div className="lg:col-span-5">
             <h2 id="en-closeup-heading" className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
-              One sealed module covers 4 wheels with zero hub batteries
+              Built for real freight routes, winter weather, and fast trailer swaps
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-ink-secondary sm:text-base">
-              Moving all processing and wireless radio hardware onto the protected chassis frame eliminates fragile wheel-mounted batteries while keeping trailer swaps completely hands-free.
+              No coin-cell wheel batteries to replace in winter, no fragile sensors inside the tire cavity during tire service, and no extra trailer cable plugs to break at the hitch.
             </p>
             <div className="mt-6">
               <Link
                 href="/en/how-it-works/"
                 className="pressable inline-flex min-h-12 items-center gap-2 rounded-xl bg-ink ps-5 pe-4 text-sm font-semibold text-white hover:bg-ink-hover"
               >
-                <span>Explore architecture in detail</span>
+                <span>See how WheelGuard works</span>
                 <ArrowRightIcon size={16} />
               </Link>
             </div>
@@ -163,7 +163,7 @@ export default function EnHomePage() {
 
       <section aria-labelledby="en-kit-heading" className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
         <h2 id="en-kit-heading" className="mb-5 text-2xl font-semibold tracking-tight text-ink">
-          Core hardware blocks
+          What is included for a commercial rig
         </h2>
         <KitVisuals locale="en" />
       </section>
@@ -171,10 +171,10 @@ export default function EnHomePage() {
       <section className="mx-auto max-w-6xl px-4 pt-8 sm:px-6 lg:px-8">
         <div className="surface-obsidian rounded-none p-7 text-white sm:p-10">
           <h2 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
-            Talk directly to the TechBIT engineering team
+            Talk directly with the TechBIT team
           </h2>
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-300 sm:text-base">
-            Share your tractor/trailer ratio and axle layout with {CONTACTS.contactPersonEn} in Lviv, Ukraine — we will prepare a clear hardware specification and commercial quote on request.
+            Share your tractor/trailer ratio and axle layout with {CONTACTS.contactPersonEn} in Lviv, Ukraine — we will prepare a tailored commercial specification and quote on request.
           </p>
           <div className="mt-6">
             <ContactActions locale="en" dark />

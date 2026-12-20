@@ -2,21 +2,26 @@
 
 ## Product
 
-WheelGuard by TechBIT (Lviv, Ukraine) continuously monitors the temperature and vibration of every wheel end (brakes, hubs, bearings) on heavy tractors and semi-trailers, and warns the driver and the dispatcher at the start of an overheat.
+WheelGuard by TechBIT (Lviv, Ukraine) is a continuous wheel, brake, and hub-bearing monitoring system for heavy trucks and semi-trailers. It warns the driver in the cab and the fleet dispatcher early when a sticking caliper, failing hub bearing, or overheating wheel develops — helping commercial fleets avoid roadside breakdowns, downtime, and wheel-end fires.
 
-- One sealed frame module serves 4 wheels (2 axles): 1 module on the tractor, 1 on each semi-trailer. Powered from the vehicle's 24 V network; no batteries on the hubs.
-- 8 hub sensors per standard rig (4 tractor wheels + 4 working semi-trailer wheels). The lift axle of a tri-axle trailer is not monitored in the standard kit.
-- Detection compares the left and right wheel of each axle, so symmetric heating on a long descent does not raise an alarm.
-- The trailer module pairs with the cab over a wireless link, automatically after coupling. Link loss and cable breaks are shown as their own warning.
-- 3.5" cab unit: rotary knob, one button, buzzer, USB 5 V. One SIM + GNSS per rig sends alerts to the dispatcher.
-- Stage: pre-launch. Price on request. Contact by phone, Telegram, Viber, email; no forms.
+- Covers both the tractor and swappable semi-trailers across standard commercial axle layouts.
+- Powered from standard 24 V vehicle electrical systems; zero batteries inside the wheels and zero interference with tire service.
+- Proprietary monitoring algorithm separates normal road and mountain-descent braking loads from genuine wheel-end faults, filtering out false alarms.
+- Automatic wireless trailer recognition after coupling — no extra trailer cables or manual driver setup.
+- Clear 3.5" cab display with audible alerts showing the exact wheel position, plus dispatcher notifications with GNSS location via a single SIM card per rig.
+- Stage: pre-launch. Price on request. Direct B2B contact via phone, Telegram, Viber, email; no lead forms.
+
+## Public Communication Policy (B2B & IP Protection)
+
+- Keep public pages focused on fleet buyer outcomes, safety, economics, reliability, and clear AI/search entity signals.
+- Do NOT expose proprietary detection algorithms, signal-fusion internals, axle-pair math, sensor-channel counts, wiring topologies, or hardware board internals on the public website.
 
 ## Users
 
-- Primary: owners and managers of Ukrainian freight fleets (tractors + semi-trailers), chief mechanics, dispatchers.
-- Secondary: English-speaking partners and investors (/en/).
+- Primary: owners and managers of Ukrainian freight fleets (tractors + semi-trailers, reefers, carriers), chief mechanics, dispatchers.
+- Secondary: English-speaking partners and commercial fleets (/en/).
 
 ## Brand commitments
 
 - Product name WheelGuard, company TechBIT. Brand accent: heat orange.
-- Every figure on the site carries its source. No invented prices, customers, pilots or benchmarks: values the team has not confirmed are shown as marked placeholders (‡) until real data exists.
+- Every external figure carries its source. No invented prices, customers, or benchmarks: unconfirmed operational values stay marked with placeholders (‡) until confirmed.
