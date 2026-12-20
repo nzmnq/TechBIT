@@ -14,10 +14,9 @@
 
 namespace techbit {
 
-static constexpr size_t kDmaReadChunkBytes = 1024;
 // DMA ring size. 4096 B held only 25.6 ms of the old 4-channel scan, so any short stall in loop()
 // overflowed it; 16 KB gives ~100 ms even with all four channels (~410 ms with the piezo alone).
-static constexpr size_t kDmaStoreBufBytes  = 16384;
+static constexpr size_t kDmaStoreBufBytes = 16384;
 
 // Channels wired on this board build. On ESP32-C3 the ADC1 channel number equals the GPIO number.
 static constexpr int kScanPins[] = {
@@ -35,8 +34,10 @@ static constexpr int kScanPinCount = static_cast<int>(sizeof(kScanPins) / sizeof
 MultiAdcDmaSampler::MultiAdcDmaSampler()
     : initialized_(false),
       mvPerCount_(kAdcFullScaleMv / static_cast<float>(kAdcMaxCounts)),
+#if TECHBIT_NODE_HAS_NTC
       tempLeftRaw_(2048),
       tempRightRaw_(2048),
+#endif
       overflowCount_(0),
       handle_(nullptr) {}
 
@@ -172,18 +173,20 @@ bool MultiAdcDmaSampler::readAxleFrame(uint16_t* outVibLeft,
                                        uint16_t* outVibRight,
                                        uint16_t sampleCount,
                                        uint32_t timeoutMs) {
+#if TECHBIT_NODE_HAS_RIGHT_VIB
     if (!initialized_ || !outVibLeft || !outVibRight || sampleCount == 0) {
         return false;
     }
-
-    uint16_t countL = 0;
-#if TECHBIT_NODE_HAS_RIGHT_VIB
     uint16_t countR = 0;
 #else
+    (void)outVibRight;
+    if (!initialized_ || !outVibLeft || sampleCount == 0) {
+        return false;
+    }
     const uint16_t countR = sampleCount; // No right piezo on this board: nothing to wait for
 #endif
+    uint16_t countL = 0;
     const uint32_t startMs = millis();
-    uint8_t dmaBuf[kDmaReadChunkBytes];
 
     while (countL < sampleCount || countR < sampleCount) {
         const uint32_t elapsed = millis() - startMs;
@@ -196,9 +199,9 @@ bool MultiAdcDmaSampler::readAxleFrame(uint16_t* outVibLeft,
 
 #if ESP_IDF_VERSION_MAJOR >= 5
         adc_continuous_handle_t handle = static_cast<adc_continuous_handle_t>(handle_);
-        esp_err_t err = adc_continuous_read(handle, dmaBuf, sizeof(dmaBuf), &bytesRead, waitLeft);
+        esp_err_t err = adc_continuous_read(handle, dmaBuf_, sizeof(dmaBuf_), &bytesRead, waitLeft);
 #else
-        esp_err_t err = adc_digi_read_bytes(dmaBuf, sizeof(dmaBuf), &bytesRead,
+        esp_err_t err = adc_digi_read_bytes(dmaBuf_, sizeof(dmaBuf_), &bytesRead,
                                             pdMS_TO_TICKS(waitLeft > 25 ? 25 : waitLeft));
 #endif
 #if ESP_IDF_VERSION_MAJOR < 5
@@ -209,7 +212,7 @@ bool MultiAdcDmaSampler::readAxleFrame(uint16_t* outVibLeft,
             adc_digi_stop();
             for (int i = 0; i < 64; ++i) { // Drop the stale samples still queued in the ring
                 uint32_t dropped = 0;
-                adc_digi_read_bytes(dmaBuf, sizeof(dmaBuf), &dropped, 0);
+                adc_digi_read_bytes(dmaBuf_, sizeof(dmaBuf_), &dropped, 0);
                 if (dropped == 0U) break;
             }
             adc_digi_start();
@@ -224,7 +227,7 @@ bool MultiAdcDmaSampler::readAxleFrame(uint16_t* outVibLeft,
         const size_t numItems = bytesRead / SOC_ADC_DIGI_RESULT_BYTES;
         for (size_t i = 0; i < numItems; ++i) {
             const auto* item = reinterpret_cast<const adc_digi_output_data_t*>(
-                &dmaBuf[i * SOC_ADC_DIGI_RESULT_BYTES]);
+                &dmaBuf_[i * SOC_ADC_DIGI_RESULT_BYTES]);
             const uint8_t ch   = item->type2.channel;
             const uint16_t val = static_cast<uint16_t>(item->type2.data & 0x0FFFU);
 

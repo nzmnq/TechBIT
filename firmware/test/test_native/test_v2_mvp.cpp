@@ -1392,6 +1392,63 @@ void test_cab_knob_wheel_traversal_skips_unsensed_middle_axle(void) {
     TEST_ASSERT_EQUAL_STRING("TL_050", st.pairing().pairedTrailerAsset());
 }
 
+void test_v1_vibration_only_mode_ignores_temperature_and_detects_bearing_fault(void) {
+    rules::RuleEngine engine;
+    engine.init();
+    engine.config().tempRulesEnabled   = false; // v1 MVP vibration-only mode
+    engine.config().baselineMinSamples = 20U;
+    engine.config().yellowConfirmMs    = 10000U;
+    engine.assignNodeSlot(0xBB0011U, rules::SLOT_TRACTOR_A1, rules::SIDE_LEFT);
+    engine.assignNodeSlot(0xBB0012U, rules::SLOT_TRACTOR_A1, rules::SIDE_RIGHT);
+
+    uint32_t t = 5000;
+    // Parked idle floor
+    for (int i = 0; i < 6; ++i) {
+        t += 1000;
+        can2::AxleTelemetry l = singleSensorFrame(0xBB0011U, 130.0f, 0.25f); // Bogus extreme temp!
+        can2::AxleTelemetry r = singleSensorFrame(0xBB0012U, 20.0f, 0.25f);  // 110 C delta!
+        engine.onAxleTelemetry(l, false, t);
+        engine.onAxleTelemetry(r, false, t);
+        auto evt = engine.update(t);
+        TEST_ASSERT_FALSE(evt.triggered && evt.severity >= rules::SEV_YELLOW);
+        TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, engine.indicator().driverSeverity);
+    }
+
+    // Driving normally for 25 s with extreme bogus temperature difference -> MUST stay GREEN and learn baseline!
+    for (int i = 0; i < 25; ++i) {
+        t += 1000;
+        can2::AxleTelemetry l = singleSensorFrame(0xBB0011U, 130.0f, 0.65f);
+        can2::AxleTelemetry r = singleSensorFrame(0xBB0012U, 20.0f, 0.66f);
+        engine.onAxleTelemetry(l, false, t);
+        engine.onAxleTelemetry(r, false, t);
+        auto evt = engine.update(t);
+        TEST_ASSERT_FALSE(evt.triggered && evt.severity >= rules::SEV_YELLOW);
+        TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, engine.indicator().driverSeverity);
+    }
+    TEST_ASSERT_TRUE(engine.nodes()[0].baseLeft.ready);
+
+    // Real bearing vibration impulse on RIGHT wheel (while LEFT still has bogus 130 C!)
+    // -> MUST detect T1-R purely from vibration/kurtosis/HF!
+    bool caughtRight = false;
+    for (int i = 0; i < 15; ++i) {
+        t += 1000;
+        can2::AxleTelemetry l = singleSensorFrame(0xBB0011U, 130.0f, 0.65f);
+        can2::AxleTelemetry r = singleSensorFrame(0xBB0012U, 20.0f, 1.35f);
+        r.kurtosisLeft = r.kurtosisRight = 7.0f;
+        r.hfEnergyLeft = r.hfEnergyRight = 0.86f;
+        engine.onAxleTelemetry(l, false, t);
+        engine.onAxleTelemetry(r, false, t);
+        auto evt = engine.update(t);
+        if (evt.triggered && evt.severity == rules::SEV_YELLOW) {
+            TEST_ASSERT_EQUAL_STRING("T1-R", evt.wheelCode);
+            TEST_ASSERT_EQUAL_STRING("ML_BEARING_IMPULSE", evt.reason);
+            caughtRight = true;
+            break;
+        }
+    }
+    TEST_ASSERT_TRUE(caughtRight);
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_c3_edge_dsp_256pt_fft_1000hz_sine);
@@ -1427,5 +1484,6 @@ int main(int argc, char** argv) {
     RUN_TEST(test_cab_sun_clock_lviv_and_kyiv_solstices_and_equinoxes);
     RUN_TEST(test_cab_queue_codec_binary_json_and_corrupt_rejection);
     RUN_TEST(test_cab_knob_wheel_traversal_skips_unsensed_middle_axle);
+    RUN_TEST(test_v1_vibration_only_mode_ignores_temperature_and_detects_bearing_fault);
     return UNITY_END();
 }

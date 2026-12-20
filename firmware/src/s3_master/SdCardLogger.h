@@ -1,5 +1,6 @@
 #pragma once
 
+#include <FS.h>
 #include <cstdint>
 #include "RuleEngine.h"
 
@@ -36,6 +37,7 @@ public:
                           const char* severity,
                           const char* jsonPayload);
 
+    void flushTelemetry();
     void refreshUsageStats();
 
     bool     isMounted() const { return mounted_; }
@@ -47,12 +49,15 @@ public:
 private:
     bool mountInternal();
     bool ensureDirectories();
+    void closeTelemetryFile();
 
     SPIClass* spi_;
+    File      telemetryFile_;
     bool      spiStarted_;
     bool      mounted_;
     bool      telemetryPrepared_; // Folder + CSV header of this boot's file already checked on this mount
     uint32_t  bootId_;
+    uint32_t  lastFlushMs_;
     uint32_t  totalMb_;
     uint32_t  usedMb_;
     uint32_t  loggedRows_;

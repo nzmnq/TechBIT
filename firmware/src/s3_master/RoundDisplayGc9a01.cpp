@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "board_pins.h"
+#include "techbit_config.h"
 #include "esp32-hal-ledc.h"
 #include "esp32-hal-psram.h"
 #include "esp32-hal-spi.h"
@@ -177,11 +178,13 @@ bool rightChannelIsMirror(const rules::TrackedAxleNode& n) {
            ((f & can2::FLAG_RIGHT_OPEN) != 0U && (f & can2::FLAG_RIGHT_OK) == 0U);
 }
 
+#if TECHBIT_ENABLE_TEMP
 bool isTempSensorOpen(uint8_t statusFlags, bool rightChannel) {
     const uint8_t openBit = rightChannel ? can2::FLAG_RIGHT_OPEN : can2::FLAG_LEFT_OPEN;
     const uint8_t okBit   = rightChannel ? can2::FLAG_RIGHT_OK   : can2::FLAG_LEFT_OK;
     return (statusFlags & openBit) != 0U && (statusFlags & okBit) == 0U;
 }
+#endif
 
 float vibBarFullScale(const rules::RuleConfig& cfg) {
     const float raw = (cfg.vehicleClass == rules::VEHICLE_CROSSOVER)
@@ -749,16 +752,19 @@ void RoundDisplayGc9a01::drawNodeCard(int16_t x,
     const uint16_t tagCol = node.fromTrailer ? kColCyan : kColMuted;
     drawText(x + w - textWidthPx(linkTag, 1) - 6, y + 6, linkTag, tagCol, 1);
 
+#if TECHBIT_ENABLE_TEMP
     const float tempScale = (cfg.tempWarnC > 20.0f) ? cfg.tempWarnC : 70.0f;
+#endif
     const float vibScale  = vibBarFullScale(cfg);
 
     // Left wheel row
     if (leftSrc != nullptr) {
-        const bool  tOpen = isTempSensorOpen(leftSrc->telemetry.statusFlags, false);
         const bool  weak  = leftSrc->baseLeft.silent;
-        const float tC    = leftSrc->telemetry.tempLeftC;
         const float vib   = leftSrc->telemetry.vibRmsLeft;
         char lStr[24];
+#if TECHBIT_ENABLE_TEMP
+        const bool  tOpen = isTempSensorOpen(leftSrc->telemetry.statusFlags, false);
+        const float tC    = leftSrc->telemetry.tempLeftC;
         if (weak && tOpen) {
             std::snprintf(lStr, sizeof(lStr), "L --.-°C WEAK");
         } else if (weak) {
@@ -768,9 +774,18 @@ void RoundDisplayGc9a01::drawNodeCard(int16_t x,
         } else {
             std::snprintf(lStr, sizeof(lStr), "L %4.1f°C %4.2fm/s", tC, vib);
         }
-        drawText(x + 6, y + 21, lStr, weak ? kColAmber : kColMuted, 1);
         const float tRatio = tOpen ? 0.0f : (tC / tempScale);
         const float lRatio = std::max(tRatio, vib / vibScale);
+#else
+        const unsigned fHz = static_cast<unsigned>(leftSrc->telemetry.domFreqLeftHz);
+        if (weak) {
+            std::snprintf(lStr, sizeof(lStr), "L WEAK PIEZO");
+        } else {
+            std::snprintf(lStr, sizeof(lStr), "L %4.2fm/s %4uHz", vib, fHz);
+        }
+        const float lRatio = vib / vibScale;
+#endif
+        drawText(x + 6, y + 21, lStr, weak ? kColAmber : kColMuted, 1);
         drawHBar(x + w - 44, y + 21, 38, 7, weak ? 0.15f : lRatio,
                  weak ? kColAmber : metricColor(lRatio), kColBg, weak ? kColAmber : kColDivider);
     } else {
@@ -779,11 +794,12 @@ void RoundDisplayGc9a01::drawNodeCard(int16_t x,
 
     // Right wheel row
     if (rightSrc != nullptr) {
-        const bool  tOpen = isTempSensorOpen(rightSrc->telemetry.statusFlags, !rightFromLeftChannel);
         const bool  weak  = rightFromLeftChannel ? rightSrc->baseLeft.silent : rightSrc->baseRight.silent;
-        const float tC    = rightFromLeftChannel ? rightSrc->telemetry.tempLeftC : rightSrc->telemetry.tempRightC;
         const float vib   = rightFromLeftChannel ? rightSrc->telemetry.vibRmsLeft : rightSrc->telemetry.vibRmsRight;
         char rStr[24];
+#if TECHBIT_ENABLE_TEMP
+        const bool  tOpen = isTempSensorOpen(rightSrc->telemetry.statusFlags, !rightFromLeftChannel);
+        const float tC    = rightFromLeftChannel ? rightSrc->telemetry.tempLeftC : rightSrc->telemetry.tempRightC;
         if (weak && tOpen) {
             std::snprintf(rStr, sizeof(rStr), "R --.-°C WEAK");
         } else if (weak) {
@@ -793,9 +809,19 @@ void RoundDisplayGc9a01::drawNodeCard(int16_t x,
         } else {
             std::snprintf(rStr, sizeof(rStr), "R %4.1f°C %4.2fm/s", tC, vib);
         }
-        drawText(x + 6, y + 37, rStr, weak ? kColAmber : kColMuted, 1);
         const float tRatio = tOpen ? 0.0f : (tC / tempScale);
         const float rRatio = std::max(tRatio, vib / vibScale);
+#else
+        const unsigned fHz = static_cast<unsigned>(
+            rightFromLeftChannel ? rightSrc->telemetry.domFreqLeftHz : rightSrc->telemetry.domFreqRightHz);
+        if (weak) {
+            std::snprintf(rStr, sizeof(rStr), "R WEAK PIEZO");
+        } else {
+            std::snprintf(rStr, sizeof(rStr), "R %4.2fm/s %4uHz", vib, fHz);
+        }
+        const float rRatio = vib / vibScale;
+#endif
+        drawText(x + 6, y + 37, rStr, weak ? kColAmber : kColMuted, 1);
         drawHBar(x + w - 44, y + 37, 38, 7, weak ? 0.15f : rRatio,
                  weak ? kColAmber : metricColor(rRatio), kColBg, weak ? kColAmber : kColDivider);
     } else {
@@ -890,8 +916,12 @@ void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& in
                     culprit = &nodes[i];
                     break;
                 }
+#if TECHBIT_ENABLE_TEMP
                 const float score = std::max(nodes[i].telemetry.tempLeftC, nodes[i].telemetry.tempRightC) +
                                     10.0f * std::max(nodes[i].telemetry.vibRmsLeft, nodes[i].telemetry.vibRmsRight);
+#else
+                const float score = std::max(nodes[i].telemetry.vibRmsLeft, nodes[i].telemetry.vibRmsRight);
+#endif
                 if (score > worstScore) {
                     worstScore = score;
                     culprit    = &nodes[i];
@@ -905,6 +935,10 @@ void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& in
                           culprit->lastReason[0] ? culprit->lastReason : "ANOMALY");
             drawTextCentered(kCenterX, 118, reasonBuf, kColMuted, 1);
 
+            float worstV = rightChannelIsMirror(*culprit)
+                               ? culprit->telemetry.vibRmsLeft
+                               : std::max(culprit->telemetry.vibRmsLeft, culprit->telemetry.vibRmsRight);
+#if TECHBIT_ENABLE_TEMP
             bool  anyTempValid = false;
             float worstT = -999.0f;
             if (!isTempSensorOpen(culprit->telemetry.statusFlags, false)) {
@@ -915,9 +949,14 @@ void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& in
                 worstT = std::max(worstT, culprit->telemetry.tempRightC);
                 anyTempValid = true;
             }
-            float worstV = rightChannelIsMirror(*culprit)
-                               ? culprit->telemetry.vibRmsLeft
-                               : std::max(culprit->telemetry.vibRmsLeft, culprit->telemetry.vibRmsRight);
+#else
+            float worstK = rightChannelIsMirror(*culprit)
+                               ? culprit->telemetry.kurtosisLeft
+                               : std::max(culprit->telemetry.kurtosisLeft, culprit->telemetry.kurtosisRight);
+            float worstHf = rightChannelIsMirror(*culprit)
+                                ? culprit->telemetry.hfEnergyLeft
+                                : std::max(culprit->telemetry.hfEnergyLeft, culprit->telemetry.hfEnergyRight);
+#endif
             // An L+R pair alarms as one axle: show the worse of the two modules, whichever was found
             if (culprit->pairedNow) {
                 for (uint8_t i = 0; i < maxNodes; ++i) {
@@ -926,14 +965,20 @@ void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& in
                         o.slot != culprit->slot || o.fromTrailer != culprit->fromTrailer) {
                         continue;
                     }
+#if TECHBIT_ENABLE_TEMP
                     if (!isTempSensorOpen(o.telemetry.statusFlags, false)) {
                         worstT = std::max(worstT, o.telemetry.tempLeftC);
                         anyTempValid = true;
                     }
+#else
+                    worstK  = std::max(worstK, o.telemetry.kurtosisLeft);
+                    worstHf = std::max(worstHf, o.telemetry.hfEnergyLeft);
+#endif
                     worstV = std::max(worstV, o.telemetry.vibRmsLeft);
                 }
             }
 
+#if TECHBIT_ENABLE_TEMP
             fillRoundRect(38, 134, 78, 42, 5, kColCardBg);
             drawRoundRect(38, 134, 78, 42, 5, sevCol);
             drawTextCentered(77, 138, "TEMP", kColDim, 1);
@@ -954,6 +999,27 @@ void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& in
             const uint8_t vScale = (textWidthPx(vBuf, 2) <= 72) ? 2 : 1;
             drawTextCentered(163, (vScale == 2) ? 148 : 151, vBuf, kColWhite, vScale);
             drawTextCentered(163, 166, "mm/s", kColMuted, 1);
+#else
+            fillRoundRect(38, 134, 78, 42, 5, kColCardBg);
+            drawRoundRect(38, 134, 78, 42, 5, sevCol);
+            drawTextCentered(77, 138, "VIB", kColDim, 1);
+            char vBuf[14];
+            std::snprintf(vBuf, sizeof(vBuf), "%.2f", worstV);
+            const uint8_t vScale = (textWidthPx(vBuf, 2) <= 72) ? 2 : 1;
+            drawTextCentered(77, (vScale == 2) ? 148 : 151, vBuf, kColWhite, vScale);
+            drawTextCentered(77, 166, "mm/s", kColMuted, 1);
+
+            fillRoundRect(124, 134, 78, 42, 5, kColCardBg);
+            drawRoundRect(124, 134, 78, 42, 5, sevCol);
+            drawTextCentered(163, 138, "KURT", kColDim, 1);
+            char kBuf[14];
+            std::snprintf(kBuf, sizeof(kBuf), "%.1f", worstK);
+            const uint8_t kScale = (textWidthPx(kBuf, 2) <= 72) ? 2 : 1;
+            drawTextCentered(163, (kScale == 2) ? 148 : 151, kBuf, kColWhite, kScale);
+            char hfBuf[14];
+            std::snprintf(hfBuf, sizeof(hfBuf), "HF %u%%", static_cast<unsigned>(worstHf * 100.0f + 0.5f));
+            drawTextCentered(163, 166, hfBuf, kColMuted, 1);
+#endif
         } else {
             drawTextCentered(kCenterX, 126, "CHECK AXLE NODE", kColMuted, 1);
         }
@@ -968,10 +1034,12 @@ void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& in
                 (!rightChannelIsMirror(nodes[i]) && nodes[i].baseRight.silent)) {
                 anyWeakSensor = true;
             }
+#if TECHBIT_ENABLE_TEMP
             if (isTempSensorOpen(nodes[i].telemetry.statusFlags, false) ||
                 (!rightChannelIsMirror(nodes[i]) && isTempSensorOpen(nodes[i].telemetry.statusFlags, true))) {
                 anyTempOpen = true;
             }
+#endif
             // The right-wheel module of an L+R pair is drawn on its partner's card
             if (nodes[i].pairedNow && nodes[i].side == rules::SIDE_RIGHT) continue;
             activeIdx[activeCnt++] = i;

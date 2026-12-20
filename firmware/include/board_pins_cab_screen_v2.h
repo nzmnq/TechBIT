@@ -22,7 +22,7 @@ static constexpr int PIN_VBUS_SENSE    = 4;  // ADC1_CH3: 100k/100k divider = VB
 static constexpr int PIN_BUZZER        = 5;  // Active buzzer TMB12A05 via Q4 AO3400A (1 = ON)
 
 // Modem A7670E-FASE (UART1 + discrete power/reset/status)
-static constexpr int PIN_MODEM_PWR_EN  = 6;  // TPS563201 3.76 V buck EN (1 = ON; wait >=3s OFF)
+static constexpr int PIN_MODEM_PWR_EN  = 6;  // TPS63020 3.83 V buck-boost EN (1 = ON; wait >=3s OFF)
 static constexpr int PIN_MODEM_STATUS_N = 7; // Open-collector Q10 + 10k pull-up (0 = running)
 static constexpr int PIN_MODEM_PWRKEY  = 15; // NPN Q6 pulls PWRKEY low (1 = pulse: 50-100ms ON)
 static constexpr int PIN_MODEM_RESET   = 16; // NPN Q7 pulls MDM_RST low (1 = emergency reset 2.5s)
