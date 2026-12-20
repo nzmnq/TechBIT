@@ -25,7 +25,8 @@
      "4.7u/100V",
      "C_1210_3225Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -50,7 +51,8 @@
      "22u/10V",
      "C_1206_3216Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -69,13 +71,14 @@
    "alt_url": "https://www.aliexpress.com/w/wholesale-10u-0805.html",
    "alt_total": null,
    "status": "checked",
-   "note": "Murata GRM21BR61E106KA73L 25 В X5R; 10 В 0805 немає в наявності; ціна з ПДВ 20%",
+   "note": "Murata GRM21BR61E106KA73L 25 В X5R (заміна відсутнього Samsung 174577); код 113192, ціна з ПДВ 20%",
    "sch": [
     [
      "10u/10V",
      "C_0805_2012Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -87,20 +90,21 @@
    "unit": "шт",
    "buy_qty": 100,
    "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 0.84,
-   "url": "https://www.rcscomponents.kiev.ua/product/100nf-50v-x7r-10-0603-cl10b104kb8nnnc-samsung-kondensator-keramichnyi-smd_42147.html",
+   "unit_price": 1.14,
+   "url": "https://www.rcscomponents.kiev.ua/product/100nf-16v-x7r-5-0603-cl10b104jo8nnnc-samsung_153351.html",
    "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-100n-0603.html",
    "alt_total": 40,
    "status": "checked",
-   "note": "Samsung CL10B104KB8NNNC 50 В X7R; ціна з ПДВ 20%",
+   "note": "Samsung CL10B104JO8NNNC 16 В X7R 5% (код 153351); ціна з ПДВ 20%",
    "sch": [
     [
      "100n",
      "C_0603_1608Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -112,20 +116,21 @@
    "unit": "шт",
    "buy_qty": 60,
    "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 1.08,
-   "url": "https://www.rcscomponents.kiev.ua/product/1uf-25v-x7r-10-0603-cl10b105ka8nnnc-samsung_108059.html",
+   "unit_price": 1.2,
+   "url": "https://www.rcscomponents.kiev.ua/product/1uf-16v-x5r-10-0603-4k-reel-c0603x105k160nt-hitano-kondensator-keramichnyi-smd_175672.html",
    "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-1u-0603.html",
    "alt_total": 40,
    "status": "checked",
-   "note": "25 В X7R; оригінал 50 В, але всі кола ≤3,3 В (VREF, 3V3, фільтр датчика), 50 В 0603 немає; ціна з ПДВ 20%",
+   "note": "Hitano C0603X105K160NT 16 В X5R (код 175672); ціна з ПДВ 20%",
    "sch": [
     [
      "1u",
      "C_0603_1608Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -137,20 +142,21 @@
    "unit": "шт",
    "buy_qty": 8,
    "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 12.6,
+   "unit_price": 14.4,
    "url": "https://www.rcscomponents.kiev.ua/product/100nf-50v-c0g-5-1206-grm31c5c1h104ja01l-murata-kondensatory-keramichni-smd_143930.html",
    "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-100n-C0G-1206.html",
    "alt_total": null,
    "status": "checked",
-   "note": "Точно той самий Murata GRM31C5C1H104JA01L; ціна з ПДВ 20%",
+   "note": "Murata GRM31C5C1H104JA01L (код 143930); ціна з ПДВ 20%",
    "sch": [
     [
      "100n C0G",
      "C_1206_3216Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -161,21 +167,22 @@
    "kit_qty": 8,
    "unit": "шт",
    "buy_qty": 100,
-   "shop": "AliExpress",
-   "unit_price": 0.5,
-   "url": "https://www.aliexpress.com/w/wholesale-470pF-0805-NP0-C0G-50V.html",
-   "shipping": "так (Choice, замовлення від ~$10)",
+   "shop": "Radiomag (rcscomponents.kiev.ua)",
+   "unit_price": 0.78,
+   "url": "https://www.rcscomponents.kiev.ua/product/470pf-50v-cog-5-0805-cl21c471jbannnc-samsung_124940.html",
+   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=470%D0%BF%D0%A4+C0G+0805",
    "alt_total": 39,
-   "status": "estimate",
-   "note": "C0G 0805 в Radiomag немає (лише X7R); на Prom 10 шт Hitano 0805N471J500NT за 39 грн",
+   "status": "checked",
+   "note": "Samsung CL21C471JBANNNC 50 В C0G 0805 (код 124940); ціна з ПДВ 20%",
    "sch": [
     [
      "470p C0G",
      "C_0805_2012Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -187,20 +194,21 @@
    "unit": "шт",
    "buy_qty": 100,
    "shop": "AliExpress",
-   "unit_price": 0.63,
-   "url": "https://www.aliexpress.com/w/wholesale-4.7nF-0603-NP0-C0G-50V.html",
-   "shipping": "так (Choice, замовлення від ~$10)",
+   "unit_price": 1.7669,
+   "url": "https://www.aliexpress.com/item/1005007514822732.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=4%2C7%D0%BD%D0%A4+NP0+0603",
    "alt_total": null,
-   "status": "estimate",
-   "note": "C0G 0603 4,7 нФ у Radiomag немає (лише 0805)",
+   "status": "checked",
+   "note": "AliExpress Choice: 100 шт 0603 4.7nF NPO 50V = 176,69 грн",
    "sch": [
     [
      "4.7n C0G",
      "C_0603_1608Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -225,7 +233,8 @@
      "100n/100V",
      "C_0805_2012Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -250,7 +259,8 @@
      "10n",
      "C_0603_1608Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -275,7 +285,8 @@
      "100p",
      "C_0603_1608Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -287,20 +298,21 @@
    "unit": "шт",
    "buy_qty": 70,
    "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 0.85,
+   "unit_price": 0.852,
    "url": "https://www.rcscomponents.kiev.ua/product/1nf-np0-50v-5-0603-4k-reel-c0603n102j500nt-hitano-kondensator-keramichnyi-smd_192530.html",
    "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-1n-0603.html",
    "alt_total": 40,
    "status": "checked",
-   "note": "Hitano NP0 замість X7R — краще; залишок 70 шт; ціна з ПДВ 20%",
+   "note": "Hitano NP0 50 В 0603 (код 192530), 70 шт × 0,71 без ПДВ; ціна з ПДВ 20% (59,64 грн)",
    "sch": [
     [
      "1n",
      "C_0603_1608Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -310,22 +322,23 @@
    "package": "SMA",
    "kit_qty": 4,
    "unit": "шт",
-   "buy_qty": 20,
+   "buy_qty": 100,
    "shop": "AliExpress",
-   "unit_price": 2.75,
-   "url": "https://www.aliexpress.com/w/wholesale-SS310-SMA.html",
-   "shipping": "так (Choice, замовлення від ~$10)",
+   "unit_price": 1.0449,
+   "url": "https://www.aliexpress.com/item/32877753446.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=SS310",
    "alt_total": 24,
-   "status": "estimate",
-   "note": "У Radiomag немає; Prom: 10 шт за ~24 грн",
+   "status": "checked",
+   "note": "AliExpress Choice: 100 шт SS310 SMA 3A 100V = 104,49 грн",
    "sch": [
     [
      "SS310",
      "D_SMA"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -350,7 +363,8 @@
      "SS14",
      "D_SMA"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -360,22 +374,23 @@
    "package": "SOD-323",
    "kit_qty": 8,
    "unit": "шт",
-   "buy_qty": 20,
+   "buy_qty": 50,
    "shop": "AliExpress",
-   "unit_price": 5.5,
-   "url": "https://www.aliexpress.com/w/wholesale-PESD15VL1BA.html",
-   "shipping": "так (Choice, замовлення від ~$10)",
+   "unit_price": 3.6518,
+   "url": "https://www.aliexpress.com/item/1005009137955592.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=PESD15VL1BA",
    "alt_total": 232,
-   "status": "estimate",
-   "note": "У Radiomag немає; Prom ~29 грн/шт",
+   "status": "checked",
+   "note": "AliExpress Choice (у кошику, знята галочка): 50 шт = 182,59 грн",
    "sch": [
     [
      "PESD15VL1BA",
      "D_SOD-323"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -400,7 +415,8 @@
      "BAV199",
      "SOT-23"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -410,22 +426,23 @@
    "package": "0603",
    "kit_qty": 2,
    "unit": "шт",
-   "buy_qty": 25,
-   "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 2.4,
-   "url": "https://www.rcscomponents.kiev.ua/product/svitlodiod-0603-zelenyi-kt-smd0603-g-kento_86391.html",
-   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
+   "buy_qty": 100,
+   "shop": "AliExpress",
+   "unit_price": 0.8566,
+   "url": "https://www.aliexpress.com/item/1005012425385202.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-LED-green-0603.html",
    "alt_total": null,
    "status": "checked",
-   "note": "Kento KT-SMD0603-G, мін. 25 шт; ціна з ПДВ 20%",
+   "note": "AliExpress Choice: набір LED 0603 (5 кольорів × 20 шт = 100 шт, покриває #17 і #18) = 85,66 грн",
    "sch": [
     [
      "LED green",
      "LED_0603_1608Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -435,22 +452,24 @@
    "package": "0603",
    "kit_qty": 2,
    "unit": "шт",
-   "buy_qty": 34,
-   "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 1.8,
-   "url": "https://www.rcscomponents.kiev.ua/product/svitlodiod-0603-chervonyi-kt-smd0603-r-kento_86390.html",
-   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
+   "buy_qty": 0,
+   "shop": "AliExpress",
+   "unit_price": 0,
+   "url": "https://www.aliexpress.com/item/1005012425385202.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-LED-red-0603.html",
    "alt_total": null,
    "status": "checked",
-   "note": "Kento KT-SMD0603-R (той самий виробник, що KT-0603R), мін. 34 шт; ціна з ПДВ 20%",
+   "note": "входить у набір LED 0603 (рядок #17, 85,66 грн)",
    "sch": [
     [
      "LED red",
      "LED_0603_1608Metric"
     ]
-   ]
+   ],
+   "total_override": 0,
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -460,22 +479,23 @@
    "package": "0805",
    "kit_qty": 2,
    "unit": "шт",
-   "buy_qty": 50,
-   "shop": "AliExpress",
-   "unit_price": 1.2,
-   "url": "https://www.aliexpress.com/w/wholesale-MPZ2012S601-0805-ferrite-bead.html",
-   "shipping": "так (Choice, замовлення від ~$10)",
+   "buy_qty": 6,
+   "shop": "Radiomag (rcscomponents.kiev.ua)",
+   "unit_price": 9.996,
+   "url": "https://www.rcscomponents.kiev.ua/product/mh2029-601y-filtr_205091.html",
+   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=MPZ2012S601",
    "alt_total": 28,
-   "status": "estimate",
-   "note": "0805 600 Ом ≥1 А; Prom MPZ2012S601 ~9 грн/шт",
+   "status": "checked",
+   "note": "Bourns MH2029-601Y 0805 600 Ом 1 А (код 205091), мін. 6 шт; ціна з ПДВ 20%",
    "sch": [
     [
      "600R/1A",
      "L_0805_2012Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -487,20 +507,21 @@
    "unit": "шт",
    "buy_qty": 100,
    "shop": "AliExpress",
-   "unit_price": 0.45,
-   "url": "https://www.aliexpress.com/w/wholesale-0603-ferrite-bead-600R.html",
-   "shipping": "так (Choice, замовлення від ~$10)",
+   "unit_price": 0.9058,
+   "url": "https://www.aliexpress.com/item/32732428186.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=%D1%84%D0%B5%D1%80%D0%B8%D1%82+0603+600+%D0%9E%D0%BC",
    "alt_total": null,
-   "status": "estimate",
-   "note": "0603 600 Ом у Radiomag немає",
+   "status": "checked",
+   "note": "AliExpress Choice: 100 шт 0603 600R = 90,58 грн",
    "sch": [
     [
      "600R",
      "L_0603_1608Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -513,19 +534,20 @@
    "buy_qty": 25,
    "shop": "Radiomag (rcscomponents.kiev.ua)",
    "unit_price": 2.4,
-   "url": "https://www.rcscomponents.kiev.ua/product/mmbt3904_176831.html",
+   "url": "https://www.rcscomponents.kiev.ua/product/mmbt3904lt1g-ons_58026.html",
    "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-MMBT3904-SOT-23.html",
    "alt_total": null,
    "status": "checked",
-   "note": "onsemi MMBT3904LT1G, мін. 25 шт; ціна з ПДВ 20%",
+   "note": "onsemi MMBT3904LT1G (код 58026), мін. 25 шт; ціна з ПДВ 20%",
    "sch": [
     [
      "MMBT3904",
      "SOT-23"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -537,20 +559,21 @@
    "unit": "шт",
    "buy_qty": 50,
    "shop": "AliExpress",
-   "unit_price": 1.0,
-   "url": "https://www.aliexpress.com/w/wholesale-AO3401A-SOT23.html",
-   "shipping": "так (Choice, замовлення від ~$10)",
+   "unit_price": 1.6124,
+   "url": "https://www.aliexpress.com/item/1005006220143887.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=AO3401A",
    "alt_total": 15,
-   "status": "estimate",
-   "note": "У Radiomag немає; Prom ~3 грн/шт",
+   "status": "checked",
+   "note": "AliExpress Choice: 50 шт AO3401A SOT-23 = 80,62 грн",
    "sch": [
     [
      "AO3401A",
      "SOT-23"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -561,15 +584,15 @@
    "kit_qty": 51,
    "unit": "шт",
    "buy_qty": 100,
-   "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 0.6,
-   "url": "https://www.rcscomponents.kiev.ua/product/10-kohm-1-0-1w-50v-0603-r3sk010-00f_222211.html",
-   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
+   "shop": "AliExpress",
+   "unit_price": 0.6801,
+   "url": "https://www.aliexpress.com/item/1005010632037006.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-10k-1%-0603.html",
    "alt_total": 30,
    "status": "checked",
-   "note": "1%, THUNDER, мін. 100 шт; ціна з ПДВ 20%",
+   "note": "AliExpress Choice: додаткова стрічка 100 шт 0603 10K 1% = 68,01 грн (у книзі #24 лише 50 шт, треба 51)",
    "sch": [
     [
      "10k 1%",
@@ -579,7 +602,8 @@
      "10k",
      "R_0603_1608Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -588,23 +612,24 @@
    "mpn": "0603WAF1001T5E",
    "package": "0603",
    "kit_qty": 37,
-   "unit": "шт",
-   "buy_qty": 100,
-   "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 0.6,
-   "url": "https://www.rcscomponents.kiev.ua/product/1-kohm-1-0-1w-50v-0603-rc0603fr-1kr-hitano-rezystor-smd_95976.html",
-   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
+   "unit": "наб",
+   "buy_qty": 1,
+   "shop": "AliExpress",
+   "unit_price": 842.99,
+   "url": "https://www.aliexpress.com/item/1005006903068059.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-1k-0603.html",
    "alt_total": 30,
    "status": "checked",
-   "note": "1%, мін. 100 шт; ціна з ПДВ 20%",
+   "note": "AliExpress Choice: книга резисторів 0603 1% (170 номіналів × 50 шт = 8500 шт) = 842,99 грн — покриває всі 0603 резистори окрім 162k і 51-го 10k",
    "sch": [
     [
      "1k",
      "R_0603_1608Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -629,7 +654,8 @@
      "10M",
      "R_0805_2012Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -639,22 +665,24 @@
    "package": "0603",
    "kit_qty": 19,
    "unit": "шт",
-   "buy_qty": 100,
+   "buy_qty": 0,
    "shop": "AliExpress",
-   "unit_price": 0.3,
-   "url": "https://www.aliexpress.com/w/wholesale-0603-resistor-1M-1%.html",
-   "shipping": "так (Choice, замовлення від ~$10)",
+   "unit_price": 0,
+   "url": "https://www.aliexpress.com/item/1005006903068059.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=1+%D0%9C%D0%9E%D0%BC+0603",
    "alt_total": null,
-   "status": "estimate",
-   "note": "У Radiomag 1 МОм 0603 зараз немає в наявності",
+   "status": "checked",
+   "note": "входить у книгу резисторів 0603 1% (рядок #24, 842,99 грн)",
    "sch": [
     [
      "1M",
      "R_0603_1608Metric"
     ]
-   ]
+   ],
+   "total_override": 0,
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -664,22 +692,24 @@
    "package": "0603",
    "kit_qty": 28,
    "unit": "шт",
-   "buy_qty": 100,
-   "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 0.6,
-   "url": "https://www.rcscomponents.kiev.ua/product/33-ohm-1-0-1w-75v-0603-rc0603fr-0733rl-yageo-rezystor-smd_182699.html",
-   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
+   "buy_qty": 0,
+   "shop": "AliExpress",
+   "unit_price": 0,
+   "url": "https://www.aliexpress.com/item/1005006903068059.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-33R-0603.html",
    "alt_total": 30,
    "status": "checked",
-   "note": "Yageo 1%; ціна з ПДВ 20%",
+   "note": "входить у книгу резисторів 0603 1% (рядок #24, 842,99 грн)",
    "sch": [
     [
      "33R",
      "R_0603_1608Metric"
     ]
-   ]
+   ],
+   "total_override": 0,
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -689,22 +719,24 @@
    "package": "0603",
    "kit_qty": 16,
    "unit": "шт",
-   "buy_qty": 100,
-   "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 0.6,
-   "url": "https://www.rcscomponents.kiev.ua/product/2-mohm-1-0-1w-50v-0603-rc0603fr-2mr-hitano_123550.html",
-   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
+   "buy_qty": 0,
+   "shop": "AliExpress",
+   "unit_price": 0,
+   "url": "https://www.aliexpress.com/item/1005006903068059.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-2M-0603.html",
    "alt_total": 30,
    "status": "checked",
-   "note": "Hitano 1%; ціна з ПДВ 20%",
+   "note": "входить у книгу резисторів 0603 1% (рядок #24, 842,99 грн)",
    "sch": [
     [
      "2M",
      "R_0603_1608Metric"
     ]
-   ]
+   ],
+   "total_override": 0,
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -715,21 +747,22 @@
    "kit_qty": 2,
    "unit": "шт",
    "buy_qty": 100,
-   "shop": "AliExpress",
-   "unit_price": 0.3,
-   "url": "https://www.aliexpress.com/w/wholesale-0603-resistor-162K-1%.html",
-   "shipping": "так (Choice, замовлення від ~$10)",
+   "shop": "Radiomag (rcscomponents.kiev.ua)",
+   "unit_price": 0.6,
+   "url": "https://www.rcscomponents.kiev.ua/product/162-kohm-1-0-1w-50v-0603-rc0603fr-162k-hitano-rezystor-smd_27815.html",
+   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=162+%D0%BA%D0%9E%D0%BC+0603",
    "alt_total": null,
-   "status": "estimate",
-   "note": "У Radiomag лише 0805/1206",
+   "status": "checked",
+   "note": "Hitano 162 кОм 1% 0603 (код 27815, точний E96 — у книзі E24 лише 160k); ціна з ПДВ 20%",
    "sch": [
     [
      "162k 1%",
      "R_0603_1608Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -739,22 +772,24 @@
    "package": "0603",
    "kit_qty": 2,
    "unit": "шт",
-   "buy_qty": 80,
-   "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 0.74,
-   "url": "https://www.rcscomponents.kiev.ua/product/51-kohm-1-0-1w-50v-0603-rc0603fr-0751kl-rezystor-smd_4275.html",
-   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
+   "buy_qty": 0,
+   "shop": "AliExpress",
+   "unit_price": 0,
+   "url": "https://www.aliexpress.com/item/1005006903068059.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-51k-1%-0603.html",
    "alt_total": 30,
    "status": "checked",
-   "note": "Yageo 1%, залишок 80 шт; ціна з ПДВ 20%",
+   "note": "входить у книгу резисторів 0603 1% (рядок #24, 842,99 грн)",
    "sch": [
     [
      "51k 1%",
      "R_0603_1608Metric"
     ]
-   ]
+   ],
+   "total_override": 0,
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -764,22 +799,24 @@
    "package": "0603",
    "kit_qty": 4,
    "unit": "шт",
-   "buy_qty": 100,
-   "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 0.6,
-   "url": "https://www.rcscomponents.kiev.ua/product/6-8-kohm-5-0-1w-50v-0603-rc0603jr-6k8-hitano-rezystor-smd_4679.html",
-   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
+   "buy_qty": 0,
+   "shop": "AliExpress",
+   "unit_price": 0,
+   "url": "https://www.aliexpress.com/item/1005006903068059.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-6.8k-0603.html",
    "alt_total": 30,
    "status": "checked",
-   "note": "5% (в наявності тільки 5%); ціна з ПДВ 20%",
+   "note": "входить у книгу резисторів 0603 1% (рядок #24, 842,99 грн)",
    "sch": [
     [
      "6.8k",
      "R_0603_1608Metric"
     ]
-   ]
+   ],
+   "total_override": 0,
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -789,22 +826,24 @@
    "package": "0603",
    "kit_qty": 2,
    "unit": "шт",
-   "buy_qty": 100,
-   "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 0.6,
-   "url": "https://www.rcscomponents.kiev.ua/product/27-kohm-1-0-1w-75v-0603-rc0603fr-0727kl-yageo-rezystor-smd_182705.html",
-   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
+   "buy_qty": 0,
+   "shop": "AliExpress",
+   "unit_price": 0,
+   "url": "https://www.aliexpress.com/item/1005006903068059.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-27k-1%-0603.html",
    "alt_total": 30,
    "status": "checked",
-   "note": "Yageo 1%; ціна з ПДВ 20%",
+   "note": "входить у книгу резисторів 0603 1% (рядок #24, 842,99 грн)",
    "sch": [
     [
      "27k 1%",
      "R_0603_1608Metric"
     ]
-   ]
+   ],
+   "total_override": 0,
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -814,22 +853,24 @@
    "package": "0603",
    "kit_qty": 8,
    "unit": "шт",
-   "buy_qty": 100,
+   "buy_qty": 0,
    "shop": "AliExpress",
-   "unit_price": 0.3,
-   "url": "https://www.aliexpress.com/w/wholesale-0603-resistor-100K-1%.html",
-   "shipping": "так (Choice, замовлення від ~$10)",
+   "unit_price": 0,
+   "url": "https://www.aliexpress.com/item/1005006903068059.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=100+%D0%BA%D0%9E%D0%BC+0603",
    "alt_total": null,
-   "status": "estimate",
-   "note": "У Radiomag 100 кОм 0603 зараз немає в наявності",
+   "status": "checked",
+   "note": "входить у книгу резисторів 0603 1% (рядок #24, 842,99 грн)",
    "sch": [
     [
      "100k",
      "R_0603_1608Metric"
     ]
-   ]
+   ],
+   "total_override": 0,
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -839,22 +880,23 @@
    "package": "1206",
    "kit_qty": 2,
    "unit": "шт",
-   "buy_qty": 200,
-   "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 0.54,
-   "url": "https://www.rcscomponents.kiev.ua/product/100-kohm-1-0-25w-200v-1206-rc1206fr-100kr-hitano-rezystor-smd_38999.html",
-   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
+   "buy_qty": 100,
+   "shop": "AliExpress",
+   "unit_price": 0.7387,
+   "url": "https://www.aliexpress.com/item/1005010632037006.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-100k-1206.html",
    "alt_total": 30,
    "status": "checked",
-   "note": "1206 1% 200 В, мін. 200 шт; ціна з ПДВ 20%",
+   "note": "AliExpress Choice: 100 шт 1206 100K 1% = 73,87 грн",
    "sch": [
     [
      "100k/200V",
      "R_1206_3216Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -864,22 +906,24 @@
    "package": "0603",
    "kit_qty": 6,
    "unit": "шт",
-   "buy_qty": 100,
-   "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 0.6,
-   "url": "https://www.rcscomponents.kiev.ua/product/5-1-kohm-5-0-1w-50v-0603-rc0603jr-5k1r-hitano-rezystor-smd_4396.html",
-   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
+   "buy_qty": 0,
+   "shop": "AliExpress",
+   "unit_price": 0,
+   "url": "https://www.aliexpress.com/item/1005006903068059.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-5.1k-0603.html",
    "alt_total": 30,
    "status": "checked",
-   "note": "5% — для CC на USB-C достатньо; ціна з ПДВ 20%",
+   "note": "входить у книгу резисторів 0603 1% (рядок #24, 842,99 грн)",
    "sch": [
     [
      "5.1k",
      "R_0603_1608Metric"
     ]
-   ]
+   ],
+   "total_override": 0,
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -889,22 +933,24 @@
    "package": "0603",
    "kit_qty": 2,
    "unit": "шт",
-   "buy_qty": 100,
-   "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 0.6,
-   "url": "https://www.rcscomponents.kiev.ua/product/2-2-kohm-1-0-1w-50v-0603-rc0603fr-2k2-hitano-rezystor-smd_39577.html",
-   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
+   "buy_qty": 0,
+   "shop": "AliExpress",
+   "unit_price": 0,
+   "url": "https://www.aliexpress.com/item/1005006903068059.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-2.2k-0603.html",
    "alt_total": 30,
    "status": "checked",
-   "note": "Hitano 1%; ціна з ПДВ 20%",
+   "note": "входить у книгу резисторів 0603 1% (рядок #24, 842,99 грн)",
    "sch": [
     [
      "2.2k",
      "R_0603_1608Metric"
     ]
-   ]
+   ],
+   "total_override": 0,
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -914,22 +960,24 @@
    "package": "0603",
    "kit_qty": 5,
    "unit": "шт",
-   "buy_qty": 100,
+   "buy_qty": 0,
    "shop": "AliExpress",
-   "unit_price": 0.3,
-   "url": "https://www.aliexpress.com/w/wholesale-0603-resistor-0R.html",
-   "shipping": "так (Choice, замовлення від ~$10)",
+   "unit_price": 0,
+   "url": "https://www.aliexpress.com/item/1005006903068059.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=0+%D0%9E%D0%BC+0603",
    "alt_total": null,
-   "status": "estimate",
-   "note": "У Radiomag 0 Ом 0603 зараз немає в наявності",
+   "status": "checked",
+   "note": "входить у книгу резисторів 0603 1% (рядок #24, 842,99 грн)",
    "sch": [
     [
      "0R",
      "R_0603_1608Metric"
     ]
-   ]
+   ],
+   "total_override": 0,
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -954,7 +1002,8 @@
      "33p/0402",
      "C_0402_1005Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -979,7 +1028,8 @@
      "10p/0402",
      "C_0402_1005Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -1004,7 +1054,8 @@
      "100p/0402",
      "C_0402_1005Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -1029,7 +1080,8 @@
      "2.2u",
      "C_0603_1608Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -1054,7 +1106,8 @@
      "100n/0402",
      "C_0402_1005Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -1079,7 +1132,8 @@
      "1u/0402",
      "C_0402_1005Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -1091,20 +1145,21 @@
    "unit": "шт",
    "buy_qty": 50,
    "shop": "AliExpress",
-   "unit_price": 1.2,
-   "url": "https://www.aliexpress.com/w/wholesale-SMF5.0A-SOD-123F.html",
-   "shipping": "так (Choice, замовлення від ~$10)",
+   "unit_price": 2.5558,
+   "url": "https://www.aliexpress.com/item/1005013140029597.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=SMF5.0A",
    "alt_total": 70,
-   "status": "estimate",
-   "note": "У Radiomag немає; Prom ~35 грн/шт",
+   "status": "checked",
+   "note": "AliExpress Choice (у кошику, знята галочка): 50 шт = 127,79 грн",
    "sch": [
     [
      "SMF5.0A",
      "D_SOD-123F"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -1114,22 +1169,23 @@
    "package": "0805",
    "kit_qty": 1,
    "unit": "шт",
-   "buy_qty": 20,
+   "buy_qty": 100,
    "shop": "AliExpress",
-   "unit_price": 3.75,
-   "url": "https://www.aliexpress.com/w/wholesale-MPZ2012S221-0805.html",
-   "shipping": "так (Choice, замовлення від ~$10)",
+   "unit_price": 1.2459,
+   "url": "https://www.aliexpress.com/item/1005012553737559.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=MPZ2012S221",
    "alt_total": 17,
-   "status": "estimate",
-   "note": "Radiomag має лише BLM21PG221SN1D на 2 А (60 грн з ПДВ) — не на 3 А",
+   "status": "checked",
+   "note": "AliExpress Choice: 100 шт MPZ2012S 0805 220R 3A = 124,59 грн",
    "sch": [
     [
      "220R/3A",
      "L_0805_2012Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -1139,22 +1195,23 @@
    "package": "0402",
    "kit_qty": 1,
    "unit": "шт",
-   "buy_qty": 50,
+   "buy_qty": 100,
    "shop": "AliExpress",
-   "unit_price": 1.5,
-   "url": "https://www.aliexpress.com/w/wholesale-LQG15HS27NJ02D-0402-27nH.html",
-   "shipping": "так (Choice, замовлення від ~$10)",
+   "unit_price": 0.8425,
+   "url": "https://www.aliexpress.com/item/1005012324298102.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=LQG15HS27NJ02D",
    "alt_total": 8,
-   "status": "estimate",
-   "note": "У Radiomag немає; Prom 1,5 грн/шт",
+   "status": "checked",
+   "note": "AliExpress Choice: 100 шт 0402 27nH = 84,25 грн",
    "sch": [
     [
      "27n/0402",
      "L_0402_1005Metric"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -1166,20 +1223,21 @@
    "unit": "шт",
    "buy_qty": 50,
    "shop": "AliExpress",
-   "unit_price": 0.9,
-   "url": "https://www.aliexpress.com/w/wholesale-AO3400A-SOT23.html",
-   "shipping": "так (Choice, замовлення від ~$10)",
+   "unit_price": 1.7384,
+   "url": "https://www.aliexpress.com/item/1005008388291353.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=AO3400A",
    "alt_total": 20,
-   "status": "estimate",
-   "note": "У Radiomag немає; Prom ~4 грн/шт",
+   "status": "checked",
+   "note": "AliExpress Choice: 50 шт AO3400A SOT-23 = 86,92 грн",
    "sch": [
     [
      "AO3400A",
      "SOT-23"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -1189,22 +1247,24 @@
    "package": "0603",
    "kit_qty": 1,
    "unit": "шт",
-   "buy_qty": 100,
+   "buy_qty": 0,
    "shop": "AliExpress",
-   "unit_price": 0.3,
-   "url": "https://www.aliexpress.com/w/wholesale-0603-resistor-33K-1%.html",
-   "shipping": "так (Choice, замовлення від ~$10)",
+   "unit_price": 0,
+   "url": "https://www.aliexpress.com/item/1005006903068059.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=33+%D0%BA%D0%9E%D0%BC+1%25+0603",
    "alt_total": null,
-   "status": "estimate",
-   "note": "У Radiomag лише 33 кОм 5% або 33,2 кОм 1%",
+   "status": "checked",
+   "note": "входить у книгу резисторів 0603 1% (рядок #24, 842,99 грн)",
    "sch": [
     [
      "33k 1%",
      "R_0603_1608Metric"
     ]
-   ]
+   ],
+   "total_override": 0,
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -1214,22 +1274,24 @@
    "package": "0603",
    "kit_qty": 1,
    "unit": "шт",
-   "buy_qty": 100,
-   "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 0.6,
-   "url": "https://www.rcscomponents.kiev.ua/product/150-kohm-1-0-1w-50v-0603-rc0603fr-150k0-hitano-rezystor-smd_95979.html",
-   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
+   "buy_qty": 0,
+   "shop": "AliExpress",
+   "unit_price": 0,
+   "url": "https://www.aliexpress.com/item/1005006903068059.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-150k-1%-0603.html",
    "alt_total": 30,
    "status": "checked",
-   "note": "1%; ціна з ПДВ 20%",
+   "note": "входить у книгу резисторів 0603 1% (рядок #24, 842,99 грн)",
    "sch": [
     [
      "150k 1%",
      "R_0603_1608Metric"
     ]
-   ]
+   ],
+   "total_override": 0,
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -1239,22 +1301,24 @@
    "package": "0603",
    "kit_qty": 7,
    "unit": "шт",
-   "buy_qty": 100,
+   "buy_qty": 0,
    "shop": "AliExpress",
-   "unit_price": 0.3,
-   "url": "https://www.aliexpress.com/w/wholesale-0603-resistor-4.7K-1%.html",
-   "shipping": "так (Choice, замовлення від ~$10)",
+   "unit_price": 0,
+   "url": "https://www.aliexpress.com/item/1005006903068059.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=4%2C7+%D0%BA%D0%9E%D0%BC+0603",
    "alt_total": null,
-   "status": "estimate",
-   "note": "У Radiomag 4,7 кОм 0603 зараз немає в наявності",
+   "status": "checked",
+   "note": "входить у книгу резисторів 0603 1% (рядок #24, 842,99 грн)",
    "sch": [
     [
      "4.7k",
      "R_0603_1608Metric"
     ]
-   ]
+   ],
+   "total_override": 0,
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -1264,22 +1328,24 @@
    "package": "0603",
    "kit_qty": 3,
    "unit": "шт",
-   "buy_qty": 100,
-   "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 0.6,
-   "url": "https://www.rcscomponents.kiev.ua/product/47-kohm-1-0-1w-50v-0603-rc0603fr-47kr-hitano-rezystor-smd_4838.html",
-   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
+   "buy_qty": 0,
+   "shop": "AliExpress",
+   "unit_price": 0,
+   "url": "https://www.aliexpress.com/item/1005006903068059.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-47k-0603.html",
    "alt_total": 30,
    "status": "checked",
-   "note": "Hitano 1%; ціна з ПДВ 20%",
+   "note": "входить у книгу резисторів 0603 1% (рядок #24, 842,99 грн)",
    "sch": [
     [
      "47k",
      "R_0603_1608Metric"
     ]
-   ]
+   ],
+   "total_override": 0,
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -1289,23 +1355,24 @@
    "package": "0402",
    "kit_qty": 1,
    "unit": "шт",
-   "buy_qty": 2,
-   "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 30.0,
-   "url": "https://www.rcscomponents.kiev.ua/product/0-ohm-5-1-16w-50v-0402-rc0402jr-0r-hitano_50766.html",
-   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
+   "buy_qty": 100,
+   "shop": "AliExpress",
+   "unit_price": 0.6527,
+   "url": "https://www.aliexpress.com/item/1005010632037006.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-0R-0402.html",
    "alt_total": 30,
    "status": "checked",
-   "note": "Залишок лише 2 шт по 25 грн — купити або взяти на AliExpress; ціна з ПДВ 20%",
+   "note": "AliExpress Choice: 100 шт 0402 0R = 65,27 грн",
    "sch": [
     [
      "0R/0402",
      "R_0402_1005Metric"
     ]
    ],
-   "warn": true
+   "warn": true,
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -1315,22 +1382,24 @@
    "package": "0603",
    "kit_qty": 1,
    "unit": "шт",
-   "buy_qty": 100,
-   "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 0.6,
-   "url": "https://www.rcscomponents.kiev.ua/product/10-ohm-5-0-1w-50v-0603-rc0603jr-10r-hitano-rezystor-smd_4676.html",
-   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
+   "buy_qty": 0,
+   "shop": "AliExpress",
+   "unit_price": 0,
+   "url": "https://www.aliexpress.com/item/1005006903068059.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-10R-0603.html",
    "alt_total": 30,
    "status": "checked",
-   "note": "5%; ціна з ПДВ 20%",
+   "note": "входить у книгу резисторів 0603 1% (рядок #24, 842,99 грн)",
    "sch": [
     [
      "10R",
      "R_0603_1608Metric"
     ]
-   ]
+   ],
+   "total_override": 0,
+   "in_cart": true
   },
   {
    "group": "smd",
@@ -1340,22 +1409,24 @@
    "package": "0603",
    "kit_qty": 3,
    "unit": "шт",
-   "buy_qty": 100,
-   "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 0.6,
-   "url": "https://www.rcscomponents.kiev.ua/product/22-ohm-5-0-1w-50v-0603-rc0603jr-22r-hitano-rezystor-smd_4615.html",
-   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
+   "buy_qty": 0,
+   "shop": "AliExpress",
+   "unit_price": 0,
+   "url": "https://www.aliexpress.com/item/1005006903068059.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-22R-0603.html",
    "alt_total": 30,
    "status": "checked",
-   "note": "5%, залишок 150 шт; ціна з ПДВ 20%",
+   "note": "входить у книгу резисторів 0603 1% (рядок #24, 842,99 грн)",
    "sch": [
     [
      "22R",
      "R_0603_1608Metric"
     ]
-   ]
+   ],
+   "total_override": 0,
+   "in_cart": true
   },
   {
    "group": "ic",
@@ -1365,22 +1436,23 @@
    "package": "7×7 мм",
    "kit_qty": 2,
    "unit": "шт",
-   "buy_qty": 10,
+   "buy_qty": 5,
    "shop": "AliExpress",
-   "unit_price": 8.1,
-   "url": "https://www.aliexpress.com/w/wholesale-0630-15uH-molding-inductor.html",
-   "shipping": "зазвичай так (від ~$10 у продавця або Choice) — перевірити в кошику",
+   "unit_price": 16.198,
+   "url": "https://www.aliexpress.com/item/1005011860740557.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Radiomag",
    "alt_url": "https://www.rcscomponents.kiev.ua/product/fxl0630-150-m.html",
    "alt_total": null,
-   "status": "estimate",
-   "note": "Аналог: литий дросель 0630 (7×6.6 мм) 15 мкГн ≥3 А, лот 10 шт ~$1.8. AliExpress не вдалося перевірити (капча). Radiomag: оригінал під замовлення 14–28 дн., ціну не показано. LCSC ≈ $0.17/шт",
+   "status": "checked",
+   "note": "AliExpress: 5 шт FXL0630-150-M = 80,99 грн (у кошику)",
    "sch": [
     [
      "15u/3A",
      "L_Changjiang_FXL0630"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "ic",
@@ -1390,22 +1462,23 @@
    "package": "SO-8 PowerPAD",
    "kit_qty": 2,
    "unit": "шт",
-   "buy_qty": 2,
+   "buy_qty": 5,
    "shop": "AliExpress",
-   "unit_price": 98.5,
-   "url": "https://www.aliexpress.com/item/1005012396615107.html",
-   "shipping": "зазвичай так (від ~$10 у продавця або Choice) — перевірити в кошику",
+   "unit_price": 74.258,
+   "url": "https://www.aliexpress.com/item/1005005932225782.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/p3084052817-tps54360bddar-impulsnye-regulyatory.html",
    "alt_total": 324,
    "status": "checked",
-   "note": "Лот 2 шт за $4.36, продажів мало. Ризик перемаркування TI. Альтернатива: Prom, продавець LeChat, 162 грн/шт, у наявності",
+   "note": "AliExpress (у кошику, знята галочка): лот 5 шт = 371,29 грн; ризик перемаркування TI (на Prom LeChat 162 грн/шт)",
    "sch": [
     [
      "TPS54360B",
      "TI_SO-PowerPAD-8_ThermalVias"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "ic",
@@ -1417,20 +1490,21 @@
    "unit": "шт",
    "buy_qty": 10,
    "shop": "AliExpress",
-   "unit_price": 11.1,
+   "unit_price": 12.109,
    "url": "https://www.aliexpress.com/item/1005008374945637.html",
-   "shipping": "зазвичай так (від ~$10 у продавця або Choice) — перевірити в кошику",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/p3069014641-tlv1117lv33dcyr-ldo-regulyatory.html",
    "alt_total": 117,
    "status": "checked",
-   "note": "10 шт за $2.45 (14 продажів). Prom: ЗНАКОМО, 58.5 грн/шт, у наявності",
+   "note": "AliExpress Choice (у кошику): 10 шт TLV1117LV33DCYR SOT-223 = 121,09 грн (потрібно 2 шт)",
    "sch": [
     [
      "TLV1117LV33",
      "SOT-223-3_TabPin2"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "ic",
@@ -1440,22 +1514,23 @@
    "package": "SOIC-8",
    "kit_qty": 4,
    "unit": "шт",
-   "buy_qty": 5,
+   "buy_qty": 10,
    "shop": "AliExpress",
-   "unit_price": 26.6,
-   "url": "https://www.aliexpress.com/item/1005012314091776.html",
-   "shipping": "зазвичай так (від ~$10 у продавця або Choice) — перевірити в кошику",
+   "unit_price": 12.499,
+   "url": "https://www.aliexpress.com/item/1005009586507292.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Radiomag",
    "alt_url": "https://www.rcscomponents.kiev.ua/search?q=MCP6022",
    "alt_total": 370,
    "status": "checked",
-   "note": "Лот 5 шт за $2.95. Radiomag: MCP6022-I/SN (туба, той самий SOIC-8) у наявності 77 грн/шт без ПДВ",
+   "note": "AliExpress Choice (у кошику): 10 шт MCP6022-I/SN SOP-8 = 124,99 грн (IBUW Official Store; потрібно 4 шт)",
    "sch": [
     [
      "MCP6022",
      "SOIC-8_3.9x4.9mm_P1.27mm"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "ic",
@@ -1467,21 +1542,22 @@
    "unit": "шт",
    "buy_qty": 5,
    "shop": "AliExpress",
-   "unit_price": 24.8,
-   "url": "https://www.aliexpress.com/item/1005006303138727.html",
-   "shipping": "зазвичай так (від ~$10 у продавця або Choice) — перевірити в кошику",
+   "unit_price": 27.458,
+   "url": "https://www.aliexpress.com/item/1005010199148772.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/p3082421592-pcm1808pwr-atsp-vysokoproizvoditelnyj.html",
    "alt_total": 432,
    "status": "checked",
-   "note": "Лот 5 шт за $2.75 (27 продажів). Ризик підробки TI. Prom: LeChat, 108 грн/шт. Radiomag: немає в наявності",
+   "note": "AliExpress (у кошику, знята галочка): лот 5 шт = 137,29 грн; ризик підробки TI (на Prom LeChat 108 грн/шт)",
    "sch": [
     [
      "PCM1808",
      "TSSOP-14_4.4x5mm_P0.65mm"
     ]
    ],
-   "warn": true
+   "warn": true,
+   "in_cart": true
   },
   {
    "group": "ic",
@@ -1491,22 +1567,23 @@
    "package": "SOT-23-6",
    "kit_qty": 2,
    "unit": "шт",
-   "buy_qty": 5,
+   "buy_qty": 2,
    "shop": "AliExpress",
-   "unit_price": 22.2,
+   "unit_price": 121.49,
    "url": "https://www.aliexpress.com/item/1005008656938291.html",
-   "shipping": "зазвичай так (від ~$10 у продавця або Choice) — перевірити в кошику",
+   "shipping": "ні (~199,50 грн Standard; разом 442,48 грн)",
    "alt_shop": "Radiomag",
    "alt_url": "https://www.rcscomponents.kiev.ua/search?q=TLV6700",
    "alt_total": 428,
    "status": "checked",
-   "note": "Лот зі списком моделей, $2.46: вибрати SKU TLV6700DDCR, кількість у лоті уточнити. На Prom DDCR немає. Radiomag: під замовлення 21–31 дн., 178 грн/шт без ПДВ",
+   "note": "AliExpress (у кошику): 2 шт TLV6700DDCR = 242,98 грн + 199,50 доставка = 442,48 грн (немає Choice; на Radiomag під замовлення 178 грн без ПДВ/шт)",
    "sch": [
     [
      "TLV6700",
      "TSOT-23-6"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "ic",
@@ -1516,22 +1593,23 @@
    "package": "SOT-23-6",
    "kit_qty": 3,
    "unit": "шт",
-   "buy_qty": 10,
-   "shop": "AliExpress",
-   "unit_price": 4.9,
-   "url": "https://www.aliexpress.com/item/32807108222.html",
-   "shipping": "зазвичай так (від ~$10 у продавця або Choice) — перевірити в кошику",
+   "buy_qty": 9,
+   "shop": "Radiomag (rcscomponents.kiev.ua)",
+   "unit_price": 7.2,
+   "url": "https://www.rcscomponents.kiev.ua/product/usblc6-2sc6-diodna-zbirka-smd_25302.html",
+   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
    "alt_shop": "Radiomag",
    "alt_url": "https://www.rcscomponents.kiev.ua/search?q=USBLC6-2SC6",
    "alt_total": 65,
    "status": "checked",
-   "note": "10 шт за $1.09 (152 продажі, 4.9★). Radiomag: у наявності, мінімум 9 шт по 6 грн без ПДВ",
+   "note": "STMicroelectronics USBLC6-2SC6 у наявності (код 25302), мін. 9 шт; ціна з ПДВ 20%",
    "sch": [
     [
      "USBLC6-2SC6",
      "SOT-23-6"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "ic",
@@ -1543,21 +1621,22 @@
    "unit": "шт",
    "buy_qty": 5,
    "shop": "AliExpress",
-   "unit_price": 81.4,
-   "url": "https://www.aliexpress.com/item/1005012234144061.html",
-   "shipping": "зазвичай так (від ~$10 у продавця або Choice) — перевірити в кошику",
+   "unit_price": 85.798,
+   "url": "https://www.aliexpress.com/item/1005011874834316.html",
+   "shipping": "ні (~79,14 грн Standard; разом 508,13 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/p3073092418-ads1118idgst-atsp-bit.html",
    "alt_total": 936,
    "status": "checked",
-   "note": "Лот 5 шт за $8.99, продажів 0. Високий ризик підробки TI (на LCSC ≈ $3/шт). Prom: ЗНАКОМО, ADS1118IDGST (той самий корпус), 234 грн/шт",
+   "note": "AliExpress (у кошику): 5 шт ADS1118IDGSR MSOP-10 = 428,99 грн + 79,14 доставка = 508,13 грн (223 продажі, 5.0★; перевірити на макеті)",
    "sch": [
     [
      "ADS1118",
      "MSOP-10_3x3mm_P0.5mm"
     ]
    ],
-   "warn": true
+   "warn": true,
+   "in_cart": true
   },
   {
    "group": "ic",
@@ -1569,20 +1648,21 @@
    "unit": "шт",
    "buy_qty": 10,
    "shop": "AliExpress",
-   "unit_price": 6.8,
-   "url": "https://www.aliexpress.com/w/wholesale-0420-2.2uH-molding-inductor.html",
-   "shipping": "зазвичай так (від ~$10 у продавця або Choice) — перевірити в кошику",
+   "unit_price": 16.999,
+   "url": "https://www.aliexpress.com/item/1005006817003873.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Radiomag",
    "alt_url": "https://www.rcscomponents.kiev.ua/search?q=0420-2R2",
    "alt_total": null,
-   "status": "estimate",
-   "note": "Аналог: литий дросель 0420 (4.4×4.2 мм) 2.2 мкГн ≥4.5 А, лот 10 шт ~$1.5. AliExpress не перевірено (капча). Radiomag: CSAB0420-2R2M немає в наявності. LCSC ≈ $0.1/шт",
+   "status": "checked",
+   "note": "AliExpress: 10 шт 0420 2.2uH = 169,99 грн (у кошику)",
    "sch": [
     [
      "2.2u/4.5A",
      "L_Changjiang_FXL0420"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "ic",
@@ -1594,20 +1674,21 @@
    "unit": "шт",
    "buy_qty": 10,
    "shop": "AliExpress",
-   "unit_price": 6.8,
-   "url": "https://www.aliexpress.com/w/wholesale-0420-1.5uH-molding-inductor.html",
-   "shipping": "зазвичай так (від ~$10 у продавця або Choice) — перевірити в кошику",
+   "unit_price": 16.999,
+   "url": "https://www.aliexpress.com/item/1005006817003873.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Radiomag",
    "alt_url": "https://www.rcscomponents.kiev.ua/search?q=0420-1R5",
    "alt_total": null,
-   "status": "estimate",
-   "note": "Аналог: литий дросель 0420 1.5 мкГн ≥5 А, лот 10 шт ~$1.5. AliExpress не перевірено. В Radiomag і на Prom не знайдено. LCSC ≈ $0.1/шт",
+   "status": "checked",
+   "note": "AliExpress Choice (у кошику): 10 шт 0420 1.5uH = 169,99 грн (той самий лот, що 2.2uH #63; потрібно 1 шт)",
    "sch": [
     [
      "1.5u/5A",
      "L_Changjiang_FXL0420"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "ic",
@@ -1619,20 +1700,21 @@
    "unit": "шт",
    "buy_qty": 5,
    "shop": "AliExpress",
-   "unit_price": 16.0,
-   "url": "https://www.aliexpress.com/item/1005006947047270.html",
-   "shipping": "зазвичай так (від ~$10 у продавця або Choice) — перевірити в кошику",
+   "unit_price": 18.898,
+   "url": "https://www.aliexpress.com/item/1005007271975531.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/p3191843715-tps563201ddcr-switching-voltage.html",
    "alt_total": 15,
    "status": "checked",
-   "note": "Лот 5 шт за $1.78 (45 продажів, 4.7★). Prom: ЗНАКОМО, 15 грн/шт, дешевше, але доставка окремо",
+   "note": "AliExpress (у кошику, знята галочка): лот 5 шт = 94,49 грн",
    "sch": [
     [
      "TPS563201",
      "SOT-23-6"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "ic",
@@ -1642,23 +1724,24 @@
    "package": "VSON-14",
    "kit_qty": 1,
    "unit": "шт",
-   "buy_qty": 5,
-   "shop": "AliExpress",
-   "unit_price": 20.0,
-   "url": "https://www.aliexpress.com/item/1005007002919851.html",
-   "shipping": "зазвичай так (від ~$10 у продавця або Choice) — перевірити в кошику",
+   "buy_qty": 2,
+   "shop": "Radiomag (rcscomponents.kiev.ua)",
+   "unit_price": 54.6,
+   "url": "https://www.rcscomponents.kiev.ua/product/tps63020dsjt_117267.html",
+   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
    "alt_shop": "Radiomag",
    "alt_url": "https://www.rcscomponents.kiev.ua/search?q=TPS63020DSJ",
    "alt_total": 109,
    "status": "checked",
-   "note": "Лот 5 шт за $2.21. Ризик підробки TI. Radiomag: TPS63020DSJT (менша котушка, той самий корпус) у наявності, мінімум 2 шт по 45.5 грн без ПДВ. Варто брати там, якщо будуть інші покупки",
+   "note": "оригінал TI TPS63020DSJT у наявності (код 117267), мін. 2 шт; ціна з ПДВ 20%",
    "sch": [
     [
      "TPS63020",
      "Texas_DSJ_VSON-14-1EP_3x4mm_P0.5mm_EP1.58x2.85mm_ThermalVias"
     ]
    ],
-   "warn": true
+   "warn": false,
+   "in_cart": true
   },
   {
    "group": "ic",
@@ -1670,20 +1753,21 @@
    "unit": "шт",
    "buy_qty": 2,
    "shop": "AliExpress",
-   "unit_price": 366,
-   "url": "https://www.aliexpress.com/item/1005012886130105.html",
-   "shipping": "зазвичай так (від ~$10 у продавця або Choice) — перевірити в кошику",
+   "unit_price": 167.19,
+   "url": "https://www.aliexpress.com/item/1005012647427035.html",
+   "shipping": "ні (~140 грн спільно з #68, Circle World)",
    "alt_shop": "Radiomag",
    "alt_url": "https://www.rcscomponents.kiev.ua/search?q=ESP32-S3-WROOM-1U-N16R8",
    "alt_total": 1103,
    "status": "checked",
-   "note": "$8.09/шт, 50 продажів. Radiomag: під замовлення 21–31 дн., 459 грн/шт без ПДВ",
+   "note": "AliExpress (Circle World Electronics): 2 шт 1U-N16R8 = 334,38 грн + ~140 грн спільна доставка з #68 (у кошику)",
    "sch": [
     [
      "ESP32-S3-WROOM-1U-N16R8",
      "ESP32-S3-WROOM-1U"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "ic",
@@ -1695,20 +1779,21 @@
    "unit": "шт",
    "buy_qty": 1,
    "shop": "AliExpress",
-   "unit_price": 203,
-   "url": "https://www.aliexpress.com/item/1005006191820262.html",
-   "shipping": "зазвичай так (від ~$10 у продавця або Choice) — перевірити в кошику",
+   "unit_price": 198.59,
+   "url": "https://www.aliexpress.com/item/1005012816899635.html",
+   "shipping": "спільно з #67 (Circle World)",
    "alt_shop": "Radiomag",
    "alt_url": "https://www.rcscomponents.kiev.ua/search?q=ESP32-S3-WROOM-1-N8R2",
    "alt_total": 479,
-   "status": "estimate",
-   "note": "У лоті кілька варіантів, від $2.57 (315 продажів). Ціну саме для N8R2 оцінено в ~$4.5. Radiomag: під замовлення 399 грн без ПДВ",
+   "status": "checked",
+   "note": "AliExpress (Circle World Electronics): 1 шт N8R2 = 198,59 грн (спільна доставка з #67, у кошику)",
    "sch": [
     [
      "ESP32-S3-WROOM-1-N8R2",
      "ESP32-S3-WROOM-1_EdgeNotch"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "ic",
@@ -1720,21 +1805,22 @@
    "unit": "шт",
    "buy_qty": 1,
    "shop": "AliExpress",
-   "unit_price": 633,
-   "url": "https://www.aliexpress.com/w/wholesale-A7670E-FASE.html",
-   "shipping": "зазвичай так (від ~$10 у продавця або Choice) — перевірити в кошику",
+   "unit_price": 607.29,
+   "url": "https://www.aliexpress.com/item/1005013545122631.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Radiomag",
    "alt_url": "https://www.rcscomponents.kiev.ua/search?q=A7670E",
    "alt_total": 2568,
-   "status": "estimate",
-   "note": "Модуль без плати, ~$14 (оцінка, AliExpress не перевірено). Перевірити суфікс FASE (з GNSS), не LASE. Radiomag: A7670E-FASE під замовлення 31–60 дн., мінімум 2 шт по 1070 грн без ПДВ. LCSC ≈ $9.8",
+   "status": "checked",
+   "note": "AliExpress Choice (Smart Leader Store, безкоштовна доставка!): SIMCOM A7670E-FASE = 607,29 грн (у кошику; перевірити суфікс FASE)",
    "sch": [
     [
      "A7670E-FASE",
      "SIMCom_A7670_LCC-124"
     ]
    ],
-   "warn": true
+   "warn": true,
+   "in_cart": true
   },
   {
    "group": "ic",
@@ -1843,17 +1929,17 @@
    "mpn": "15EDGRM-3.5-05P (аналог MC 1,5/5-GF-3,5)",
    "package": "крок 3,5 мм",
    "kit_qty": 8,
-   "unit": "шт",
-   "buy_qty": 10,
+   "unit": "лот",
+   "buy_qty": 2,
    "shop": "AliExpress",
-   "unit_price": 13,
-   "url": "https://aliexpress.com/item/1005010389797955.html",
-   "shipping": "від ~400 грн (Choice), інакше залежить від продавця",
+   "unit_price": 134.29,
+   "url": "https://www.aliexpress.com/item/1005002951702737.html",
+   "shipping": "ні (AliExpress Choice, безкоштовна доставка)",
    "alt_shop": "Radiomag",
    "alt_url": "https://www.rcscomponents.kiev.ua/search?q=15EDGRM-3.5-05P",
    "alt_total": 960,
-   "status": "estimate",
-   "note": "набір 10 шт гніздо+вилка з фланцем (половина ціни набору тут, половина в рядку вилки); вибрати SKU 5P; у Радіомаг лише під замовлення від 32 шт",
+   "status": "checked",
+   "note": "Лот 5 пар (розетка + вилка) 5P, SKU 5P; беремо 2 лоти = 10 пар на 8 потрібних. Ціна 134,29 грн за лот з Choice, 4 000+ продажів. Старе посилання 1005010389797955 разом з доставкою ~920 грн для 5P і 3P",
    "sch": [
     [
      "WHEEL_1L",
@@ -1880,17 +1966,17 @@
    "mpn": "15EDGRM-3.5-03P (аналог MC 1,5/3-GF-3,5)",
    "package": "крок 3,5 мм",
    "kit_qty": 2,
-   "unit": "шт",
-   "buy_qty": 10,
+   "unit": "лот",
+   "buy_qty": 1,
    "shop": "AliExpress",
-   "unit_price": 10,
-   "url": "https://aliexpress.com/item/1005010389797955.html",
-   "shipping": "від ~400 грн (Choice), інакше залежить від продавця",
+   "unit_price": 113.9,
+   "url": "https://www.aliexpress.com/item/1005002951702737.html",
+   "shipping": "ні (AliExpress Choice, безкоштовна доставка)",
    "alt_shop": "Radiomag",
    "alt_url": "https://www.rcscomponents.kiev.ua/search?q=15EDGRM-3.5-03P",
-   "alt_total": "",
-   "status": "estimate",
-   "note": "той самий лот, SKU 3P, набір 10 шт гніздо+вилка (половина ціни тут); у Радіомаг немає в наявності",
+   "alt_total": null,
+   "status": "checked",
+   "note": "Лот 5 пар (розетка + вилка) 3P, SKU 3P; потрібно 2 пари, 1 лот. Ціна 113,90 грн за лот з Choice",
    "sch": [
     [
      "PWR_IN",
@@ -1908,14 +1994,14 @@
    "unit": "шт",
    "buy_qty": 0,
    "shop": "AliExpress",
-   "unit_price": 13,
-   "url": "https://aliexpress.com/item/1005010389797955.html",
-   "shipping": "від ~400 грн (Choice), інакше залежить від продавця",
+   "unit_price": 0,
+   "url": "https://www.aliexpress.com/item/1005002951702737.html",
+   "shipping": "ні (AliExpress Choice, безкоштовна доставка)",
    "alt_shop": "Prom (ЗНАКОМО)",
    "alt_url": "https://prom.ua/ua/p3071132816-15edgkm-05p-00ah.html",
    "alt_total": 432,
-   "status": "estimate",
-   "note": "входить у набір рядка WHEEL; окремо на Prom 54 грн/шт",
+   "status": "checked",
+   "note": "Входить у лот рядка 5P (розетка + вилка в одному наборі), окремо не купуємо",
    "total_override": 0
   },
   {
@@ -1928,14 +2014,14 @@
    "unit": "шт",
    "buy_qty": 0,
    "shop": "AliExpress",
-   "unit_price": 10,
-   "url": "https://aliexpress.com/item/1005010389797955.html",
-   "shipping": "від ~400 грн (Choice), інакше залежить від продавця",
+   "unit_price": 0,
+   "url": "https://www.aliexpress.com/item/1005002951702737.html",
+   "shipping": "ні (AliExpress Choice, безкоштовна доставка)",
    "alt_shop": "Prom (ЗНАКОМО)",
    "alt_url": "https://prom.ua/ua/p3071147300-15edgkm-03p-00ah.html",
    "alt_total": 210,
-   "status": "estimate",
-   "note": "входить у набір рядка PWR_IN; окремо на Prom 105 грн/шт",
+   "status": "checked",
+   "note": "Входить у лот рядка 3P (розетка + вилка в одному наборі), окремо не купуємо",
    "total_override": 0
   },
   {
@@ -1946,24 +2032,23 @@
    "package": "USB-C 16 конт.",
    "kit_qty": 2,
    "unit": "шт",
-   "buy_qty": 0,
-   "shop": "AliExpress",
-   "unit_price": 0,
-   "url": "https://aliexpress.com/item/1005012104226670.html",
-   "shipping": "від ~400 грн (Choice), інакше залежить від продавця",
-   "alt_shop": "AliExpress",
+   "buy_qty": 4,
+   "shop": "LCSC",
+   "unit_price": 18.35,
+   "url": "https://www.lcsc.com/product-detail/C2843970.html",
+   "shipping": "окрема доставка LCSC, ціну дивитись у кошику",
+   "alt_shop": "AliExpress, лот 25 шт",
    "alt_url": "https://aliexpress.com/item/1005012752168159.html",
    "alt_total": 754,
-   "status": "estimate",
-   "note": "беремо TYPE-C-31-M-12 з рядка cab (лот 10 шт); звірити footprint з GT-USB-7051x; оригінал GT лише лотом 25 шт",
+   "status": "checked",
+   "note": "LCSC C2843970 (G-Switch GT-USB-7051A), точний footprint GT-USB-7051x; $0,4056 за 1 шт, 4 шт = 2 на комплект + 2 запас. TYPE-C-31-M-12 не підходить: інший footprint",
    "sch": [
     [
      "USB-C",
      "USB_C_Receptacle_G-Switch_GT-USB-7051x"
     ]
    ],
-   "warn": true,
-   "total_override": 0
+   "warn": false
   },
   {
    "group": "conn",
@@ -1973,23 +2058,23 @@
    "package": "microSD",
    "kit_qty": 2,
    "unit": "шт",
-   "buy_qty": 10,
-   "shop": "AliExpress",
-   "unit_price": 8.5,
-   "url": "https://aliexpress.com/item/32884502069.html",
-   "shipping": "від ~400 грн (Choice), інакше залежить від продавця",
-   "alt_shop": "Radiomag",
-   "alt_url": "https://www.rcscomponents.kiev.ua/product/trymach-micro-sd-smd-montazh-112c-tbar-r02-mcc-sdmicro-1_26656.html",
-   "alt_total": 120,
-   "status": "estimate",
-   "note": "оригінал Molex у Радіомаг немає, на Prom лише набір 20 шт за 3600; відкидні з AliExpress мають ІНШИЙ footprint, Radiomag push-push теж інший",
+   "buy_qty": 4,
+   "shop": "LCSC",
+   "unit_price": 41.11,
+   "url": "https://www.lcsc.com/product-detail/C164170.html",
+   "shipping": "окрема доставка LCSC, ціну дивитись у кошику",
+   "alt_shop": "AliExpress, 5 шт",
+   "alt_url": "https://www.aliexpress.com/item/1005010773682932.html",
+   "alt_total": 245.1,
+   "status": "checked",
+   "note": "LCSC C164170 (Molex 47219-2001), точний footprint; $0,9085 за 1 шт, 4 шт = 2 на комплект + 2 запас. Ali: 5 шт 245,10 грн з доставкою",
    "sch": [
     [
      "47219-2001",
      "microSD_HC_Molex_47219-2001"
     ]
    ],
-   "warn": true
+   "warn": false
   },
   {
    "group": "conn",
@@ -1999,16 +2084,16 @@
    "package": "5,1×5,1 мм SMD",
    "kit_qty": 5,
    "unit": "шт",
-   "buy_qty": 34,
-   "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 1.8,
-   "url": "https://www.rcscomponents.kiev.ua/product/knopka-taktova-smd-5-2x5-2x1-5mm-kfc-004a_207227.html",
-   "shipping": "ні (Нова пошта за тарифом)",
-   "alt_shop": "Radiomag",
+   "buy_qty": 20,
+   "shop": "LCSC",
+   "unit_price": 0.9,
+   "url": "https://www.lcsc.com/product-detail/C318884.html",
+   "shipping": "окрема доставка LCSC, ціну дивитись у кошику",
+   "alt_shop": "Radiomag KFC-004A 5,2×5,2",
    "alt_url": "https://www.rcscomponents.kiev.ua/product/knopka-taktova-smd-5-2x5-2x1mm-ts4408_207226.html",
-   "alt_total": 64,
+   "alt_total": 61,
    "status": "checked",
-   "note": "KFC-004A 5,2x5,2x1,5 SMD 4 виводи замість TS-1187A 5,1x5,1, звірити пади; мін. замовлення 17 шт, 34 шт коштують стільки ж; ціна з ПДВ",
+   "note": "LCSC C318884 (XKB TS-1187A-B-A-B), точний footprint; мін. 20 шт, $0,0198 за шт. Radiomag KFC-004A має інші розміри, пади звіряти",
    "sch": [
     [
      "RESET",
@@ -2019,7 +2104,8 @@
      "SW_Push_1P1T_XKB_TS-1187A"
     ]
    ],
-   "warn": true
+   "warn": false,
+   "in_cart": true
   },
   {
    "group": "conn",
@@ -2056,9 +2142,9 @@
    "unit": "шт",
    "buy_qty": 3,
    "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 24,
+   "unit_price": 24.0,
    "url": "https://www.rcscomponents.kiev.ua/product/220uf-10v-size-d-10-tajd227k010rnj-avx-kondensator-tantalovyi-smd_46905.html",
-   "shipping": "ні (Нова пошта за тарифом)",
+   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
    "alt_shop": "Prom",
    "alt_url": "https://prom.ua/ua/p1385031645-220uf-10v-size.html",
    "alt_total": 60,
@@ -2069,7 +2155,8 @@
      "220u/10V",
      "CP_EIA-7343-31_Kemet-D"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "conn",
@@ -2079,7 +2166,7 @@
    "package": "2,54 мм",
    "kit_qty": 1,
    "unit": "шт",
-   "buy_qty": 4,
+   "buy_qty": 0,
    "shop": "Radiomag (rcscomponents.kiev.ua)",
    "unit_price": 16.2,
    "url": "https://www.rcscomponents.kiev.ua/product/pbs-40-cb39402v100-zl262-40sg-hnizda-na-platu-1kh40-2-54mm_11339.html",
@@ -2088,13 +2175,16 @@
    "alt_url": "https://aliexpress.com/item/32852994833.html",
    "alt_total": 56,
    "status": "checked",
-   "note": "PBS-40 (1x40, H8,5) різати на 14; мін. 4 шт; ціна з ПДВ",
+   "note": "вже є в наявності (видалено з кошика Radiomag)",
    "sch": [
     [
      "LCD MSP3525",
      "PinSocket_1x14_P2.54mm_Vertical"
     ]
-   ]
+   ],
+   "total_override": 0,
+   "bought": "є",
+   "in_cart": false
   },
   {
    "group": "conn",
@@ -2106,14 +2196,14 @@
    "unit": "шт",
    "buy_qty": 10,
    "shop": "AliExpress",
-   "unit_price": 16.3,
-   "url": "https://aliexpress.com/item/1005012104226670.html",
-   "shipping": "від ~400 грн (Choice), інакше залежить від продавця",
-   "alt_shop": "Prom",
-   "alt_url": "https://prom.ua/ua/p1280350224-gnezdo-micro-type.html",
-   "alt_total": 90,
-   "status": "estimate",
-   "note": "лот 10 шт покриває всі 3 USB-C комплекту; ціна лоту з пошуку, перевірити SKU 10 шт",
+   "unit_price": 17.909,
+   "url": "https://www.aliexpress.com/item/1005009717925296.html",
+   "shipping": "ні (AliExpress Choice, безкоштовна доставка)",
+   "alt_shop": "LCSC C165948",
+   "alt_url": "https://www.lcsc.com/product-detail/C165948.html",
+   "alt_total": null,
+   "status": "checked",
+   "note": "Choice, лот 10 шт за 179,09 грн, безкоштовна доставка. Потрібна 1 шт на комплект (основний модуль бере GT-USB-7051A з LCSC); точний код LCSC C165948",
    "sch": [
     [
      "USB-C",
@@ -2129,23 +2219,23 @@
    "package": "nano-SIM",
    "kit_qty": 1,
    "unit": "шт",
-   "buy_qty": 1,
-   "shop": "Prom · ЗНАКОМО",
-   "unit_price": 58.5,
-   "url": "https://prom.ua/ua/p3071133813-nanosim-hinge-15h.html",
-   "shipping": "ні (Нова пошта за тарифом)",
-   "alt_shop": "Radiomag",
+   "buy_qty": 2,
+   "shop": "LCSC",
+   "unit_price": 46.19,
+   "url": "https://www.lcsc.com/product-detail/C29799059.html",
+   "shipping": "окрема доставка LCSC, ціну дивитись у кошику",
+   "alt_shop": "Prom NANOSIM-HINGE (інший footprint)",
    "alt_url": "https://www.rcscomponents.kiev.ua/product/trymach-dlia-nano-sim-card-6-kontaktiv-l-kls1-sim-076-6p-h1-35-r_151224.html",
-   "alt_total": 72,
-   "status": "estimate",
-   "note": "оригінал CUI не знайдено; NANOSIM-HINGE-1.5H відкидний, але footprint ІНШИЙ; KLS1-SIM-076 вставний",
+   "alt_total": 58.5,
+   "status": "checked",
+   "note": "LCSC C29799059 (CUI NSIM-2-C), точний footprint; $1,0208 за шт, 2 шт = 1 + 1 запас",
    "sch": [
     [
      "NSIM-2-C",
      "nanoSIM_Hinged_CUI_NSIM-2-C"
     ]
    ],
-   "warn": true
+   "warn": false
   },
   {
    "group": "conn",
@@ -2185,7 +2275,7 @@
    "shop": "Radiomag (rcscomponents.kiev.ua)",
    "unit_price": 2.4,
    "url": "https://www.rcscomponents.kiev.ua/product/knopka-taktova-6x6x5mm-kfc-a06-5-0_207223.html",
-   "shipping": "ні (Нова пошта за тарифом)",
+   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
    "alt_shop": "Prom",
    "alt_url": "https://prom.ua/ua/p2492983410-knopka-taktovaya-6x6x.html",
    "alt_total": 10,
@@ -2196,7 +2286,8 @@
      "BTN",
      "SW_PUSH_6mm_H5mm"
     ]
-   ]
+   ],
+   "in_cart": true
   },
   {
    "group": "conn",
@@ -2208,9 +2299,9 @@
    "unit": "шт",
    "buy_qty": 1,
    "shop": "Radiomag (rcscomponents.kiev.ua)",
-   "unit_price": 72,
+   "unit_price": 72.0,
    "url": "https://www.rcscomponents.kiev.ua/product/enkoder-ec11-1530_152734.html",
-   "shipping": "ні (Нова пошта за тарифом)",
+   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
    "alt_shop": "Prom",
    "alt_url": "https://prom.ua/ua/p2766125240-enkoder-ec11-pereklyuchatelem.html",
    "alt_total": 52,
@@ -2222,7 +2313,8 @@
      "RotaryEncoder_Alps_EC11E-Switch_Vertical_H20mm"
     ]
    ],
-   "warn": true
+   "warn": true,
+   "in_cart": true
   },
   {
    "group": "main_off",
@@ -2253,14 +2345,15 @@
    "unit": "шт",
    "buy_qty": 8,
    "shop": "AliExpress",
-   "unit_price": 150,
-   "url": "https://www.aliexpress.com/w/wholesale-k-type-thermocouple-washer-8mm.html",
-   "shipping": "так (AliExpress Choice, кошик від ~10 USD)",
+   "unit_price": 262.03,
+   "url": "https://www.aliexpress.com/item/1005009568999327.html",
+   "shipping": "ні (Economy ~635 грн за 8 шт; разом з доставкою 2 731 грн)",
    "alt_shop": "Prom.ua (Стек)",
    "alt_url": "https://prom.ua/ua/p1495591928-termopara-tipa-2metra.html",
    "alt_total": 792,
-   "status": "estimate",
-   "note": "У пошуку на Ali частіше трапляються шайби 5-6 мм — перевірити отвір 8 мм; альтернатива Prom — щуп з різьбою M8, не шайба. Якщо брати з кабелем 3 м, подовжувач (п.4) не потрібен"
+   "status": "checked",
+   "note": "WRNT-TP (CERTEON), SKU K-type-3m, під замовлення в чаті/примітці вказати: Φ8 (8 мм) + INSULATED (ungrounded) спай! 8 шт = 2 096,24 грн + 635,22 доставка = 2 731,46 грн (варіант 2 м вийде 2 145 грн з доставкою); перевірити >10 МОм мультиметром",
+   "in_cart": false
   },
   {
    "group": "main_off",
@@ -2270,16 +2363,17 @@
    "package": "",
    "kit_qty": 24,
    "unit": "м",
-   "buy_qty": 24,
-   "shop": "Prom · Укрпромкабель",
-   "unit_price": 43.88,
-   "url": "https://prom.ua/ua/p662980935-kabel-mikrofonnyj-kmm.html",
-   "shipping": "ні (уточнити)",
+   "buy_qty": 25,
+   "shop": "Radiomag (rcscomponents.kiev.ua)",
+   "unit_price": 20.88,
+   "url": "https://www.rcscomponents.kiev.ua/product/kabel-syhnalnyi-4-0-22-ekran-7-0756_144922.html",
+   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
    "alt_shop": "AliExpress",
    "alt_url": "https://www.aliexpress.com/w/wholesale-shielded-cable-2-core-0.3mm.html",
    "alt_total": 600,
    "status": "checked",
-   "note": "Ціна 'від', за пог. м; ПВХ ізоляція — прокладати в гофрі"
+   "note": "Кабель сигнальний 4×0,22 екран 7-0756 (код 144922, уже в кошику Radiomag), 25 м × 17,40 без ПДВ; ціна з ПДВ 20%",
+   "in_cart": true
   },
   {
    "group": "main_off",
@@ -2289,16 +2383,18 @@
    "package": "",
    "kit_qty": 24,
    "unit": "м",
-   "buy_qty": 30,
+   "buy_qty": 0,
    "shop": "AliExpress",
-   "unit_price": 44,
+   "unit_price": 0,
    "url": "https://www.aliexpress.com/item/1005005419794356.html",
-   "shipping": "так (AliExpress Choice, кошик від ~10 USD)",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "AliExpress (екранований компенсаційний 10 м)",
    "alt_url": "https://www.aliexpress.com/item/1005011901478597.html",
    "alt_total": 3160,
-   "status": "estimate",
-   "note": "Ціна 2,41 € — за 1 м варіант; 10 м оцінено ~9 €; 3 бухти по 10 м. Можна не брати, якщо термопари з кабелем 3 м"
+   "status": "checked",
+   "note": "не потрібен — термопари #90 WRNT-TP обрані одразу з кабелем 3 м",
+   "total_override": 0,
+   "in_cart": false
   },
   {
    "group": "main_off",
@@ -2365,16 +2461,16 @@
    "package": "",
    "kit_qty": 4,
    "unit": "шт",
-   "buy_qty": 10,
-   "shop": "AliExpress",
-   "unit_price": 28.4,
-   "url": "https://www.aliexpress.com/item/1005013738723953.html",
+   "buy_qty": 4,
+   "shop": "Prom · різні продавці",
+   "unit_price": 26.0,
+   "url": "https://prom.ua/ua/p3259801937-homut-trubnyj-santehnicheskij.html",
    "shipping": "так (AliExpress Choice, кошик від ~10 USD)",
    "alt_shop": "Prom.ua (Swift Select, оцинк. з гумою, гайка M8)",
    "alt_url": "https://prom.ua/ua/p3259801937-homut-trubnyj-santehnicheskij.html",
    "alt_total": 104,
    "status": "checked",
-   "note": "Набір 10 шт ~5,8 €; розмір під елемент рами уточнити"
+   "note": "Swift Select оцинковані з гумою M8 (4 шт = 104 грн; уточнити діаметр під елемент рами)"
   },
   {
    "group": "main_off",
@@ -2461,15 +2557,16 @@
    "kit_qty": 2,
    "unit": "шт",
    "buy_qty": 2,
-   "shop": "Prom · Медіа Маркет",
-   "unit_price": 2196,
-   "url": "https://prom.ua/ua/m-6587123384503139185-karta-pamyati-sandisk.html",
-   "shipping": "ні (уточнити)",
+   "shop": "Rozetka",
+   "unit_price": 1399.0,
+   "url": "https://rozetka.com.ua/ua/search/?text=SanDisk+High+Endurance+32GB",
+   "shipping": "за тарифом Rozetka / точка видачі безкоштовно",
    "alt_shop": "SanDisk Ultra 32 ГБ на Prom",
    "alt_url": "https://prom.ua/Karta-32.html",
    "alt_total": 2206,
    "status": "checked",
-   "note": "Ціни на пам'ять у 2026 сильно зросли; Kingston Industrial SDCIT2/32GB ~5300 грн/шт Ціни на пам'ять у 2026 справді високі: навіть SanDisk Ultra 32 ГБ на Prom коштує ≈ 1 100 грн."
+   "note": "SanDisk High Endurance 32GB на Rozetka від 1 399 грн/шт (замість 2 196 грн на Prom); бюджетний SanDisk Ultra 32GB ~850–999 грн дасть ще −800…1 000 грн",
+   "in_cart": false
   },
   {
    "group": "main_off",
@@ -2535,17 +2632,18 @@
    "mpn": "",
    "package": "",
    "kit_qty": 1,
-   "unit": "уп",
-   "buy_qty": 1,
-   "shop": "AliExpress",
-   "unit_price": 290,
-   "url": "https://www.aliexpress.com/w/wholesale-ferrule-kit-0.5-1.0.html",
-   "shipping": "так (AliExpress Choice, кошик від ~10 USD)",
+   "unit": "шт",
+   "buy_qty": 46,
+   "shop": "Radiomag (rcscomponents.kiev.ua)",
+   "unit_price": 1.32,
+   "url": "https://www.rcscomponents.kiev.ua/product/kabelnyi-nakonechnyk-pereriz-0-75mm-kv-dovzhyna-10mm-tul-ri-00710_41707.html",
+   "shipping": "ні (Нова Пошта за тарифом, ~80–100 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=набір%20наконечників%20НШВИ",
    "alt_total": 300,
-   "status": "estimate",
-   "note": "Набір ~800 шт"
+   "status": "checked",
+   "note": "Наконечник 0,75 мм² 10 мм TUL-RI-00710 Ninigi (код 41707, уже в кошику Radiomag), 46 шт × 1,10 без ПДВ; ціна з ПДВ 20%",
+   "in_cart": true
   },
   {
    "group": "main_off",
@@ -2557,14 +2655,15 @@
    "unit": "уп",
    "buy_qty": 1,
    "shop": "AliExpress",
-   "unit_price": 245,
-   "url": "https://www.aliexpress.com/w/wholesale-m3-standoff-kit.html",
-   "shipping": "так (AliExpress Choice, кошик від ~10 USD)",
+   "unit_price": 156.19,
+   "url": "https://www.aliexpress.com/item/1005009421830125.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom.ua",
    "alt_url": "https://prom.ua/ua/search?search_term=набір%20стійок%20M3",
    "alt_total": 250,
-   "status": "estimate",
-   "note": "Один набір покриває 8 комплектів із запасом"
+   "status": "checked",
+   "note": "AliExpress Choice (у кошику): набір нейлонових стійок і гвинтів M3, 180 шт = 156,19 грн — покриває всі 3 плати (#106 і #114)",
+   "in_cart": true
   },
   {
    "group": "main_off",
@@ -2614,14 +2713,14 @@
    "unit": "шт",
    "buy_qty": 1,
    "shop": "AliExpress",
-   "unit_price": 543.0,
-   "url": "https://www.aliexpress.com/item/1005005995931721.html",
-   "shipping": "так (AliExpress Choice, замовлення від ~$10 разом з антенами)",
-   "alt_shop": "Prom (5volt), MSP3526 з сенсором, той самий розмір",
-   "alt_url": "https://prom.ua/ua/p2146497180-displej-ips-480h320.html",
-   "alt_total": 1345,
-   "status": "estimate",
-   "note": "Ціну Ali не вдалося прочитати, оцінка ~$12; курс НБУ 45.25 грн/$ (18.12.2026). Без сенсора в Україні IPS ST7796 не знайдено"
+   "unit_price": 980.79,
+   "url": "https://www.aliexpress.com/item/1005013228285851.html",
+   "shipping": "ні (AliExpress Choice, безкоштовна доставка)",
+   "alt_shop": "AliExpress TFT ST7796S (не IPS), 507,09 грн",
+   "alt_url": "https://www.aliexpress.com/item/1005007561214068.html",
+   "alt_total": 507.09,
+   "status": "checked",
+   "note": "IPS ST7796 без сенсора, Choice 980,79 грн. Дешевший TFT ST7796S 507,09 грн має гірші кути огляду. Курс 45.25"
   },
   {
    "group": "cab_off",
@@ -2633,14 +2732,14 @@
    "unit": "шт",
    "buy_qty": 1,
    "shop": "AliExpress",
-   "unit_price": 67.88,
-   "url": "https://www.aliexpress.com/item/1005003388781679.html",
-   "shipping": "так (AliExpress Choice, замовлення від ~$10 разом з антенами)",
+   "unit_price": 83.61,
+   "url": "https://www.aliexpress.com/item/1005004901805658.html",
+   "shipping": "ні (AliExpress Choice, безкоштовна доставка)",
    "alt_shop": "Prom",
    "alt_url": "https://prom.ua/ua/p3202541771-antenna-2g3g4g-lte.html",
    "alt_total": 212,
-   "status": "estimate",
-   "note": "Оцінка ~$1.5; курс 45.25. На Prom перевірено 212 грн"
+   "status": "checked",
+   "note": "Антена LTE FPC з U.FL, Choice 83,61 грн. На Prom 212 грн"
   },
   {
    "group": "cab_off",
@@ -2652,14 +2751,14 @@
    "unit": "шт",
    "buy_qty": 1,
    "shop": "AliExpress",
-   "unit_price": 135.75,
+   "unit_price": 234.39,
    "url": "https://www.aliexpress.com/item/1005004477967641.html",
-   "shipping": "так (AliExpress Choice, замовлення від ~$10 разом з антенами)",
-   "alt_shop": "Prom",
-   "alt_url": "https://prom.ua/ua/p3242338348-antenna-gnss-aktivnaya.html",
-   "alt_total": 604,
-   "status": "estimate",
-   "note": "Оцінка ~$3; курс 45.25. На Prom перевірено 604 грн"
+   "shipping": "ні (AliExpress Choice, безкоштовна доставка)",
+   "alt_shop": "AliExpress лише GPS, 103,49 грн",
+   "alt_url": "https://www.aliexpress.com/item/32661973474.html",
+   "alt_total": 103.49,
+   "status": "checked",
+   "note": "GPS + GLONASS + BeiDou, Choice 234,39 грн; лише GPS коштує 103,49 грн. На Prom 604 грн"
   },
   {
    "group": "cab_off",
@@ -2671,14 +2770,14 @@
    "unit": "шт",
    "buy_qty": 1,
    "shop": "Prom · різні продавці",
-   "unit_price": 518,
-   "url": "https://prom.ua/ua/m-4914203066723821648-avtomobilnoe-zaryadnoe-ustrojstvo.html",
+   "unit_price": 315.0,
+   "url": "https://prom.ua/ua/m6658618205249577286-avtomobilnoe-zaryadnoe-ustrojstvo.html",
    "shipping": "залежить від продавця; безкоштовно з Prom Smart / часто від 1000 грн",
    "alt_shop": "Prom (Brevia 48W)",
    "alt_url": "https://prom.ua/ua/m6658618205249577286-avtomobilnoe-zaryadnoe-ustrojstvo.html",
    "alt_total": 315,
    "status": "checked",
-   "note": "Перевірити підтримку 24 В у вантажівці перед покупкою"
+   "note": "Brevia 48W (перевірити підтримку 24 В у вантажівці); економія −203 грн"
   },
   {
    "group": "cab_off",
@@ -2689,15 +2788,16 @@
    "kit_qty": 1,
    "unit": "шт",
    "buy_qty": 1,
-   "shop": "Prom · різні продавці",
-   "unit_price": 330,
-   "url": "https://prom.ua/ua/p3011073555-kabel-essager-usb.html",
-   "shipping": "залежить від продавця; безкоштовно з Prom Smart / часто від 1000 грн",
+   "shop": "AliExpress",
+   "unit_price": 126.09,
+   "url": "https://www.aliexpress.com/item/1005012851521109.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom (60W кутовий)",
    "alt_url": "https://prom.ua/ua/p2866360699-kabel-usb-usb.html",
    "alt_total": 425,
    "status": "checked",
-   "note": ""
+   "note": "AliExpress Choice (у кошику): LAIHONEN 90° USB-C – USB-C 60W 1 м = 126,09 грн (замість 330 грн на Prom)",
+   "in_cart": true
   },
   {
    "group": "cab_off",
@@ -2707,16 +2807,18 @@
    "package": "",
    "kit_qty": 1,
    "unit": "набір",
-   "buy_qty": 1,
-   "shop": "Prom · різні продавці",
-   "unit_price": 280,
-   "url": "https://prom.ua/ua/p3072670061-nabir-nejlonovih-stijok.html",
-   "shipping": "залежить від продавця; безкоштовно з Prom Smart / часто від 1000 грн",
+   "buy_qty": 0,
+   "shop": "AliExpress",
+   "unit_price": 0,
+   "url": "https://www.aliexpress.com/item/1005009421830125.html",
+   "shipping": "так (Choice, безкоштовна від 200 грн)",
    "alt_shop": "Prom (ZFhong 200 шт)",
    "alt_url": "https://prom.ua/ua/p3294623909-nabor-nejlonovyh-stoek.html",
    "alt_total": 356,
    "status": "checked",
-   "note": "M2.5 на Prom не знайдено; перевірити діаметр отворів на платі"
+   "note": "покривається одним набором нейлонових стійок M3 (#106, 156,19 грн)",
+   "total_override": 0,
+   "in_cart": true
   },
   {
    "group": "cab_off",
@@ -2861,14 +2963,14 @@
    "unit": "шт",
    "buy_qty": 1,
    "shop": "Prom · різні продавці",
-   "unit_price": 329,
-   "url": "https://prom.ua/ua/p3087441912-payalnaya-pasta-mechanic.html",
+   "unit_price": 229.0,
+   "url": "https://prom.ua/ua/p3087411858-payalnaya-pasta-mechanic.html",
    "shipping": "залежить від продавця; безкоштовно з Prom Smart / часто від 1000 грн",
    "alt_shop": "Prom (Mechanic XGSP30 20 г)",
    "alt_url": "https://prom.ua/ua/p3087411858-payalnaya-pasta-mechanic.html",
    "alt_total": 229,
    "status": "checked",
-   "note": "Тип порошку (T3/T4) не вказано; для 0402/QFN краще T4 — уточнити в продавця"
+   "note": "Mechanic XGSP30 20 г (уточнити фракцію T3/T4 для 0402/QFN)"
   },
   {
    "group": "consumables",
@@ -2950,13 +3052,15 @@
  ],
  "shops": {
   "Radiomag (rcscomponents.kiev.ua)": "Ціни на сайті без ПДВ — у таблиці +20 %. Мін. ≈ 60 грн на позицію. Нова Пошта за тарифом (≈ 80–100 грн), лише передоплата. Безкоштовної доставки немає.",
-  "AliExpress": "Одне замовлення в кошику Choice: безкоштовна доставка від ≈ $10 (≈ 450 грн). Ціни з пошукової видачі, у кошику перевірити SKU.",
+  "AliExpress": "Choice — безкоштовна доставка від 200 грн; модулі ESP32 (#67–#68) мають спільну доставку ~140 грн у Circle World.",
   "JLCPCB": "Плати й трафарети; доставка Global Standard Direct Line ≈ $18, 2–3 тижні. Ціну підтвердити у quote з Gerber.",
   "Prom · різні продавці": "Кожен продавець відправляє окремо. Нова Пошта за тарифом, безкоштовно — лише в продавців з умовою «від N грн» або з Prom Smart.",
-  "Prom · ЗНАКОМО": "Один продавець на 4 позиції — одне відправлення."
+  "Prom · ЗНАКОМО": "Один продавець на 4 позиції — одне відправлення.",
+  "Rozetka": "Точка видачі Rozetka безкоштовно або Нова Пошта за тарифом.",
+  "LCSC": "Ціни з lcsc.com 20.12.2026, $ × курс. Доставка рахується в кошику LCSC. TS-1187A — мін. 20 шт."
  },
  "group_notes": {
-  "smd": "Резистори, конденсатори, ферити, діоди, транзистори, LED. Основний магазин — Radiomag (38 з 55 позицій), решта — одним замовленням на AliExpress.",
+  "smd": "Резистори, конденсатори, ферити, діоди, транзистори, LED. 23 позиції — Radiomag (конденсатори, BAV199, SS14, MMBT3904, 10M, 162k, ферит 600R/1A), 31 позиція — AliExpress Choice (книга резисторів 0603 1%, набір LED та відсутні SMD).",
   "ic": "ESP32-S3 ×3, модем A7670E, перетворювачі, АЦП, ОП, захист USB, силові дроселі.",
   "conn": "Клемники з вилками, USB-C, слоти microSD і SIM, U.FL, кнопки, енкодер, базер, запобіжник, електроліти.",
   "main_off": "Датчики детонації й термопари на 8 коліс, кабелі, гофра, гермовводи, антени 2,4 ГГц, microSD, живлення.",

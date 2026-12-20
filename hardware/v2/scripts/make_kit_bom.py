@@ -40,6 +40,7 @@ BOARDS = {"main": ("main_module_v2", 2), "cab": ("cab_screen_v2", 1)}
 # Кольори: теракотовий #C84B1D лише в рядку з назвою, далі чорно-біле.
 C_MAIN = "C84B1D"
 C_HEAD, C_GROUP, C_SUB, C_ZEBRA, C_TOTAL = "D9D9D9", "FFFFFF", "F2F2F2", "F7F7F7", "D9D9D9"
+C_CART = "C6E0B4"
 WHITE = "FFFFFF"
 
 F_TITLE = Font(name="Arial", size=16, bold=True, color=WHITE)
@@ -188,11 +189,14 @@ def write_line(ws, row, n, r, zebra, linked=False):
     vals = [n, r["item"], r.get("spec", ""), r.get("mpn", ""), r.get("package", ""), r.get("refs", ""),
             r.get("main_qty") or None, r.get("cab_qty") or None, r.get("kit_qty"), unit, r.get("buy_qty"),
             r.get("shop", ""), r.get("unit_price"), None, r.get("shipping", ""), None,
-            alt_text(r), "перевірено" if r.get("status") == "checked" else "оцінка", r.get("note", ""), None]
+            alt_text(r), "перевірено" if r.get("status") == "checked" else "оцінка", r.get("note", ""),
+            r.get("bought") if (not linked and r.get("bought")) else None]
     for i, v in enumerate(vals, 1):
         c = ws.cell(row, i, v)
         c.font, c.border, c.alignment = F_BODY, BORDER, WRAP
         c.fill = fill(C_ZEBRA if zebra else WHITE)
+    if r.get("in_cart"):
+        ws.cell(row, 2).fill = fill(C_CART)
     for name in ("№", "На осн. модуль", "На кабінний", "На комплект", "Од.", "Купити", "✓"):
         ws[f"{COL[name]}{row}"].alignment = CENTER
     ws[f"{COL['На комплект']}{row}"].font = F_BOLD
@@ -361,6 +365,8 @@ def sheet_shops(wb, data, rows):
                 c = ws.cell(row, j, v)
                 c.font, c.border, c.alignment = F_BODY, BORDER, WRAP
                 c.fill = fill(C_ZEBRA if i % 2 else WHITE)
+            if r.get("in_cart"):
+                ws.cell(row, 2).fill = fill(C_CART)
             for j in (1, 4, 5, 10):
                 ws.cell(row, j).alignment = CENTER
             ws.cell(row, 6).number_format = MONEY2
