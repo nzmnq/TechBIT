@@ -48,6 +48,15 @@ fp-lib-table~
 *.net
 *-save.*
 
+# Microsoft Office lock files (contain the user name)
+~$*
+
+# Internal notes: customers, interviews, coursework (this repository is public)
+.plans/kursova-*
+.plans/techbit-context.md
+.plans/custdev-*
+.plans/marketing-lecture-*
+
 # Python
 __pycache__/
 *.py[cod]
