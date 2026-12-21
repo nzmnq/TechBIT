@@ -1,0 +1,14 @@
+{
+  "devices": {
+    "CAB_A1B2C3": {
+      "key": "replace-with-32-byte-random-hex-from-nvs",
+      "fleet": "Львів-Транс",
+      "label": "DAF XF 105 · ВС 4821 КА"
+    },
+    "CAB_D4E5F6": {
+      "key": "replace-with-another-unique-device-key",
+      "fleet": "Львів-Транс",
+      "label": "MAN TGX 18.480 · ВС 9012 ЕХ"
+    }
+  }
+}
