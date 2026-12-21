@@ -241,6 +241,97 @@ class DriveLoggerTest(unittest.TestCase):
         with open(os.path.join(out, name, "wheels.csv"), newline="", encoding="utf-8") as f:
             self.assertEqual(len(list(csv.DictReader(f))), 6)
 
+    def test_records_main_module_v2_four_wheels_and_alarms(self):
+        h = self.h
+        pkt1 = json.dumps({
+            "type": "techbit_main_v2", "n": 1, "boot": 12, "tMs": 5000, "fw": "2.4.0-mvp",
+            "deviceId": "M2_112233", "role": "trailer", "asset": "TL_042",
+            "axleTotal": 3, "ax1": 1, "ax2": 3, "severity": "GREEN", "wheelCode": "OK",
+            "axles": [
+                {"slot": 3, "tL": 41.2, "tR": 42.0, "vL": 1.1, "vR": 1.2,
+                 "kL": 3.0, "kR": 3.1, "hfL": 0.22, "hfR": 0.24, "zL": 0.4, "zR": 0.5,
+                 "flags": 3, "reason": "NORMAL"},
+                {"slot": 5, "tL": 43.0, "tR": 43.5, "vL": 1.0, "vR": 1.1,
+                 "kL": 2.9, "kR": 3.0, "hfL": 0.20, "hfR": 0.21, "zL": 0.2, "zR": 0.3,
+                 "flags": 3, "reason": "NORMAL"},
+            ],
+        })
+        pkt2 = json.dumps({
+            "type": "techbit_main_v2", "n": 2, "boot": 12, "tMs": 6000, "fw": "2.4.0-mvp",
+            "deviceId": "M2_112233", "role": "trailer", "asset": "TL_042",
+            "axleTotal": 3, "ax1": 1, "ax2": 3, "severity": "RED", "wheelCode": "P3-L",
+            "axles": [
+                {"slot": 3, "tL": 41.2, "tR": 42.0, "vL": 1.1, "vR": 1.2,
+                 "kL": 3.0, "kR": 3.1, "hfL": 0.22, "hfR": 0.24, "zL": 0.4, "zR": 0.5,
+                 "flags": 3, "reason": "NORMAL"},
+                {"slot": 5, "tL": 104.5, "tR": 44.0, "vL": 7.1, "vR": 1.1,
+                 "kL": 6.4, "kR": 3.0, "hfL": 0.85, "hfR": 0.21, "zL": 8.2, "zR": 0.3,
+                 "flags": 3, "reason": "TEMP_CRITICAL_BRAKE"},
+            ],
+        })
+        h.feed(pkt1)
+        h.advance(1.0)
+        h.feed(pkt2)
+        h.advance(1.0)
+        h.logger.close()
+
+        name = h.sessions()[0]
+        self.assertTrue(name.endswith("_boot0012"))
+        rows = h.read_csv(name)
+        self.assertEqual(len(rows), 8)  # 4 wheels x 2 seconds
+        self.assertEqual({r["wheel"] for r in rows}, {"P1-L", "P1-R", "P3-L", "P3-R"})
+        self.assertEqual(rows[6]["wheel"], "P3-L")
+        self.assertEqual(rows[6]["temp_c"], "104.5")
+        self.assertEqual(rows[6]["severity"], "RED")
+        self.assertEqual(h.sounds.played, [("alarm", 2)])
+        self.assertTrue(any(c.startswith("time ") for c in h.sent))
+
+    def test_records_direct_c3_node_single_and_dual_sensor(self):
+        h = self.h
+        single = json.dumps({
+            "type": "techbit_c3_node", "mcu": "ESP32-C3", "nodeId": "C3_9FA080", "slot": 1,
+            "logMode": "fft", "sampleRateHz": 10000, "tsMs": 12000,
+            "left": {"rmsMv": 24.5, "rmsMmS": 1.10, "peakMmS": 3.1, "crest": 2.8,
+                     "kurtosis": 3.2, "hfEnergy": 0.64, "bandLow": 0.25, "tonality": 2.1,
+                     "dcOffsetMv": 1650.0, "fDomHz": 220, "clip": False, "tempC": 0.0, "rh": 0.0, "shtOk": False},
+            "right": {"rmsMv": 24.5, "rmsMmS": 1.10, "peakMmS": 3.1, "crest": 2.8,
+                      "kurtosis": 3.2, "hfEnergy": 0.64, "bandLow": 0.25, "tonality": 2.1,
+                      "dcOffsetMv": 1650.0, "fDomHz": 220, "clip": False, "tempC": 0.0, "rh": 0.0, "shtOk": False},
+        })
+        h.feed(single)
+        h.advance(1.0)
+        h.logger.close()
+
+        self.assertEqual(len(h.sessions()), 1)
+        name = h.sessions()[0]
+        self.assertTrue(name.endswith("_bootUNK"))
+        rows = h.read_csv(name)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["wheel"], "T1-L")
+        self.assertEqual(rows[0]["vib_rms"], "1.1")
+        self.assertEqual(rows[0]["kurtosis"], "3.2")
+        self.assertEqual(h.read_session(name)["device"]["nodeId"], "C3_9FA080")
+
+    def test_windows_port_lookup_and_busy_error_detection(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        fake_port = SimpleNamespace(device="COM5", vid=dl.ESPRESSIF_VID)
+        fake_other = SimpleNamespace(device="COM3", vid=0x1234)
+        fake_lp = SimpleNamespace(comports=lambda: [fake_other, fake_port])
+
+        with mock.patch.object(dl, "IS_WINDOWS", True), \
+             mock.patch.dict("sys.modules", {"serial": mock.MagicMock(), "serial.tools": mock.MagicMock(list_ports=fake_lp), "serial.tools.list_ports": fake_lp}):
+            self.assertEqual(dl.find_port(), "COM5")
+            self.assertEqual(dl.find_port(explicit="com5"), "COM5")
+            self.assertIsNone(dl.find_port(explicit="COM9"))
+            self.assertTrue(dl.port_is_present("com5"))
+            self.assertFalse(dl.port_is_present("COM9"))
+
+        self.assertTrue(dl._is_busy_port_error(PermissionError("could not open port 'COM5': PermissionError(13, 'Access is denied.')")))
+        self.assertTrue(dl._is_busy_port_error(OSError("Resource temporarily unavailable / lock")))
+        self.assertFalse(dl._is_busy_port_error(OSError("FileNotFoundError")))
+
 
 if __name__ == "__main__":
     unittest.main()

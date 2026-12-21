@@ -22,12 +22,17 @@ import csv
 import glob
 import json
 import os
+import queue
 import select
 import shutil
+import string
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
+
+IS_WINDOWS = sys.platform == "win32"
 
 ESPRESSIF_VID = 0x303A
 BAUD = 115200
@@ -37,6 +42,7 @@ FAIL_REPEAT_S = 30.0       # Repeat the failure sound while the problem lasts
 BOOT_WAIT_S = 8.0          # Max time to wait for the boot id before opening an "unknown boot" session
 FSYNC_EVERY_S = 5.0
 TIME_RETRY_S = 3.0
+WIN_PORT_CHECK_S = 2.0     # Re-check Windows COM port presence when idle to catch silent unplugs
 
 FLAG_RIGHT_OK = 1 << 1
 FLAG_RIGHT_OPEN = 1 << 5
@@ -120,8 +126,92 @@ def wheel_rows(axle, t_laptop, severity, alarm_wheel):
     return rows
 
 
+def main_v2_rows(obj, t_laptop):
+    """CSV rows for one techbit_main_v2 JSON line (2 axles x L/R = up to 4 wheels)."""
+    device_id = obj.get("deviceId", "M2_000000")
+    severity = obj.get("severity", "GREEN")
+    alarm_wheel = obj.get("wheelCode", "OK")
+    axles = obj.get("axles") or []
+    rows = []
+    for idx, ax in enumerate(axles):
+        if not isinstance(ax, dict):
+            continue
+        slot = int(ax.get("slot", 0))
+        code = SLOT_CODES.get(slot, "U")
+        flags = int(ax.get("flags", 0))
+        reason = ax.get("reason", "NORMAL")
+        node_tag = "%s_A%d" % (device_id, idx + 1)
+        for letter, sfx in (("L", "L"), ("R", "R")):
+            rows.append({
+                "t_laptop": t_laptop,
+                "t_device_ms": obj.get("tMs"),
+                "boot": obj.get("boot"),
+                "n": obj.get("n"),
+                "node_id": node_tag,
+                "slot": slot,
+                "wheel": "%s-%s" % (code, letter),
+                "side": "B",
+                "paired": False,
+                "online": True,
+                "flags": flags,
+                "temp_c": ax.get("t" + sfx),
+                "vib_rms": ax.get("v" + sfx),
+                "kurtosis": ax.get("k" + sfx),
+                "hf_energy": ax.get("hf" + sfx),
+                "z_score": ax.get("z" + sfx),
+                "reason": reason,
+                "severity": severity,
+                "alarm_wheel": alarm_wheel,
+            })
+    return rows
+
+
+def c3_node_rows(obj, t_laptop):
+    """CSV rows for a direct techbit_c3_node USB JSON line (single or dual piezo)."""
+    node_id = obj.get("nodeId", "C3_000000")
+    slot = int(obj.get("slot", 0))
+    code = SLOT_CODES.get(slot, "U")
+    left = obj.get("left")
+    right = obj.get("right")
+    if not isinstance(left, dict):
+        return []
+
+    # Single-piezo C3 nodes mirror `left` into `right`; emit 1 row unless right differs.
+    channels = [("L", left)]
+    if isinstance(right, dict):
+        mirror_keys = ("rmsMmS", "peakMmS", "dcOffsetMv", "fDomHz", "kurtosis", "tempC")
+        if any(right.get(k) != left.get(k) for k in mirror_keys):
+            channels.append(("R", right))
+
+    rows = []
+    for letter, ch in channels:
+        rows.append({
+            "t_laptop": t_laptop,
+            "t_device_ms": obj.get("tsMs"),
+            "node_id": node_id,
+            "slot": slot,
+            "wheel": "%s-%s" % (code, letter),
+            "side": "L" if len(channels) == 1 else "B",
+            "paired": False,
+            "online": True,
+            "temp_c": ch.get("tempC"),
+            "vib_rms": ch.get("rmsMmS"),
+            "vib_peak": ch.get("peakMmS"),
+            "crest": ch.get("crest"),
+            "dom_freq_hz": ch.get("fDomHz"),
+            "kurtosis": ch.get("kurtosis"),
+            "hf_energy": ch.get("hfEnergy"),
+            "tonality": ch.get("tonality"),
+            "band_low": ch.get("bandLow"),
+            "reason": "DIRECT_NODE",
+            "severity": "GREEN",
+            "alarm_wheel": "OK",
+        })
+    return rows
+
+
 class Sounds:
-    """Three distinct signals. Uses macOS system sounds; falls back to the terminal bell elsewhere."""
+    """Three distinct signals: macOS afplay, Windows winsound.Beep, or terminal bell fallback."""
 
     FILES = {
         "fail": "/System/Library/Sounds/Basso.aiff",
@@ -129,10 +219,38 @@ class Sounds:
         "alarm": "/System/Library/Sounds/Sosumi.aiff",
     }
 
+    WIN_TONES = {
+        "fail": [(350, 320)],
+        "recover": [(780, 120), (1040, 180)],
+        "alarm": [(1200, 180)],
+    }
+
     def __init__(self, enabled=True):
         self.enabled = enabled
         self.played = []            # History, used by tests
-        self.afplay = shutil.which("afplay") if enabled else None
+        self.afplay = shutil.which("afplay") if (enabled and not IS_WINDOWS) else None
+        self._winsound = None
+        if enabled and IS_WINDOWS:
+            try:
+                import winsound
+                self._winsound = winsound
+            except ImportError:
+                self._winsound = None
+
+    def _play_windows(self, kind, times):
+        tones = self.WIN_TONES.get(kind, [(800, 150)])
+        try:
+            for rep in range(times):
+                for freq, dur in tones:
+                    self._winsound.Beep(freq, dur)
+                if rep + 1 < times:
+                    time.sleep(0.12)
+        except Exception:
+            try:
+                sys.stdout.write("\a" * times)
+                sys.stdout.flush()
+            except Exception:
+                pass
 
     def play(self, kind, times=1):
         self.played.append((kind, times))
@@ -142,6 +260,8 @@ class Sounds:
         if self.afplay and path and os.path.exists(path):
             cmd = " ; ".join(["%s %s" % (self.afplay, path)] * times)
             subprocess.Popen(cmd, shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif self._winsound is not None:
+            threading.Thread(target=self._play_windows, args=(kind, times), daemon=True).start()
         else:
             sys.stdout.write("\a" * times)
             sys.stdout.flush()
@@ -209,9 +329,27 @@ class Session:
             self.last_n = n
 
     def note_master(self, obj):
-        for key in ("deviceId", "fw", "vehicleClass", "tractorId"):
+        for key in ("deviceId", "fw", "vehicleClass", "tractorId", "role", "asset", "nodeId", "mcu"):
             if key in obj:
                 self.device[key] = obj[key]
+
+    def note_rows(self, rows, node_id, slot=None, side=None, single_sensor=None):
+        st = self.nodes.setdefault(node_id, {
+            "slot": None, "side": None, "seconds": 0, "seconds_online": 0,
+            "can_rx": 0, "can_lost": 0, "resyncs": 0, "single_sensor": None,
+        })
+        if slot is not None:
+            st["slot"] = slot
+        if side is not None:
+            st["side"] = side
+        if single_sensor is not None:
+            st["single_sensor"] = single_sensor
+        st["seconds"] += 1
+        st["seconds_online"] += 1
+        for row in rows:
+            self.csv.writerow(row)
+        if rows:
+            self.csv_file.flush()
 
     def note_axle(self, axle, t_iso, severity, alarm_wheel):
         node_id = axle.get("id", "?")
@@ -331,8 +469,12 @@ class DriveLogger:
             if not self.pending:
                 self.pending_since = mono
             self.pending.append((t_iso, wall, line))
+            kind = obj.get("type") if isinstance(obj, dict) else None
             if isinstance(boot, int):
                 self._open_session(boot)
+            elif kind == "techbit_c3_node":
+                # Direct C3 node stream carries no `boot` counter: open recording immediately
+                self._open_session(None)
             elif mono - self.pending_since >= BOOT_WAIT_S or len(self.pending) > 400:
                 self._open_session(None)
             return
@@ -373,6 +515,33 @@ class DriveLogger:
             s.note_master(obj)
             self._on_severity(obj.get("severity", "GREEN"), obj.get("wheelCode", "OK"), t_iso)
             self._sync_time(obj, mono)
+        elif kind == "techbit_main_v2":
+            s.note_master(obj)
+            self._on_severity(obj.get("severity", "GREEN"), obj.get("wheelCode", "OK"), t_iso)
+            rows = main_v2_rows(obj, t_iso)
+            dev_id = obj.get("deviceId", "M2_000000")
+            s.note_rows(rows, dev_id, slot=obj.get("ax1"), side="B", single_sensor=False)
+            self.nodes_online[dev_id] = True
+            self.nodes_seen_online.add(dev_id)
+            if self.time_tries == 0:
+                self.time_tries = 1
+                self.time_sent_at = mono
+                self.send("time %d" % int(time.time()))
+            if not self.status_requested:
+                self.status_requested = True
+                self.send("status")
+        elif kind == "techbit_c3_node":
+            s.note_master(obj)
+            rows = c3_node_rows(obj, t_iso)
+            node_id = obj.get("nodeId", "C3_000000")
+            s.note_rows(rows, node_id, slot=obj.get("slot"),
+                        side="L" if len(rows) == 1 else "B",
+                        single_sensor=(len(rows) == 1))
+            self.nodes_online[node_id] = True
+            self.nodes_seen_online.add(node_id)
+            if not self.status_requested:
+                self.status_requested = True
+                self.send("status")
         elif kind == "techbit_axle":
             s.note_axle(obj, t_iso, self.severity, self.alarm_wheel)
             self._on_node_state(obj)
@@ -497,16 +666,156 @@ class DriveLogger:
 
 
 # ------------------------------------------------------------------------------------------------
-# Serial port
+# Serial port & cross-platform helpers (macOS / Linux / Windows)
 # ------------------------------------------------------------------------------------------------
+def enable_windows_console():
+    """Enable ANSI escape sequences (\\033[K) and UTF-8 output on Windows 10/11 consoles."""
+    if not IS_WINDOWS:
+        return
+    try:
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        if hasattr(sys.stderr, "reconfigure"):
+            sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
+        mode = ctypes.c_ulong()
+        if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            kernel32.SetConsoleMode(handle, mode.value | 0x0004)  # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+    except Exception:
+        pass
+
+
+class KeepAwake:
+    """Prevents laptop sleep while recording: macOS caffeinate, Windows SetThreadExecutionState."""
+
+    ES_CONTINUOUS = 0x80000000
+    ES_SYSTEM_REQUIRED = 0x00000001
+    ES_DISPLAY_REQUIRED = 0x00000002
+
+    def __init__(self):
+        self._proc = None
+        self._win_active = False
+
+    def start(self):
+        if IS_WINDOWS:
+            try:
+                import ctypes
+                flags = self.ES_CONTINUOUS | self.ES_SYSTEM_REQUIRED | self.ES_DISPLAY_REQUIRED
+                if ctypes.windll.kernel32.SetThreadExecutionState(flags):
+                    self._win_active = True
+                    return True
+            except Exception:
+                return False
+            return False
+        if shutil.which("caffeinate"):
+            self._proc = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+            return True
+        return False
+
+    def stop(self):
+        if self._proc is not None:
+            try:
+                self._proc.terminate()
+            except Exception:
+                pass
+            self._proc = None
+        if self._win_active:
+            try:
+                import ctypes
+                ctypes.windll.kernel32.SetThreadExecutionState(self.ES_CONTINUOUS)
+            except Exception:
+                pass
+            self._win_active = False
+
+
+class StdinReader:
+    """Non-blocking line reader for terminal commands that works on Windows, macOS, and Linux."""
+
+    def __init__(self):
+        self._q = queue.Queue()
+        self._open = sys.stdin is not None and not sys.stdin.closed
+        self._thread = None
+        if self._open and IS_WINDOWS:
+            # Windows `select.select` only works on sockets, never on stdin -> use daemon thread
+            self._thread = threading.Thread(target=self._win_loop, daemon=True)
+            self._thread.start()
+
+    def _win_loop(self):
+        try:
+            while True:
+                line = sys.stdin.readline()
+                if line == "":
+                    self._q.put(None)
+                    return
+                self._q.put(line)
+        except Exception:
+            self._q.put(None)
+
+    def poll_line(self):
+        if not self._open:
+            return None
+        if IS_WINDOWS:
+            try:
+                item = self._q.get_nowait()
+            except queue.Empty:
+                return None
+            if item is None:
+                self._open = False
+                return None
+            return item.strip() or None
+        try:
+            ready, _, _ = select.select([sys.stdin], [], [], 0)
+        except (ValueError, OSError):
+            self._open = False
+            return None
+        if not ready:
+            return None
+        text = sys.stdin.readline()
+        if text == "":
+            self._open = False
+            return None
+        return text.strip() or None
+
+
+def list_espressif_ports(skip=()):
+    from serial.tools import list_ports
+    skip_norm = {p.upper() if IS_WINDOWS else p for p in skip}
+    found = []
+    for info in list_ports.comports():
+        dev = info.device
+        key = dev.upper() if IS_WINDOWS else dev
+        if info.vid == ESPRESSIF_VID and key not in skip_norm:
+            found.append(dev)
+    return found
+
+
+def port_is_present(port):
+    if not port:
+        return False
+    if not IS_WINDOWS:
+        return os.path.exists(port)
+    from serial.tools import list_ports
+    target = port.upper()
+    return any(info.device.upper() == target for info in list_ports.comports())
+
+
 def find_port(explicit=None, skip=()):
     if explicit:
+        if IS_WINDOWS:
+            from serial.tools import list_ports
+            target = explicit.upper()
+            for info in list_ports.comports():
+                if info.device.upper() == target:
+                    return info.device
+            return None
         return explicit if os.path.exists(explicit) else None
-    from serial.tools import list_ports
-    for info in list_ports.comports():
-        if info.vid == ESPRESSIF_VID and info.device not in skip:
-            return info.device
-    return None
+    ports = list_espressif_ports(skip=skip)
+    return ports[0] if ports else None
 
 
 def open_port(port):
@@ -514,7 +823,7 @@ def open_port(port):
 
     The chip's USB-Serial/JTAG resets it when the host shows DTR low together with RTS high.
     The OS raises both lines on open; leaving them raised (pyserial's default) causes no such
-    state. Clearing HUPCL stops the OS from dropping the lines one after the other on close.
+    state. Clearing HUPCL stops POSIX from dropping the lines one after the other on close.
     """
     import serial
     ser = serial.Serial()
@@ -525,16 +834,18 @@ def open_port(port):
     ser.dtr = True
     ser.rts = True
     # Two programs reading one port steal bytes from each other and both recordings are ruined.
-    # With the lock a second logger (or a serial monitor) fails to open instead.
-    ser.exclusive = True
+    # Windows COM ports are exclusive by default; POSIX requires `exclusive=True`.
+    if not IS_WINDOWS:
+        ser.exclusive = True
     ser.open()
-    try:
-        import termios
-        attrs = termios.tcgetattr(ser.fd)
-        attrs[2] &= ~termios.HUPCL
-        termios.tcsetattr(ser.fd, termios.TCSANOW, attrs)
-    except Exception:
-        pass
+    if not IS_WINDOWS:
+        try:
+            import termios
+            attrs = termios.tcgetattr(ser.fd)
+            attrs[2] &= ~termios.HUPCL
+            termios.tcsetattr(ser.fd, termios.TCSANOW, attrs)
+        except Exception:
+            pass
     return ser
 
 
@@ -542,16 +853,35 @@ def default_share_dir():
     env = os.environ.get("TECHBIT_SHARE_DIR")
     if env:
         return os.path.expanduser(env)
-    # Google Drive for desktop: ~/Library/CloudStorage/GoogleDrive-<account>/<My Drive, localised>
+    # macOS Google Drive for Desktop: ~/Library/CloudStorage/GoogleDrive-<account>/<My Drive>
     for root in sorted(glob.glob(os.path.expanduser("~/Library/CloudStorage/GoogleDrive-*"))):
         for name in ("My Drive", "Мій диск", "Мой диск"):
             candidate = os.path.join(root, name)
             if os.path.isdir(candidate):
                 return os.path.join(candidate, "TechBIT-drives")
+    # Windows Google Drive for Desktop: virtual drive (e.g. G:\My Drive) or ~/Google Drive
+    if IS_WINDOWS:
+        for letter in string.ascii_uppercase[3:]:  # D: .. Z:
+            drive_root = "%s:\\" % letter
+            if not os.path.isdir(drive_root):
+                continue
+            for name in ("My Drive", "Мій диск", "Мой диск"):
+                candidate = os.path.join(drive_root, name)
+                if os.path.isdir(candidate):
+                    return os.path.join(candidate, "TechBIT-drives")
+        home_gd = os.path.expanduser("~/Google Drive")
+        if os.path.isdir(home_gd):
+            return os.path.join(home_gd, "TechBIT-drives")
     return None
 
 
+def _is_busy_port_error(exc):
+    msg = str(exc).lower()
+    return any(tok in msg for tok in ("lock", "busy", "access is denied", "permission", "відмовлено"))
+
+
 def run(args):
+    enable_windows_console()
     out_dir = os.path.expanduser(args.out)
     os.makedirs(out_dir, exist_ok=True)
     share_dir = None if args.no_share else (os.path.expanduser(args.share_dir) if args.share_dir
@@ -588,19 +918,20 @@ def run(args):
             time.sleep(1.2)
         sounds.played.clear()
 
-    caffeinate = None
-    if shutil.which("caffeinate"):
-        caffeinate = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+    keep_awake = KeepAwake()
+    if keep_awake.start():
         say("Ноутбук не засне, доки логер працює. Кришку не закривай.")
 
-    say("Чекаю на кабінний блок на USB. Зупинка: Ctrl-C. Команди блоку можна набирати тут.")
+    say("Чекаю на блок TechBIT на USB (s3_master / main_module_v2 / c3_node). Зупинка: Ctrl-C.")
     buf = b""
     skip_ports = {}
     last_tick = 0.0
+    last_win_port_check = 0.0
     wrong_device_check = None
-    stdin_open = sys.stdin is not None and not sys.stdin.closed
+    stdin_reader = StdinReader()
     drop_partial = False
     busy_reported = None
+    allow_direct_node = bool(getattr(args, "allow_node", False) or args.port)
     try:
         while True:
             now = time.monotonic()
@@ -617,8 +948,9 @@ def run(args):
                         say("Блок підключено: %s" % port)
                         logger.on_connect(now)
                         wrong_device_check = now + 6.0
+                        last_win_port_check = now
                     except Exception as exc:
-                        if "lock" in str(exc).lower() or "busy" in str(exc).lower():
+                        if _is_busy_port_error(exc):
                             if busy_reported != port:
                                 busy_reported = port
                                 say("Порт %s зайнятий іншою програмою (другий логер, монітор порту "
@@ -632,7 +964,14 @@ def run(args):
 
             if ser is not None:
                 try:
-                    chunk = ser.read(4096) if os.path.exists(ser.port) else None
+                    if not IS_WINDOWS and not os.path.exists(ser.port):
+                        chunk = None
+                    else:
+                        chunk = ser.read(4096)
+                        if IS_WINDOWS and not chunk and (now - last_win_port_check >= WIN_PORT_CHECK_S):
+                            last_win_port_check = now
+                            if not port_is_present(ser.port):
+                                chunk = None
                 except Exception:
                     chunk = None
                 if chunk is None:
@@ -655,12 +994,19 @@ def run(args):
                         if not line:
                             continue
                         if '"type":"techbit_c3_node"' in line and wrong_device_check:
-                            say("На %s не кабінний блок, а колісний вузол: пропускаю" % ser.port)
-                            skip_ports[ser.port] = now + 60.0
-                            ser.close()
-                            ser_box["ser"] = None
-                            logger.on_disconnect(now)
-                            break
+                            other_ports = [p for p in list_espressif_ports()
+                                           if (p.upper() if IS_WINDOWS else p) !=
+                                              (ser.port.upper() if IS_WINDOWS else ser.port)]
+                            if not allow_direct_node and other_ports:
+                                say("На %s колісний вузол, але є інші порти (%s): шукаю головний блок" % (
+                                    ser.port, ", ".join(other_ports)))
+                                skip_ports[ser.port] = now + 60.0
+                                ser.close()
+                                ser_box["ser"] = None
+                                logger.on_disconnect(now)
+                                break
+                            say("На %s підключено колісний вузол c3_node напряму — записую." % ser.port)
+                            wrong_device_check = None
                         logger.feed_line(line)
                         if not line.startswith("{") and not line.startswith(
                                 ("load:", "SPIWP", "mode:", "entry", "Build:", "Saved PC")):
@@ -668,19 +1014,11 @@ def run(args):
                 if wrong_device_check and now > wrong_device_check:
                     wrong_device_check = None
 
-            # Commands typed by the user
-            if stdin_open:
-                try:
-                    ready, _, _ = select.select([sys.stdin], [], [], 0)
-                except (ValueError, OSError):
-                    ready, stdin_open = [], False
-                if ready:
-                    text = sys.stdin.readline()
-                    if text == "":
-                        stdin_open = False        # stdin closed: keep recording without commands
-                    elif text.strip():
-                        send(text.strip())
-                        logger.note_command(text.strip())
+            # Commands typed by the user (Windows, macOS, Linux)
+            cmd_line = stdin_reader.poll_line()
+            if cmd_line:
+                send(cmd_line)
+                logger.note_command(cmd_line)
 
             if now - last_tick >= 1.0:
                 last_tick = now
@@ -699,8 +1037,7 @@ def run(args):
                 ser_box["ser"].close()
             except Exception:
                 pass
-        if caffeinate is not None:
-            caffeinate.terminate()
+        keep_awake.stop()
     for path in logger.closed_sessions:
         print("  " + path)
     return 0
@@ -744,6 +1081,8 @@ def main(argv=None):
                        help="куди копіювати закритий запис (типово тека Google Drive, якщо вона є)")
         p.add_argument("--no-share", action="store_true", help="нікуди не копіювати")
         p.add_argument("--port", default=None, help="порт блока (типово шукається сам)")
+        p.add_argument("--allow-node", action="store_true",
+                       help="дозволити прямий запис з c3_node, навіть якщо підключено інші ESP32")
         p.add_argument("--quiet", action="store_true", help="без звуків")
     p_reb.add_argument("session", help="тека запису")
     p_reb.add_argument("--out", default=None, help="куди покласти результат")
