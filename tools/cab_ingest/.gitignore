@@ -1,0 +1,10 @@
+# Local runtime state & secrets (never commit!)
+data/
+*.db
+*.db-wal
+*.db-shm
+*.jsonl
+.env
+devices.json
+__pycache__/
+*.pyc
