@@ -3,12 +3,11 @@ import {
   buildBreadcrumbJsonLd,
   buildPageMetadata,
   buildProductJsonLd,
-  buildVideoObjectJsonLd,
 } from '@/lib/seo';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { JsonLd } from '@/components/JsonLd';
 import { WheelGuardSchematic } from '@/components/WheelGuardSchematic';
-import { RenderShowcase } from '@/components/RenderShowcase';
+import { RenderFigure } from '@/components/RenderFigure';
 import { KitVisuals } from '@/components/KitVisuals';
 import { ContactActions } from '@/components/ContactActions';
 import { ArrowRightIcon } from '@/components/Icons';
@@ -31,7 +30,6 @@ export default function HowItWorksUkPage() {
             { name: 'Як працює WheelGuard', path: '/yak-pratsiuie/' },
           ]),
           buildProductJsonLd('uk'),
-          buildVideoObjectJsonLd('truckZoom', 'uk', '/yak-pratsiuie/'),
         ]}
       />
 
@@ -55,9 +53,10 @@ export default function HowItWorksUkPage() {
 
       <section aria-labelledby="zoom-render-heading" className="mt-14 grid items-center gap-8 lg:grid-cols-12">
         <div className="lg:col-span-7">
-          <RenderShowcase
-            variant="truckZoom"
+          <RenderFigure
+            image="module"
             locale="uk"
+            alt="Герметичний бортовий блок WheelGuard, закріплений на рамі"
             caption="Захищене встановлення бортового обладнання WheelGuard на рамі зі штатним живленням 24 В."
           />
         </div>

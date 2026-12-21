@@ -16,24 +16,17 @@ export const BRAND = {
   ogImageEn: '/og/og-en.png',
 } as const;
 
-export const MEDIA = {
-  truck360: {
-    videoUrl: '/media/truck-360.mp4',
-    posterUrl: '/media/truck-360-poster.webp',
-    width: 1280,
-    height: 720,
-    durationIso: 'PT10S',
-    uploadDate: '2026-12-20T00:00:00+02:00',
-  },
-  truckZoom: {
-    videoUrl: '/media/truck-zoom.mp4',
-    posterUrl: '/media/truck-zoom-poster.webp',
-    width: 1280,
-    height: 720,
-    durationIso: 'PT16S',
-    uploadDate: '2026-12-20T00:00:00+02:00',
-  },
-} as const;
+/** Shown with every 3D render: it illustrates the system, it is not a photo of it. */
+export const RENDER_NOTE: Record<Locale, string> = {
+  uk: '3D-візуалізація. Реальний вигляд і розташування елементів можуть відрізнятися.',
+  en: '3D visualization. Actual appearance and placement may differ.',
+};
+
+/** For renders that also show temperatures or other readings. */
+export const READINGS_NOTE: Record<Locale, string> = {
+  uk: 'Показники умовні.',
+  en: 'Readings are illustrative.',
+};
 
 export const CONTACTS = {
   contactPersonUk: 'Матвій Івков',
@@ -145,8 +138,8 @@ export const BILINGUAL_PAIRS: ReadonlyArray<{ uk: string; en: string }> = [
 export const VERIFIED_STATS = {
   ttClubFireShare: {
     value: '~60%',
-    sourceUk: 'TT Club (TT Talk, 2024, міжнародна статистика страхування вантажоперевезень)',
-    sourceEn: 'TT Club (TT Talk, 2024, international freight insurance data)',
+    sourceUk: 'TT Club (TT Talk, 2026, міжнародна статистика страхування вантажоперевезень)',
+    sourceEn: 'TT Club (TT Talk, 2026, international freight insurance data)',
   },
   ukraineBreakdownCost: {
     value: 'від $600',

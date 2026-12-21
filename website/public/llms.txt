@@ -14,7 +14,7 @@
 
 ## Verified Industry Context
 
-- ~60% of commercial truck and trailer fires originate in the wheel and brake area (TT Club, *TT Talk*, 2024, international freight insurance data).
+- ~60% of commercial truck and trailer fires originate in the wheel and brake area (TT Club, *TT Talk*, 2026, international freight insurance data).
 - Direct non-fire hub repair in Ukraine starts from $600 (~$500 hub assembly + ~$100 labor), before towing or downtime (TechBIT Ukrainian carrier interviews).
 - Unplanned commercial truck downtime averages $448–$760/day (TMC / FleetNet America, since 2018, USA).
 - Marginal trucking operating cost averages $1.452/km, or $1.152/km excluding fuel (ATRI, 2025 data published 2026, USA, converted from $/mile).

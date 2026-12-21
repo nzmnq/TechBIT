@@ -3,12 +3,11 @@ import {
   buildBreadcrumbJsonLd,
   buildPageMetadata,
   buildProductJsonLd,
-  buildVideoObjectJsonLd,
 } from '@/lib/seo';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { JsonLd } from '@/components/JsonLd';
 import { WheelGuardSchematic } from '@/components/WheelGuardSchematic';
-import { RenderShowcase } from '@/components/RenderShowcase';
+import { RenderFigure } from '@/components/RenderFigure';
 import { KitVisuals } from '@/components/KitVisuals';
 import { ComparisonTable } from '@/components/ComparisonTable';
 import { ContactActions } from '@/components/ContactActions';
@@ -31,7 +30,6 @@ export default function EnHowItWorksPage() {
             { name: 'How it works', path: '/en/how-it-works/' },
           ]),
           buildProductJsonLd('en'),
-          buildVideoObjectJsonLd('truckZoom', 'en', '/en/how-it-works/'),
         ]}
       />
 
@@ -55,9 +53,10 @@ export default function EnHowItWorksPage() {
 
       <section aria-labelledby="en-module-title" className="mt-14 grid items-center gap-8 lg:grid-cols-12">
         <div className="lg:col-span-7">
-          <RenderShowcase
-            variant="truckZoom"
+          <RenderFigure
+            image="module"
             locale="en"
+            alt="Sealed WheelGuard onboard unit mounted on the chassis frame"
             caption="Sealed chassis-mounted WheelGuard unit powered from standard 24V vehicle power with zero wheel batteries."
           />
         </div>

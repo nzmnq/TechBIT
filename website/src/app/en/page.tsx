@@ -3,11 +3,12 @@ import { BRAND, CONTACTS, TEAM_MEMBERS, VERIFIED_STATS } from '@/lib/site-config
 import {
   buildPageMetadata,
   buildProductJsonLd,
-  buildVideoObjectJsonLd,
 } from '@/lib/seo';
 import { JsonLd } from '@/components/JsonLd';
-import { RenderShowcase } from '@/components/RenderShowcase';
+import { BlackStage } from '@/components/BlackStage';
 import { WheelGuardSchematic } from '@/components/WheelGuardSchematic';
+import { STAGE_SHOTS } from '@/lib/stage-shots';
+import { LossMetrics } from '@/components/LossMetrics';
 import { ContactActions } from '@/components/ContactActions';
 import { ArrowRightIcon } from '@/components/Icons';
 
@@ -26,7 +27,7 @@ const KEY_METRICS = [
   {
     value: VERIFIED_STATS.ttClubFireShare.value,
     label: 'of truck & trailer fires start at wheel/brake ends',
-    source: 'TT Club, 2024',
+    source: 'TT Club, 2026',
     heat: true,
   },
   {
@@ -55,77 +56,33 @@ export default function EnHomePage() {
       <JsonLd
         data={[
           buildProductJsonLd('en'),
-          buildVideoObjectJsonLd('truck360', 'en', '/en/'),
         ]}
       />
 
-      <div className="border-b-2 border-ink">
-        <div className={`${WRAP} flex flex-wrap items-center justify-between gap-x-6 gap-y-2 py-3.5 text-xs text-ink-secondary sm:text-sm`}>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="font-semibold text-ink">Reefers & commercial freight fleets</span>
-            <span className="hidden sm:inline">· {BRAND.cityEn}</span>
-          </div>
-          <p className="font-mono text-xs font-bold uppercase tracking-[0.08em] text-ink">
-            {BRAND.productName} · Wheel-End Monitoring
-          </p>
-        </div>
-      </div>
-
-      {/* ================= HERO: CONCISE, EXPLORATION-FIRST ================= */}
-      <section className={`${WRAP} pb-8 pt-6 lg:pb-10 lg:pt-8`}>
-        <div className="grid items-start gap-7 lg:grid-cols-12 lg:gap-10">
-          <div className="lg:col-span-6">
-            <h1 className="ds-display text-[2rem] text-ink sm:text-[2.625rem] lg:text-[2.625rem]">
-              Early wheel, brake, and hub-bearing overheat warnings <span className="text-accent-text">while driving.</span>
-            </h1>
-
-            <p className="mt-3.5 max-w-[54ch] text-[15px] leading-relaxed text-ink-secondary sm:text-base">
-              <strong className="font-bold text-ink">WheelGuard</strong> continuously monitors tractor and semi-trailer brakes, hubs, and bearings — warning the driver and fleet dispatcher before a breakdown, downtime, or fire escalates.
-            </p>
-
-            <ul className="ds-list mt-4 space-y-1.5 text-sm text-ink-secondary sm:text-[15px]">
-              <li>
-                <b className="text-ink">No false alarms on descents</b> — proprietary algorithm separates normal braking load from real wheel faults
-              </li>
-              <li>
-                <b className="text-ink">Zero batteries inside wheels</b> — 24V vehicle power with zero tire-service interference
-              </li>
-              <li>
-                <b className="text-ink">Cable-free trailer swaps</b> — automatic recognition when coupling to another equipped semi-trailer
-              </li>
-              <li>
-                <b className="text-ink">3.5″ cab display + dispatch</b> — exact wheel position for the driver plus single SIM + GNSS per rig
-              </li>
-            </ul>
-
-            <div className="mt-5 grid gap-2.5 sm:flex sm:flex-wrap">
-              <Link href="/en/how-it-works/" className="pressable btn btn-primary w-full sm:w-auto">
-                <span>How it works</span>
-                <ArrowRightIcon size={16} />
-              </Link>
-              <Link href="/en/market/" className="pressable btn btn-secondary w-full sm:w-auto">
-                <span>Market & risk data</span>
-              </Link>
-            </div>
-            <p className="mt-2.5 text-xs text-ink-muted">
-              Pricing on request by fleet size ·{' '}
-              <a href="#cta" className="font-semibold text-ink underline hover:text-accent-text">
-                Jump to team & contact ↓
-              </a>
-            </p>
-          </div>
-
-          <div className="lg:col-span-6">
-            <RenderShowcase
-              variant="truck360"
-              locale="en"
-              priority
-              figureLabel="Figure 1."
-              caption="Full tractor and semi-trailer coverage: continuous wheel-end monitoring with a 3.5″ driver display."
-            />
-          </div>
-        </div>
-      </section>
+      {/* ================= HERO: HEADLINE + BLACK STAGE WITH THE RENDERS ================= */}
+      <BlackStage
+        title={['Wheel overheating', 'spotted']}
+        hot="before the fire"
+        lead={
+          <>
+            <strong className="font-bold text-ink">WheelGuard</strong> continuously monitors tractor and semi-trailer brakes, hubs, and bearings while driving. No false alarms on descents.
+          </>
+        }
+        actions={
+          <>
+            <Link href="/en/how-it-works/" className="pressable btn btn-primary">
+              <span>How it works</span>
+              <ArrowRightIcon size={16} />
+            </Link>
+            <Link href="/en/market/" className="pressable btn btn-secondary">
+              Market &amp; risk data
+            </Link>
+          </>
+        }
+        note="~60% of truck and trailer fires start at wheel and brake ends (TT Club, 2026)"
+        locale="en"
+        shots={STAGE_SHOTS.en}
+      />
 
       {/* ================= 1 COMPACT LOSS METRICS ================= */}
       <section aria-labelledby="en-stats-heading" className={`${WRAP} py-8`}>
@@ -140,20 +97,7 @@ export default function EnHomePage() {
             </Link>
           </div>
 
-          <dl className="mt-4 grid grid-cols-2 border border-hair bg-white lg:grid-cols-4">
-            {KEY_METRICS.map((item, idx) => (
-              <div
-                key={item.label}
-                className={`p-4 ${item.heat ? 'bg-accent-tint' : ''} ${idx % 2 === 1 ? 'border-l border-hair' : ''} ${idx >= 2 ? 'border-t border-hair lg:border-l lg:border-t-0' : ''}`}
-              >
-                <dt className="text-xs leading-snug text-ink-secondary">{item.label}</dt>
-                <dd className={`mt-1.5 font-mono text-xl font-bold tabular-nums sm:text-2xl ${item.heat ? 'text-accent-text' : 'text-ink'}`}>
-                  {item.value}
-                </dd>
-                <p className="mt-1 text-[11px] text-ink-muted">{item.source}</p>
-              </div>
-            ))}
-          </dl>
+          <LossMetrics items={KEY_METRICS} />
         </div>
       </section>
 

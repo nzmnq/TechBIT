@@ -93,14 +93,6 @@ components:
     backgroundColor: "{colors.heat-orange}"
     textColor: "{colors.paper}"
     height: "64px"
-  doc-tab:
-    backgroundColor: "{colors.band-light}"
-    textColor: "{colors.ink-secondary}"
-    height: "48px"
-    padding: "0 20px"
-  doc-tab-active:
-    backgroundColor: "{colors.paper}"
-    textColor: "{colors.ink}"
   preview-stamp:
     textColor: "{colors.heat-orange-text}"
     typography: "{typography.label}"
@@ -121,7 +113,7 @@ components:
 
 **Creative North Star: "The Component Datasheet"**
 
-Every page reads like the front page of an electronic component datasheet: a document row with a preview stamp, document number (TB-WG-001A), date and revision; the part name set large on the right; a beige tab strip of sections; numbered sections ("1 Особливості", "4 Схема роботи…"), figures captioned "Рисунок N." and tables titled "Таблиця N.". The site's job is to make a fleet owner or mechanic understand the mechanism and phone an engineer, and the datasheet form earns trust by looking like engineering paperwork rather than marketing.
+Every page reads like the front page of an electronic component datasheet: a document row with a preview stamp, document number (TB-WG-001A), date and revision; the part name set large on the right; numbered sections ("1 Особливості", "4 Схема роботи…"), figures captioned "Рисунок N." and tables titled "Таблиця N.". The site's job is to make a fleet owner or mechanic understand the mechanism and phone an engineer, and the datasheet form earns trust by looking like engineering paperwork rather than marketing.
 
 The world is white paper and black ink. Structure comes from 1–2 px ink rules, hairlines and two beige bands, never from soft cards, shadows or gradients. One heat-orange band owns the header; orange then appears only where heat or document status is being signalled: section numbers, the preview stamp, the hot table row, the last phrase of the H1. The single dark block is the closing contact section. The form was pinned by the user from a gallery reference; two translations were made on purpose: the reference's red band became WheelGuard heat orange (#C2410C), because red is reserved for the wheel-alarm state, and Archivo became Roboto Flex, because Archivo has no Cyrillic.
 
@@ -157,8 +149,8 @@ Paper and ink with two beige bands, one heat orange, and a small set of node col
 - **Paper** (#ffffff): every page background and surface.
 - **Ink** (#121212): text, rules, primary button, the dark closing band (as `obsidian`).
 - **Ink Secondary** (#3d3d3a): body copy and table cells. **Ink Muted** (#63635d): notes, placeholder text, reading times.
-- **Light Band** (#f4f4f1): tab bar, notice strip, secondary-button hover, copy control. **Band** (#e6e6e1): table heads and kit-table header row.
-- **Hairline** (#c9c9c2): row dividers, tab separators, section dividers.
+- **Light Band** (#f4f4f1): notice strip, secondary-button hover, copy control. **Band** (#e6e6e1): table heads and kit-table header row.
+- **Hairline** (#c9c9c2): row dividers, section dividers.
 
 ### Named Rules
 **The Heat Means Orange Rule.** Orange marks heat or document status only: header band, section numbers, preview stamp, ‡, the hot row, the H1's last phrase. Never use it as a generic decoration or button fill.
@@ -183,11 +175,11 @@ Paper and ink with two beige bands, one heat orange, and a small set of node col
 
 ## Layout
 
-A single centred container (max-width 72rem) with gutters of 16 / 24 / 32 px at mobile / sm / lg. Content sits on a 12-column grid at `lg`: hero text 7 columns and figure 5; three-up description rows 4/4/4; cost tables 7/5; FAQ 4/8. Sections are separated by 80 px top padding and, where a run of parts needs one, a hairline or 2 px ink rule spanning the container. The page opens with the document row (2 px ink rule beneath), then hero and features. The header band is 64 px and sticky; the tab bar (48 px) shows from `lg` and is replaced by a menu below it. Breakpoints are Tailwind defaults (640, 768, 1024 px).
+A single centred container (max-width 72rem) with gutters of 16 / 24 / 32 px at mobile / sm / lg. Content sits on a 12-column grid at `lg`: hero text 7 columns and figure 5; three-up description rows 4/4/4; cost tables 7/5; FAQ 4/8. Sections are separated by 80 px top padding and, where a run of parts needs one, a hairline or 2 px ink rule spanning the container. The page opens with the document row (2 px ink rule beneath), then hero and features. The header band is 64 px and sticky; it holds the section links from `xl` and a menu button below that. Breakpoints are Tailwind defaults (640, 768, 1024 px).
 
 ## Elevation & Depth
 
-Flat. There are no drop shadows anywhere. Depth comes from rules and bands: a 2 px ink top rule on tables, FAQ lists and part grids; 1 px hairline rows; beige head bands; 1.5 px ink outlines on controls. The only `box-shadow` in the system is structural: the active tab's 3 px orange inset underline (`inset 0 -3px 0 #c2410c`). Media sit in 1 px ink frames on black. Figures may sit on the faint drafting grid (`.ds-grid`, 24 px cells of ink at 5%).
+Flat. There are no drop shadows anywhere. Depth comes from rules and bands: a 2 px ink top rule on tables, FAQ lists and part grids; 1 px hairline rows; beige head bands; 1.5 px ink outlines on controls. The only `box-shadow` in the system is structural: the active header link's 4 px white inset underline. Media sit in 1 px ink frames on black. Figures may sit on the faint drafting grid (`.ds-grid`, 24 px cells of ink at 5%).
 
 **The Rule Not Shadow Rule.** If something needs separating, draw a line or change the band. Never lift it.
 
@@ -197,9 +189,13 @@ All radius tokens resolve to 0, so every Tailwind `rounded-*` utility renders sq
 
 ## Components
 
-**Header band.** Sticky orange band, 64 px: brand mark and expanded wordmark with "by TechBIT" in white on the left; locale switch and a white phone button (mono number, orange text, tint on hover) on the right. Below `lg` the phone collapses to a 44 px square icon button beside the menu.
+**Header band.** Sticky orange band, 64 px: brand mark and expanded wordmark with "by TechBIT" in white on the left; locale switch and a white phone button (mono number, orange text, tint on hover) on the right. Below `lg` the phone collapses to a short button beside the menu.
 
-**Doc tabs.** Light-band strip with a bottom ink rule; each tab 48 px tall, 15px semibold, separated by hairlines. Hover turns the tab white; the active tab is white with ink text and a 3 px orange underline.
+**Header links.** The section links sit inside the sticky orange band from 1280 px, so they never scroll away: white 15px semibold, heat-orange-deep on hover, 4 px white underline on the active page. Below 1280 px a black square button opens a full obsidian menu under the header: 24px extra-bold links between hairlines, phone, Telegram and language at the bottom.
+
+**Price reels (`PriceReel`).** The figures in "Чому один перегрів коштує дорого" spin once like slot-machine reels when they scroll into view, stopping left to right (1.1–2.1 s). Only for these figures; off with reduced motion.
+
+**Render note.** Every 3D render carries "3D-візуалізація. Реальний вигляд і розташування елементів можуть відрізнятися." (`RENDER_NOTE`), plus "Показники умовні." where readings are visible.
 
 **Document row.** Preview stamp, mono document ID, date and revision on the left; part name in Display on the right; 2 px ink rule below.
 
@@ -221,6 +217,8 @@ All radius tokens resolve to 0, so every Tailwind `rounded-*` utility renders sq
 
 **Placeholder (‡).** Italic ink-muted text followed by a non-italic bold orange ‡. Use for any figure the team has not confirmed; never substitute an invented number.
 
+**Black stage (signature, `BlackStage`).** The main page opening from 2026-12-21: light-band header with the headline in Unbounded 800 uppercase, its ending in heat-orange text, above an obsidian stage with transparent 16:9 renders. From 1200 × 640 px the stage is pinned and scrolling or the numbered list cross-fades the shots (700 ms, nothing else moves); below that it is a grid of picture and caption, and on phones (under 640 px) a swipe row with number tabs above the picture. Callouts are a dot, a 2 px line and a square mono label. Shots live in `src/lib/stage-shots.ts`, files in `public/media/stage/`, framing in `BlackStage.module.css`. At most one per page. Unbounded is for this headline only.
+
 ## Do's and Don'ts
 
 ### Do:
@@ -235,6 +233,6 @@ All radius tokens resolve to 0, so every Tailwind `rounded-*` utility renders sq
 - **Don't** add drop shadows, gradients, soft cards or pill badges; the datasheet refuses the SaaS landing template.
 - **Don't** use orange for anything other than the header band, heat and document status.
 - **Don't** use red outside the overheated-wheel state.
-- **Don't** add a second orange band or a second dark section; the closing contact band is the only dark block.
+- **Don't** add a second orange band or further dark sections; the black stage and the closing contact band are the only dark blocks.
 - **Don't** invent figures to fill a gap; use the ‡ placeholder.
 - **Don't** swap Roboto Flex for a face without Cyrillic.
