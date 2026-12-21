@@ -31,8 +31,8 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: `${BRAND.productName} (${BRAND.companyName}) — Truck Wheel, Brake & Bearing Monitoring`,
-    template: `%s | ${BRAND.productName} (${BRAND.companyName})`,
+    default: `${BRAND.productName} (${BRAND.companyName}) — Truck Wheel & Brake Monitoring`,
+    template: `%s | ${BRAND.productName}`,
   },
   description: BRAND.taglineEn,
   icons: {
@@ -51,7 +51,7 @@ export const metadata: Metadata = {
 export default function EnLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${robotoFlex.variable} ${jetbrainsMono.variable}`}>
-      <body className="flex min-h-screen flex-col bg-canvas text-ink antialiased">
+      <body suppressHydrationWarning className="flex min-h-screen flex-col bg-canvas text-ink antialiased">
         <a href="#main-content" className="skip-link">
           Skip to main content
         </a>

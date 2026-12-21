@@ -7,9 +7,9 @@ import { ContactActions } from '@/components/ContactActions';
 export const metadata = buildPageMetadata({
   locale: 'en',
   path: '/en/contact/',
-  title: 'Contact TechBIT — WheelGuard Engineering & Sales',
+  title: 'Contact TechBIT — WheelGuard Sales & Fleet Quotes',
   description:
-    'Contact TechBIT (Lviv, Ukraine) directly for WheelGuard specifications and fleet pricing on request: +380 (96) 923-04-68, Telegram @Techbitcorp, Viber, and techbit.corp@gmail.com.',
+    'Contact the TechBIT team (Lviv, Ukraine) for WheelGuard fleet quotes: +380 (96) 923-04-68, Telegram @Techbitcorp, Viber, and techbit.corp@gmail.com.',
 });
 
 export default function EnContactPage() {
@@ -29,7 +29,7 @@ export default function EnContactPage() {
           Contact TechBIT (WheelGuard)
         </h1>
         <p className="mt-4 text-base leading-relaxed text-ink-secondary sm:text-lg">
-          No lead forms or call centers. Contact the engineering team directly by phone, Telegram, Viber, or email to discuss your fleet’s tractor/trailer layout and pricing on request.
+          No lead forms or call centers. Call or message us directly by phone, Telegram, Viber, or email to discuss your fleet’s tractor/trailer layout and pricing on request.
         </p>
       </header>
 
@@ -50,6 +50,7 @@ export default function EnContactPage() {
               <dd className="sm:col-span-2">
                 <a
                   href={CONTACTS.phoneHref}
+                  title={`Call ${CONTACTS.contactPersonEn} (${CONTACTS.phoneDisplay})`}
                   className="tabular-nums text-base font-semibold text-accent-text hover:text-accent"
                 >
                   {CONTACTS.phoneDisplay}
@@ -100,7 +101,7 @@ export default function EnContactPage() {
               <li>Number of tractors and semi-trailers in scope.</li>
               <li>Typical axle layout (e.g., 2-axle tractor + 3-axle trailer with lift axle).</li>
               <li>Whether trailers are swapped across tractors regularly.</li>
-              <li>Whether dispatcher telemetry (1 SIM + GNSS in cab) is required.</li>
+              <li>Whether dispatcher location alerts are required.</li>
             </ol>
           </div>
 

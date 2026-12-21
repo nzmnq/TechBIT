@@ -23,6 +23,7 @@ export function MobileNav({ locale, items }: MobileNavProps) {
   const [mounted, setMounted] = useState(false);
   const pathname = usePathname() || '/';
   const switchHref = getLocaleSwitchHref(pathname, locale);
+  const person = locale === 'uk' ? CONTACTS.contactPersonUk : CONTACTS.contactPersonEn;
 
   useEffect(() => {
     setMounted(true);
@@ -115,10 +116,23 @@ export function MobileNav({ locale, items }: MobileNavProps) {
               <div className="mt-6 space-y-2.5 border-t border-ink/10 pt-5">
                 <a
                   href={CONTACTS.phoneHref}
-                  className="pressable btn btn-primary w-full"
+                  title={
+                    locale === 'uk'
+                      ? `Подзвонити: ${person} (${CONTACTS.phoneDisplay})`
+                      : `Call ${person} (${CONTACTS.phoneDisplay})`
+                  }
+                  aria-label={
+                    locale === 'uk'
+                      ? `Подзвонити: ${person} (${CONTACTS.phoneDisplay})`
+                      : `Call ${person} (${CONTACTS.phoneDisplay})`
+                  }
+                  className="pressable btn btn-primary w-full py-2"
                 >
-                  <PhoneIcon size={16} />
-                  <span className="tabular-nums">{CONTACTS.phoneDisplay}</span>
+                  <PhoneIcon size={16} className="shrink-0" />
+                  <span className="flex flex-col text-left leading-tight">
+                    <span className="text-[11px] font-semibold opacity-85">{person}</span>
+                    <span className="font-mono text-sm tabular-nums">{CONTACTS.phoneDisplay}</span>
+                  </span>
                 </a>
                 <div className="grid grid-cols-2 gap-2.5">
                   <a
