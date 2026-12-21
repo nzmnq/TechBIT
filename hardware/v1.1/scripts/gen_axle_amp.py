@@ -41,7 +41,7 @@ g.V_OFF[CP] = g.V_OFF[C]
 R1206 = "Resistor_SMD:R_1206_3216Metric"
 C0805 = "Capacitor_SMD:C_0805_2012Metric"
 C1206 = "Capacitor_SMD:C_1206_3216Metric"
-ELCO = "Capacitor_THT:CP_Radial_D5.0mm_P2.50mm"
+TANT = "Capacitor_Tantalum_SMD:CP_EIA-3216-18_Kemet-A_HandSolder"
 SOIC8 = g.SOIC8
 MKDS = "TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-{n}-5.08_1x0{n}_P5.08mm_Horizontal"
 
@@ -173,7 +173,7 @@ def draw():
     s.wire(p, (112, y))
     s.pwr("+5V", (100, y))
     s.pwr("PWR_FLAG", (112, y))
-    s.hang(CP, "C1", "10u/16V", ELCO, (106, y))
+    s.hang(CP, "C1", "10u/16V", TANT, (106, y))
     # аналогове живлення й опорна
     s.text("АНАЛОГОВЕ 3,3 В І ОПОРНА 1,26 В", (124, 16), 2.2, True)
     s.text("АЦП ESP32-C3 міряє до ~2,5 В, тому середину зсунуто з 1,65 В на 1,26 В: запас ±1,26 В.", (124, 21))
@@ -183,12 +183,12 @@ def draw():
     s.wire(p, (152, y))
     s.pwr("PWR_FLAG", (138, y))
     s.pwr("+3.3VA", (144, y))
-    s.hang(CP, "C2", "10u/16V", ELCO, (141, y))
+    s.hang(CP, "C2", "10u/16V", TANT, (141, y))
     b = s.two(R, "R2", "100k 1%", R1206, (152, y), "1", "D")
     s.hang(R, "R3", "62k 1%", R1206, b)
     s.wire(b, (178, b[1]))
     s.lab("VREF", (172, b[1]))
-    s.hang(CP, "C3", "10u/16V", ELCO, (163, b[1]))
+    s.hang(CP, "C3", "10u/16V", TANT, (163, b[1]))
     s.hang(C, "C4", "100n", C1206, (178, b[1]))
     # ---------------------------------------------------------------- канали
     s.text("ЛІВЕ КОЛЕСО (J1 -> GPIO2)", (12, 82), 2.2, True)
@@ -246,12 +246,8 @@ def draw():
         s.lab(net, (x + 10, yy))
     s.text("GPIO20/21 - ті самі, що на платі v1.\n"
            "Порядок виводів модуля CAN теж як на v1: 3V3, GND, CTX, CRX, CANL, CANH.", (212, 122))
-    s.text("КРІПЛЕННЯ М3", (212, 140), 2.2, True)
-    for i in range(4):
-        s.sym("Mechanical:MountingHole", f"H{i + 1}", "M3", (218 + 14 * i, 150),
-              fp="MountingHole:MountingHole_3.2mm_M3")
-    s.pwr("PWR_FLAG", (218, 164))
-    s.pwr("GND", (218, 164))
+    s.pwr("PWR_FLAG", (218, 134))
+    s.pwr("GND", (218, 134))
     return s
 
 

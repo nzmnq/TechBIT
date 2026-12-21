@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PDF 1:1 для травлення осьового модуля v1.1: пластина 151 x 102 мм, 2 плати (комплект на одне авто), A4.
+"""PDF 1:1 для травлення осьового модуля v1.1: пластина 151 x 102 мм, 6 плат (на три авто), A4.
 
   python3 hardware/v1.1/scripts/make_print.py                       # 100 %
   python3 hardware/v1.1/scripts/make_print.py --sx 100.4 --sy 99.7  # поправка на принтер, %
@@ -21,13 +21,14 @@ DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 PCB = os.path.join(DIR, "kicad", "Axle_Sensor_Amplifier.kicad_pcb")
 CLI = os.environ.get("KICAD_CLI", "/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli")
 CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
-OX, OY = 57.0, 113.0                       # лівий верхній кут плати в KiCad
-BW, BH = 96.0, 71.0
+OX, OY = 80.0, 80.0                       # лівий верхній кут плати в KiCad
+BW, BH = 50.0, 46.0
 PAGE_W, PAGE_H = 210.0, 297.0
 PW, PH = 151.0, 102.0
 PX, PY = (PAGE_W - PW) / 2, (28.0, 150.0)  # дві рамки на аркуші
-GAP = 3.0                                  # пропил між платами
-SLOTS = [((PW - 2 * BH - GAP) / 2 + i * (BH + GAP), (PH - BW) / 2) for i in range(2)]
+GAP_X, GAP_Y = 3.0, 1.0                    # пропил між платами
+SLOTS = [((PW - 3 * BH - 2 * GAP_X) / 2 + i * (BH + GAP_X), (PH - 2 * BW - GAP_Y) / 2 + j * (BW + GAP_Y))
+         for j in range(2) for i in range(3)]
 
 ART = {  # ключ: (шари, отвори: 0 - немає, 2 - справжній розмір)
     "bcu": ("B.Cu,Edge.Cuts", 2), "fcu": ("F.Cu,Edge.Cuts", 2),
@@ -52,7 +53,7 @@ def export(key, tmp):
 
 
 def board(art, key, opacity=1):
-    """Плата 96 x 71 мм у власних координатах; за край виходять лише клемники на шовкографії."""
+    """Плата 50 x 46 мм у власних координатах; за край виходять лише клемники на шовкографії."""
     return f'<g transform="translate({-OX} {-OY})" opacity="{opacity}">{art[key]}</g>'
 
 
@@ -109,9 +110,9 @@ def parts():
 
 def assembly(art):
     comp, vias = parts()
-    k = 1.75
+    k = 2.6
     x0 = (PAGE_W - BW * k) / 2
-    holes = "".join(f'<circle cx="{x}" cy="{y}" r="1.1" fill="#000"/>' for x, y in vias)
+    holes = "".join(f'<circle cx="{x}" cy="{y}" r="0.8" fill="#000"/>' for x, y in vias)
     edge = f'<rect width="{BW}" height="{BH}" class="l"/>'
     top = (f'<g transform="translate({x0} 28) scale({k})">{edge}{board(art, "bcu_only", .13)}'
            f'{board(art, "fsilk")}{holes}</g>')
@@ -120,7 +121,7 @@ def assembly(art):
         if back:
             v = v.replace(" C0G", "").replace(" 1%", "")
             turn = 90 if ref[0] != "U" and rot % 180 == 90 and v != "BAV199" else 0
-            val.append(f'<text transform="translate({BW - x:.2f} {y:.2f}) rotate({turn})" y=".4" class="v" '
+            val.append(f'<text transform="translate({BW - x:.2f} {y:.2f}) rotate({turn})" y=".3" class="v" '
                        f'text-anchor="middle">{v}</text>')
     bot = (f'<g transform="translate({x0} 163) scale({k})">{edge}'
            f'<g transform="translate({BW} 0) scale(-1 1)">{board(art, "bcu_only", .18)}'
@@ -131,20 +132,21 @@ def assembly(art):
 
 
 def fit(art):
-    a = f'<g transform="translate(57 32)">{board(art, "bcu", .25)}{board(art, "fsilk")}</g>'
-    b = f'<g transform="translate(57 150)">{board(art, "bmask")}</g>'
-    return (f'<text x="57" y="28" class="b">Вигляд згори 1:1. Приклади сюди LM2596, ESP32-C3, модуль CAN, клемники</text>{a}'
-            '<text x="57" y="110" class="t">LM2596: на кожен вивід є два отвори. Познач пару, що збіглася з твоїм '
-            'модулем, і свердли лише її.</text>'
-            '<text x="57" y="114" class="t">Перевір полярність: IN+ і OUT+ модуля мають бути з боку краю плати (зліва).</text>'
-            '<text x="57" y="118" class="t">Не збіглося: не трави плату, спершу виправ посадкове місце.</text>'
-            f'<text x="57" y="146" class="b">Площадки 1:1 (вигляд згори крізь плату), для перевірки SMD-корпусів</text>{b}')
+    a = f'<g transform="translate(80 33)">{board(art, "bcu", .25)}{board(art, "fsilk")}</g>'
+    b = f'<g transform="translate(80 128)">{board(art, "bmask")}</g>'
+    note = ("LM2596: на кожен вивід є два отвори. Познач пару, що збіглася з твоїм модулем, і свердли лише її.",
+            "Полярність LM2596: вхід (IN) справа, вихід (OUT) зліва, плюси з боку ESP32.",
+            "ESP32-C3 і модуль CAN стоять впритул. Поклади їх разом і перевір, що не впираються один в одного й у J3.",
+            "Не збіглося: не трави плату, спершу виправ посадкове місце.")
+    return (f'<text x="{PX}" y="28" class="b">Вигляд згори 1:1. Приклади сюди LM2596, ESP32-C3, модуль CAN, клемники</text>{a}'
+            + "".join(f'<text x="{PX}" y="{88 + 4 * i}" class="t">{t}</text>' for i, t in enumerate(note))
+            + f'<text x="{PX}" y="123" class="b">Площадки 1:1 (вигляд згори крізь плату), для перевірки SMD-корпусів</text>{b}')
 
 
 CSS = ("@page{size:210mm 297mm;margin:0}html,body{margin:0}svg.page{display:block;width:210mm;height:297mm;"
        "page-break-after:always}svg.page:last-child{page-break-after:auto}"
        ".h{font:bold 4px Arial}.b{font:bold 2.9px Arial}.t{font:2.6px Arial}.n{font:2.2px Arial}"
-       ".v{font:bold 1.15px Arial;stroke:#fff;stroke-width:.35;paint-order:stroke}"
+       ".v{font:bold .85px Arial;stroke:#fff;stroke-width:.3;paint-order:stroke}"
        ".l{fill:none;stroke:#000;stroke-width:.2}")
 
 
@@ -180,7 +182,7 @@ def main():
                 "скріпи й встав пластину")
         jobs = {
             "Copper_Plate_151x102_A4.pdf": [
-                page("Мідь: комплект на одну пластину (2 плати)",
+                page("Мідь: 6 плат на одну пластину, по 2 на авто",
                      plate(art, "bcu", False, PY[0], "НИЗ (B.Cu), не дзеркально")
                      + plate(art, "fcu", True, PY[1], "ВЕРХ (F.Cu), дзеркально") + ruler(), sx, sy, fold)],
             "Silkscreen_Plate_151x102_A4.pdf": [
@@ -193,7 +195,7 @@ def main():
                      + plate(art, "fmask", True, PY[1], "ВЕРХ (F.Mask), тонером до плати") + ruler(), sx, sy)],
             "Fit_Check_and_Assembly_A4.pdf": [
                 page("Перевірка модулів на папері 1:1 (зробити до травлення)", fit(art) + ruler(), sx, sy),
-                page("Монтажна карта, збільшено в 1,75 раза", assembly(art), 1, 1,
+                page("Монтажна карта, збільшено в 2,6 раза", assembly(art), 1, 1,
                      "Номінали підписані на деталях")]}
         for f in [ex.submit(write, p, n, tmp) for n, p in jobs.items()]:
             print("saved", f.result())

@@ -3,6 +3,3 @@
 	(layer "F.Cu")
 	(condition "A.Type == 'Zone'")
 	(constraint hole_clearance (min 0.9mm)))
-(rule "m3_head"
-	(condition "A.Type == 'Zone' && B.Pad_Type == 'NPTH, mechanical'")
-	(constraint hole_clearance (min 1.9mm)))

@@ -1,11 +1,11 @@
 // Трасувальник двосторонньої плати під домашнє травлення (TechBIT v1.1).
 // Копія hardware/v2/scripts/cab_router.c з такими відмінностями:
-//   - доріжки 0,6-1,5 мм, перехід - дріт у площадці 2,2 мм;
+//   - доріжки 0,6-1,5 мм, перехід - дріт у площадці 2,0 мм;
 //   - шар 1 не існує: по ньому не трасуємо, а його keep означає «тут не можна переходів»;
-//   - F.Cu дорогий, переходи дуже дорогі: верх лишаємо суцільною землею;
-//   - нових переходів на землю не ставить: земляні площадки ведуться до готових переходів (th = 1);
+//   - переходи дорогі (cost), верх лишаємо суцільною землею;
+//   - земляні площадки сходяться до спільного переходу, якщо так дешевше, ніж свердлити новий;
 //   - th = 2: отвір без металізації, землі на верхньому шарі він не дає.
-// Сітка 0,1 мм, шари 0 = F.Cu, 2 = B.Cu; метод PathFinder: кола прокладаються по черзі,
+// Сітка 0,2 мм, шари 0 = F.Cu, 2 = B.Cu; метод PathFinder: кола прокладаються по черзі,
 // конфлікти дорожчають з кожним проходом, і кола, що заважають одне одному, перекладаються.
 // Вхід і вихід - прості текстові файли, їх пише й читає gen_cab_round_v2_pcb.py.
 //
@@ -16,6 +16,7 @@
 //   keep layermask x1 y1 x2 y2                     (тут не можна ні трас, ні переходів)
 //   net id hw_neck hw plane order                  (plane = 1: кожну площадку вести до переходу на землю)
 //   iters N
+//   cost VC VG TOP                               (ціна переходу сигналу, переходу на землю, верхнього шару)
 //   tidy 1                                        (після трасування вирівняти доріжки)
 // Вихід:
 //   seg net layer x1 y1 x2 y2 w | via net x y | fail net
@@ -25,11 +26,12 @@
 #include <math.h>
 #include <float.h>
 
-#define G 0.1
+#define G 0.2
 #define NL 3
 #define NK 5
+#define OWN 13                      // 2,6 мм між переходами одного кола, у клітинках
 #define VK NK                       // клас переходу
-static const double HW[NK + 1] = {0.30, 0.40, 0.50, 0.60, 0.75, 1.10};
+static const double HW[NK + 1] = {0.30, 0.40, 0.50, 0.60, 0.75, 1.00};
 static double BW, BH, CLR, EDGE, CX, CY, CR = 0;
 static int NX, NY, N;
 typedef struct { int net, mask, th, n; double *p; double x1, y1, x2, y2; int *cell, nc; } Shape;
@@ -43,6 +45,7 @@ static unsigned short *Occ[NK + 1];
 static float *Hist;
 static int *Mark; static int markId;
 static double pres = 0.6;
+static double VC = 120, VG = 30, TOP = 1.3;   // ціна сигнального переходу, переходу на землю й верхнього шару
 
 static double segd(double px, double py, double ax, double ay, double bx, double by) {
     double dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy, t = l > 0 ? ((px - ax) * dx + (py - ay) * dy) / l : 0;
@@ -163,7 +166,7 @@ static inline float ccost(Net *n, int i, int k) {
 static void addpath(Net *n, int v) { if (n->np == n->cap) n->path = realloc(n->path, (n->cap = n->cap ? n->cap * 2 : 256) * 4); n->path[n->np++] = v; }
 // OwnV: поруч із власним переходом другий не свердлимо
 static void addvia(Net *n, int c) { for (int i = 0; i < n->nv; i++) if (n->via[i] == c) return;
-    for (int dy = -26; dy <= 26; dy++) for (int dx = -26; dx <= 26; dx++) { int x = c % NX + dx, y = c / NX + dy;
+    for (int dy = -OWN; dy <= OWN; dy++) for (int dx = -OWN; dx <= OWN; dx++) { int x = c % NX + dx, y = c / NX + dy;
         if ((dx || dy) && x >= 0 && y >= 0 && x < NX && y < NY) OwnV[y * NX + x] = ownvId; }
     if (n->nv == n->vcap) n->via = realloc(n->via, (n->vcap = n->vcap ? n->vcap * 2 : 16) * 4); n->via[n->nv++] = c; }
 
@@ -199,25 +202,33 @@ static void route(Net *n) {
                 if (mine) { if (klass(n, i) >= 0 && !Keep[i]) { if (Stamp[i] != stampId) { Stamp[i] = stampId; Dst[i] = 0; Prev[i] = -1; push(0, i); } } }
                 else Goal[i] = goalId; } }
         if (!n->plane) for (int t = 0; t < nt; t++) { int i = treeCells[t]; if (Stamp[i] != stampId) { Stamp[i] = stampId; Dst[i] = 0; Prev[i] = -1; push(0, i); } }
-        int hit = -1, hitvia = 0;
+        // земля: чужа площадка може прийти й на вже прокладену доріжку, що дійшла до переходу
+        if (n->plane) for (int t = 0; t < nt; t++) Goal[treeCells[t]] = goalId;
+        int hit = -1, hitvia = 0, bv = -1; float bf = 1e18f;
         while (qn) {
             HN h = pop(); int i = h.i; if (h.f > Dst[i] + 1e-5f) continue;
+            if (bv >= 0 && h.f >= bf) { hit = bv; hitvia = 1; break; }
             if (Goal[i] == goalId) { hit = i; break; }
             int l = i / N, c = i % N, x = c % NX, y = c / NX;
             for (int d = 0; d < 8; d++) {
                 int nx = x + DX[d], ny = y + DY[d]; if (nx < 0 || ny < 0 || nx >= NX || ny >= NY) continue;
                 int j = ID(l, nx, ny); if (Keep[j]) continue; int k = klass(n, j); if (k < 0) continue;
                 if (edged(nx * G, ny * G) < EDGE + HW[k]) continue;
-                float f = h.f + ccost(n, j, k) * (d < 4 ? 1.0f : 1.4143f) * (l == 0 ? 1.6f : 1.0f);
+                float f = h.f + ccost(n, j, k) * (d < 4 ? 1.0f : 1.4143f) * (l == 0 ? (float)TOP : 1.0f);
                 if (Stamp[j] != stampId || f < Dst[j] - 1e-5f) { Stamp[j] = stampId; Dst[j] = f; Prev[j] = i; push(f, j); }
+            }
+            if (n->plane && viaok(n, c)) {                // земля: новий дротяний перехід
+                float o = Occ[VK][c] + Occ[VK][N + c] + Occ[VK][2 * N + c], f = h.f + VG * (1 + Hist[c]) * (1 + (float)pres * o);
+                if (f < bf) { bf = f; bv = i; }
             }
             if (!n->plane && viaok(n, c)) {
                 float o = Occ[VK][c] + Occ[VK][N + c] + Occ[VK][2 * N + c];
-                float vc = 250.0f * (1 + Hist[c]) * (1 + (float)pres * o);
+                float vc = (float)VC * (1 + Hist[c]) * (1 + (float)pres * o);
                 for (int m = 0; m < NL; m += 2) if (m != l) { int j = m * N + c; if (klass(n, j) < 0) continue; float f = h.f + vc;
                     if (Stamp[j] != stampId || f < Dst[j] - 1e-5f) { Stamp[j] = stampId; Dst[j] = f; Prev[j] = i; push(f, j); } }
             }
         }
+        if (hit < 0 && bv >= 0) { hit = bv; hitvia = 1; }
         if (hit < 0) { n->fail++; if (n->plane) { onplane[src] = 1; continue; }
             // недосяжний кластер: відкладаємо його й пробуємо решту від іншої площадки
             break; }
@@ -342,6 +353,7 @@ int main(int argc, char **argv) {
             if (fscanf(f, "%d %lf %lf %d %d", &n->id, &a, &b, &n->plane, &n->ord) != 5) return 2;
             for (int k = 0; k < NK; k++) { if (HW[k] <= a + 1e-6) n->kn = k; if (HW[k] <= b + 1e-6) n->k = k; } }
         else if (!strcmp(w, "tidy")) { if (fscanf(f, "%d", &tidyOn) != 1) return 2; }
+        else if (!strcmp(w, "cost")) { if (fscanf(f, "%lf %lf %lf", &VC, &VG, &TOP) != 3) return 2; }
         else if (!strcmp(w, "iters")) { if (fscanf(f, "%d", &iters) != 1) return 2; }
     }
     fclose(f);
