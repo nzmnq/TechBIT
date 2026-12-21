@@ -6,6 +6,7 @@
   - два каскади на колесо: зарядовий підсилювач (~3, як у v1) і підсилювач напруги (x3);
   - LM2596 замість Mini360: вхід до 30 В, захист від переполюсовки й викидів;
   - без датчика температури;
+  - шина CAN і живлення наскрізні: клемник зверху (J3) і знизу (J4);
   - двостороння плата під домашнє травлення.
 
 Клас аркуша й символи беремо з hardware/v2/scripts/gen_axle_node_v2.py.
@@ -28,7 +29,7 @@ OUT = os.path.normpath(os.path.join(HERE, "..", "kicad"))
 LIB = "TechBIT_v1_1"
 
 g.OUT, g.PROJECT, g.LIB = OUT, PROJECT, LIB
-g.DATE, g.REV = "2026-12-21", "1.1"
+g.DATE, g.REV = "2026-12-22", "1.1"
 g.NS = uuid.UUID("5b1f0c1e-6a55-4c35-9a0e-0f7d2f1d1c11")
 g.ROOT_UUID = g.uid("root")
 g.PARTS = {}
@@ -147,15 +148,25 @@ def draw():
     s.text("ЖИВЛЕННЯ: 12/24 В (до 30 В) -> 5 В -> 3,3 В", (12, 16), 2.2, True)
     s.text("LM2596 перед пайкою виставити на 5,0 В. D1 захищає від переполюсовки, D2 - від викидів бортмережі.\n"
            "D3 не пускає 5 В з USB у LM2596.", (12, 23))
-    s.sym("Connector_Generic:Conn_01x04", "J3", "PWR_CAN", (18, y + 2), mirror="y", fp=MKDS.format(n=4))
+    s.sym("Connector_Generic:Conn_01x04", "J3", "BUS_TOP", (18, y + 2), mirror="y", fp=MKDS.format(n=4))
     s.wire((22, y), (36, y))
     s.lab("VIN", (26, y))
     s.wire((22, y + 2), (26, y + 2))
     s.pwr("GND", (26, y + 2))
     s.wire((22, y + 4), (30, y + 4))
-    s.lab("CAN_L", (30, y + 4))
+    s.lab("CAN_H", (30, y + 4))
     s.wire((22, y + 6), (30, y + 6))
-    s.lab("CAN_H", (30, y + 6))
+    s.lab("CAN_L", (30, y + 6))
+    # другий клемник шини: ті самі чотири кола, порядок дзеркальний, бо він повернутий до протилежного краю
+    s.sym("Connector_Generic:Conn_01x04", "J4", "BUS_BOTTOM", (18, y + 20), mirror="y", fp=MKDS.format(n=4))
+    for i, net in enumerate(("CAN_L", "CAN_H", None, "VIN")):
+        yy = y + 18 + 2 * i
+        s.wire((22, yy), (30 if net else 26, yy))
+        if net:
+            s.lab(net, (30, yy))
+        else:
+            s.pwr("GND", (26, yy))
+    s.text("J3 і J4 з'єднані між собою: шина й живлення\nідуть крізь плату до наступної осі.", (12, y + 32))
     p = s.ser("Device:D_Schottky", "D1", "SS34", g.SMA, (36, y), pin="2", ref_at=(0, -3.2), val_at=(0, 3.2))
     s.wire(p, (62, y))
     s.lab("VIN_P", (43, y))
@@ -263,7 +274,7 @@ ADC_{side}: R{n}5.2 C{n}4.1 U2.{adc_pin}"""
 
 
 g.EXPECTED = f"""
-VIN: J3.1 D1.2
+VIN: J3.1 J4.4 D1.2
 VIN_P: D1.1 D2.1 MOD1.1
 5V_BUCK: MOD1.3 D3.2
 +5V: D3.1 C1.1 U2.16
@@ -272,9 +283,9 @@ VIN_P: D1.1 D2.1 MOD1.1
 VREF: R2.2 R3.1 C3.1 C4.1 U1.3 U3.3 R14.2 R24.2
 CAN_TX: U2.8 MOD2.3
 CAN_RX: U2.7 MOD2.4
-CAN_L: MOD2.5 J3.3
-CAN_H: MOD2.6 J3.4
-GND: J1.2 J2.2 J3.2 D2.2 MOD1.2 MOD1.4 C1.2 C2.2 R3.2 C3.2 C4.2 D11.1 D21.1 U1.4 U3.4 C14.2 C24.2 C15.2 C25.2 U2.15 MOD2.2
+CAN_L: MOD2.5 J3.4 J4.1
+CAN_H: MOD2.6 J3.3 J4.2
+GND: J1.2 J2.2 J3.2 J4.3 D2.2 MOD1.2 MOD1.4 C1.2 C2.2 R3.2 C3.2 C4.2 D11.1 D21.1 U1.4 U3.4 C14.2 C24.2 C15.2 C25.2 U2.15 MOD2.2
 """ + chan_expected("L", 1, "J1", "U1", 11) + chan_expected("R", 2, "J2", "U3", 12)
 g.EXPECTED = "\n".join(x for x in g.EXPECTED.splitlines() if x.strip())
 g.EXPECTED_NC = [f"U2.{n}" for n in (1, 2, 3, 4, 5, 6, 9, 10, 13)]

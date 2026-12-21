@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PDF 1:1 для травлення осьового модуля v1.1: пластина 151 x 102 мм, 6 плат (на три авто), A4.
+"""PDF 1:1 для травлення осьового модуля v1.1: пластина 151 x 102 мм, 4 плати (на два авто), A4.
 
   python3 hardware/v1.1/scripts/make_print.py                       # 100 %
   python3 hardware/v1.1/scripts/make_print.py --sx 100.4 --sy 99.7  # поправка на принтер, %
@@ -22,13 +22,13 @@ PCB = os.path.join(DIR, "kicad", "Axle_Sensor_Amplifier.kicad_pcb")
 CLI = os.environ.get("KICAD_CLI", "/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli")
 CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 OX, OY = 80.0, 80.0                       # лівий верхній кут плати в KiCad
-BW, BH = 50.0, 46.0
+BW, BH = 50.0, 52.5
 PAGE_W, PAGE_H = 210.0, 297.0
 PW, PH = 151.0, 102.0
 PX, PY = (PAGE_W - PW) / 2, (28.0, 150.0)  # дві рамки на аркуші
 GAP_X, GAP_Y = 3.0, 1.0                    # пропил між платами
-SLOTS = [((PW - 3 * BH - 2 * GAP_X) / 2 + i * (BH + GAP_X), (PH - 2 * BW - GAP_Y) / 2 + j * (BW + GAP_Y))
-         for j in range(2) for i in range(3)]
+SLOTS = [((PW - 2 * BH - GAP_X) / 2 + i * (BH + GAP_X), (PH - 2 * BW - GAP_Y) / 2 + j * (BW + GAP_Y))
+         for j in range(2) for i in range(2)]
 
 ART = {  # ключ: (шари, отвори: 0 - немає, 2 - справжній розмір)
     "bcu": ("B.Cu,Edge.Cuts", 2), "fcu": ("F.Cu,Edge.Cuts", 2),
@@ -53,7 +53,7 @@ def export(key, tmp):
 
 
 def board(art, key, opacity=1):
-    """Плата 50 x 46 мм у власних координатах; за край виходять лише клемники на шовкографії."""
+    """Плата 50 x 52,5 мм у власних координатах; за край виходять лише клемники на шовкографії."""
     return f'<g transform="translate({-OX} {-OY})" opacity="{opacity}">{art[key]}</g>'
 
 
@@ -110,7 +110,7 @@ def parts():
 
 def assembly(art):
     comp, vias = parts()
-    k = 2.6
+    k = 2.3
     x0 = (PAGE_W - BW * k) / 2
     holes = "".join(f'<circle cx="{x}" cy="{y}" r="0.8" fill="#000"/>' for x, y in vias)
     edge = f'<rect width="{BW}" height="{BH}" class="l"/>'
@@ -136,10 +136,10 @@ def fit(art):
     b = f'<g transform="translate(80 128)">{board(art, "bmask")}</g>'
     note = ("LM2596: на кожен вивід є два отвори. Познач пару, що збіглася з твоїм модулем, і свердли лише її.",
             "Полярність LM2596: вхід (IN) справа, вихід (OUT) зліва, плюси з боку ESP32.",
-            "ESP32-C3 і модуль CAN стоять впритул. Поклади їх разом і перевір, що не впираються один в одного й у J3.",
+            "ESP32-C3 і модуль CAN стоять впритул. Поклади їх разом і перевір, що не впираються один в одного й у J4.",
             "Не збіглося: не трави плату, спершу виправ посадкове місце.")
     return (f'<text x="{PX}" y="28" class="b">Вигляд згори 1:1. Приклади сюди LM2596, ESP32-C3, модуль CAN, клемники</text>{a}'
-            + "".join(f'<text x="{PX}" y="{88 + 4 * i}" class="t">{t}</text>' for i, t in enumerate(note))
+            + "".join(f'<text x="{PX}" y="{92 + 4 * i}" class="t">{t}</text>' for i, t in enumerate(note))
             + f'<text x="{PX}" y="123" class="b">Площадки 1:1 (вигляд згори крізь плату), для перевірки SMD-корпусів</text>{b}')
 
 
@@ -182,7 +182,7 @@ def main():
                 "скріпи й встав пластину")
         jobs = {
             "Copper_Plate_151x102_A4.pdf": [
-                page("Мідь: 6 плат на одну пластину, по 2 на авто",
+                page("Мідь: 4 плати на одну пластину, по 2 на авто",
                      plate(art, "bcu", False, PY[0], "НИЗ (B.Cu), не дзеркально")
                      + plate(art, "fcu", True, PY[1], "ВЕРХ (F.Cu), дзеркально") + ruler(), sx, sy, fold)],
             "Silkscreen_Plate_151x102_A4.pdf": [
@@ -195,7 +195,7 @@ def main():
                      + plate(art, "fmask", True, PY[1], "ВЕРХ (F.Mask), тонером до плати") + ruler(), sx, sy)],
             "Fit_Check_and_Assembly_A4.pdf": [
                 page("Перевірка модулів на папері 1:1 (зробити до травлення)", fit(art) + ruler(), sx, sy),
-                page("Монтажна карта, збільшено в 2,6 раза", assembly(art), 1, 1,
+                page("Монтажна карта, збільшено в 2,3 раза", assembly(art), 1, 1,
                      "Номінали підписані на деталях")]}
         for f in [ex.submit(write, p, n, tmp) for n, p in jobs.items()]:
             print("saved", f.result())
