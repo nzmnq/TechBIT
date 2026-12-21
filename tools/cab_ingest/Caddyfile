@@ -8,15 +8,18 @@
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
-		Referrer-Policy "no-referrer"
+		Referrer-Policy "strict-origin-when-cross-origin"
 		-Server
 	}
 
-	# Modem telemetry ingest (authenticated per board by X-Device-Key)
+	# Modem telemetry ingest & OTA binary download (authenticated per board via X-Device-Key)
 	handle /api/ingest {
 		reverse_proxy cab-ingest:8787
 	}
 	handle /api/v1/ingest {
+		reverse_proxy cab-ingest:8787
+	}
+	handle /api/ota/download/* {
 		reverse_proxy cab-ingest:8787
 	}
 	handle /api/health {
@@ -31,13 +34,8 @@
 	}
 
 	# Dispatcher Web Console & API
-	# On a public VPS, uncomment basic_auth below (generate hash via:
-	#   docker run --rm caddy:2-alpine caddy hash-password --plaintext 'your-password'
-	# ) so only authorized dispatchers can view the fleet or toggle admin tools.
+	# Protected by built-in session login when TECHBIT_DISPATCHER_PASS is set in .env.
 	handle {
-		# basic_auth {
-		# 	dispatcher $2a$14$REPLACE_WITH_BCRYPT_HASH
-		# }
 		reverse_proxy cab-ingest:8787
 	}
 }

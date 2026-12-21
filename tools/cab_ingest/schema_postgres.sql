@@ -108,6 +108,28 @@ CREATE TABLE IF NOT EXISTS alerts (
 CREATE INDEX IF NOT EXISTS idx_alerts_ts ON alerts (ts_utc DESC);
 CREATE INDEX IF NOT EXISTS idx_alerts_unreviewed ON alerts (severity, ts_utc DESC) WHERE mechanic_label = 'unreviewed';
 
+CREATE TABLE IF NOT EXISTS device_keys (
+    dev_id      TEXT PRIMARY KEY,
+    key_sha256  TEXT NOT NULL,
+    key_hint    TEXT NOT NULL DEFAULT '',
+    fleet_name  TEXT NOT NULL DEFAULT 'Default Fleet',
+    label       TEXT NOT NULL DEFAULT '',
+    enabled     BOOLEAN NOT NULL DEFAULT TRUE,
+    created_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_utc TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ota_releases (
+    version        TEXT PRIMARY KEY,
+    filename       TEXT NOT NULL,
+    size_bytes     INTEGER NOT NULL,
+    sha256         TEXT NOT NULL,
+    notes          TEXT NOT NULL DEFAULT '',
+    is_active      BOOLEAN NOT NULL DEFAULT FALSE,
+    uploaded_utc   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    download_count INTEGER NOT NULL DEFAULT 0
+);
+
 -- Clean ML training export view: joins verified mechanic labels with wheel telemetry
 CREATE OR REPLACE VIEW ml_training_samples AS
 SELECT

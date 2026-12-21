@@ -10,15 +10,21 @@ Implements:
 
 from __future__ import annotations
 
-from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
 import json
+import os
 from pathlib import Path
 import sqlite3
+import tempfile
 import threading
 from typing import Any, Dict, List, Optional, Tuple
 
+from .auth import generate_device_key, hash_device_key, parse_semver
+from .config import DeviceRecord
 from .validator import (
+    DEV_ID_RE,
     EVENT_TYPE_UK,
     IngestBatch,
     IngestRecord,
@@ -68,6 +74,7 @@ class FleetStorage:
             cur = self._conn.cursor()
             cur.execute("PRAGMA journal_mode=WAL;")
             cur.execute("PRAGMA synchronous=NORMAL;")
+            cur.execute("PRAGMA busy_timeout=5000;")
             cur.execute("PRAGMA foreign_keys=ON;")
             cur.executescript(
                 """
@@ -122,6 +129,9 @@ class FleetStorage:
                 CREATE INDEX IF NOT EXISTS idx_tel_dev_ts
                     ON telemetry_records(dev_id, id DESC);
 
+                CREATE INDEX IF NOT EXISTS idx_tel_dev_tsutc
+                    ON telemetry_records(dev_id, ts_utc DESC, id DESC);
+
                 CREATE TABLE IF NOT EXISTS hitch_history (
                     id              INTEGER PRIMARY KEY AUTOINCREMENT,
                     dev_id          TEXT NOT NULL,
@@ -163,9 +173,435 @@ class FleetStorage:
 
                 CREATE INDEX IF NOT EXISTS idx_alerts_ts
                     ON alerts(id DESC);
+
+                CREATE TABLE IF NOT EXISTS device_keys (
+                    dev_id      TEXT PRIMARY KEY,
+                    key_sha256  TEXT NOT NULL,
+                    key_hint    TEXT NOT NULL DEFAULT '',
+                    fleet_name  TEXT NOT NULL DEFAULT 'Default Fleet',
+                    label       TEXT NOT NULL DEFAULT '',
+                    enabled     INTEGER NOT NULL DEFAULT 1,
+                    created_utc TEXT NOT NULL,
+                    updated_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS ota_releases (
+                    version        TEXT PRIMARY KEY,
+                    filename       TEXT NOT NULL,
+                    size_bytes     INTEGER NOT NULL,
+                    sha256         TEXT NOT NULL,
+                    notes          TEXT NOT NULL DEFAULT '',
+                    is_active      INTEGER NOT NULL DEFAULT 0,
+                    uploaded_utc   TEXT NOT NULL,
+                    download_count INTEGER NOT NULL DEFAULT 0
+                );
                 """
             )
             self._conn.commit()
+
+    def sync_configured_devices(self, devices: Dict[str, DeviceRecord]) -> None:
+        """Seeds device_keys from devices.json / DEMO_DEVICE_KEYS without overwriting UI edits."""
+        if not devices:
+            return
+        now = _utc_now_iso()
+        with self._lock:
+            cur = self._conn.cursor()
+            for rec in devices.values():
+                digest = hash_device_key(rec.key)
+                hint = rec.key[-4:] if len(rec.key) >= 4 else "****"
+                cur.execute(
+                    """
+                    INSERT OR IGNORE INTO device_keys (
+                        dev_id, key_sha256, key_hint, fleet_name, label, enabled, created_utc, updated_utc
+                    ) VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+                    """,
+                    (rec.dev_id, digest, hint, rec.fleet, rec.label, now, now),
+                )
+            self._conn.commit()
+
+    def verify_device_key(self, dev_id: str, provided_key: str) -> Optional[DeviceRecord]:
+        """Constant-time verification against hashed device_keys registry."""
+        if not dev_id or not provided_key:
+            return None
+        provided_hash = hash_device_key(provided_key)
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT dev_id, key_sha256, fleet_name, label, enabled
+                FROM device_keys
+                WHERE dev_id = ?
+                """,
+                (dev_id,),
+            ).fetchone()
+        if row is None or not row["enabled"]:
+            return None
+        if hmac.compare_digest(row["key_sha256"], provided_hash):
+            return DeviceRecord(
+                dev_id=row["dev_id"],
+                key="",
+                fleet=row["fleet_name"],
+                label=row["label"],
+            )
+        return None
+
+    def list_registered_devices(self) -> List[Dict[str, Any]]:
+        """Lists all provisioned cab boards joined with their latest live telemetry status."""
+        now_epoch = datetime.now(timezone.utc).timestamp()
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT k.dev_id, k.key_hint, k.fleet_name, k.label, k.enabled,
+                       k.created_utc, k.updated_utc,
+                       d.fw_version, d.tractor_id, d.trailer_id, d.last_seen_utc,
+                       d.total_records, d.severity
+                FROM device_keys k
+                LEFT JOIN devices d ON d.dev_id = k.dev_id
+                ORDER BY k.enabled DESC, k.dev_id ASC
+                """
+            ).fetchall()
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            last_seen = r["last_seen_utc"] or ""
+            seen_epoch = _parse_epoch(last_seen) if last_seen else 0.0
+            online = seen_epoch > 0 and (now_epoch - seen_epoch) <= self.offline_after_sec
+            out.append(
+                {
+                    "dev_id": r["dev_id"],
+                    "key_hint": r["key_hint"],
+                    "fleet_name": r["fleet_name"],
+                    "label": r["label"],
+                    "enabled": bool(r["enabled"]),
+                    "created_utc": r["created_utc"],
+                    "updated_utc": r["updated_utc"],
+                    "fw": r["fw_version"] or "",
+                    "tractor": r["tractor_id"] or "",
+                    "trailer": r["trailer_id"] or "",
+                    "last_seen_utc": last_seen,
+                    "online": online,
+                    "total_records": int(r["total_records"] or 0),
+                    "severity": int(r["severity"] or 0),
+                }
+            )
+        return out
+
+    def create_device(
+        self,
+        dev_id: str,
+        *,
+        fleet_name: str = "Default Fleet",
+        label: str = "",
+        raw_key: Optional[str] = None,
+    ) -> Tuple[Dict[str, Any], str]:
+        clean_id = dev_id.strip()
+        if not DEV_ID_RE.match(clean_id):
+            raise ValueError("Invalid dev_id (use 3-24 chars: A-Z, 0-9, _, -)")
+        clean_fleet = (fleet_name or "Default Fleet").strip()[:64] or "Default Fleet"
+        clean_label = (label or "").strip()[:80]
+        secret_key = raw_key.strip() if raw_key and raw_key.strip() else generate_device_key()
+        if len(secret_key) < 8 or len(secret_key) > 128:
+            raise ValueError("Device key length must be between 8 and 128 characters")
+        digest = hash_device_key(secret_key)
+        hint = secret_key[-4:]
+        now = _utc_now_iso()
+        with self._lock, self._conn:
+            cur = self._conn.cursor()
+            exists = cur.execute(
+                "SELECT 1 FROM device_keys WHERE dev_id = ?", (clean_id,)
+            ).fetchone()
+            if exists is not None:
+                raise ValueError(f"Device '{clean_id}' already exists")
+            cur.execute(
+                """
+                INSERT INTO device_keys (
+                    dev_id, key_sha256, key_hint, fleet_name, label, enabled, created_utc, updated_utc
+                ) VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+                """,
+                (clean_id, digest, hint, clean_fleet, clean_label, now, now),
+            )
+            rec = self._get_registered_device_locked(clean_id)
+        if rec is None:
+            raise RuntimeError(f"Failed to read created device '{clean_id}'")
+        return rec, secret_key
+
+    def _get_registered_device_locked(self, dev_id: str) -> Optional[Dict[str, Any]]:
+        now_epoch = datetime.now(timezone.utc).timestamp()
+        r = self._conn.execute(
+            """
+            SELECT k.dev_id, k.key_hint, k.fleet_name, k.label, k.enabled,
+                   k.created_utc, k.updated_utc,
+                   d.fw_version, d.tractor_id, d.trailer_id, d.last_seen_utc,
+                   d.total_records, d.severity
+            FROM device_keys k
+            LEFT JOIN devices d ON d.dev_id = k.dev_id
+            WHERE k.dev_id = ?
+            """,
+            (dev_id,),
+        ).fetchone()
+        if r is None:
+            return None
+        last_seen = r["last_seen_utc"] or ""
+        seen_epoch = _parse_epoch(last_seen) if last_seen else 0.0
+        online = seen_epoch > 0 and (now_epoch - seen_epoch) <= self.offline_after_sec
+        return {
+            "dev_id": r["dev_id"],
+            "key_hint": r["key_hint"],
+            "fleet_name": r["fleet_name"],
+            "label": r["label"],
+            "enabled": bool(r["enabled"]),
+            "created_utc": r["created_utc"],
+            "updated_utc": r["updated_utc"],
+            "fw": r["fw_version"] or "",
+            "tractor": r["tractor_id"] or "",
+            "trailer": r["trailer_id"] or "",
+            "last_seen_utc": last_seen,
+            "online": online,
+            "total_records": int(r["total_records"] or 0),
+            "severity": int(r["severity"] or 0),
+        }
+
+    def update_device(
+        self,
+        dev_id: str,
+        *,
+        fleet_name: Optional[str] = None,
+        label: Optional[str] = None,
+        enabled: Optional[bool] = None,
+    ) -> Optional[Dict[str, Any]]:
+        now = _utc_now_iso()
+        with self._lock, self._conn:
+            cur = self._conn.cursor()
+            row = cur.execute(
+                "SELECT fleet_name, label, enabled FROM device_keys WHERE dev_id = ?",
+                (dev_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            new_fleet = (
+                fleet_name.strip()[:64] if fleet_name is not None and fleet_name.strip() else row["fleet_name"]
+            )
+            new_label = label.strip()[:80] if label is not None else row["label"]
+            new_enabled = (1 if enabled else 0) if enabled is not None else row["enabled"]
+            cur.execute(
+                """
+                UPDATE device_keys
+                SET fleet_name = ?, label = ?, enabled = ?, updated_utc = ?
+                WHERE dev_id = ?
+                """,
+                (new_fleet, new_label, new_enabled, now, dev_id),
+            )
+            cur.execute(
+                "UPDATE devices SET fleet_name = ?, label = ? WHERE dev_id = ?",
+                (new_fleet, new_label, dev_id),
+            )
+            return self._get_registered_device_locked(dev_id)
+
+    def rotate_device_key(self, dev_id: str) -> Optional[Tuple[Dict[str, Any], str]]:
+        new_key = generate_device_key()
+        digest = hash_device_key(new_key)
+        hint = new_key[-4:]
+        now = _utc_now_iso()
+        with self._lock, self._conn:
+            cur = self._conn.cursor()
+            cur.execute(
+                """
+                UPDATE device_keys
+                SET key_sha256 = ?, key_hint = ?, enabled = 1, updated_utc = ?
+                WHERE dev_id = ?
+                """,
+                (digest, hint, now, dev_id),
+            )
+            if cur.rowcount == 0:
+                return None
+            rec = self._get_registered_device_locked(dev_id)
+        return (rec, new_key) if rec is not None else None
+
+    def delete_device(self, dev_id: str) -> bool:
+        with self._lock, self._conn:
+            cur = self._conn.cursor()
+            cur.execute("DELETE FROM device_keys WHERE dev_id = ?", (dev_id,))
+            return cur.rowcount > 0
+
+    def save_ota_release(
+        self,
+        *,
+        version: str,
+        data: bytes,
+        ota_dir: Path,
+        notes: str = "",
+        activate: bool = False,
+        max_bytes: int = 4 * 1024 * 1024,
+    ) -> Dict[str, Any]:
+        clean_ver = version.strip().lstrip("v")
+        if parse_semver(clean_ver) is None:
+            raise ValueError("Version must follow MAJOR.MINOR.PATCH (e.g. 3.1.0)")
+        if not data:
+            raise ValueError("Firmware binary cannot be empty")
+        if len(data) > max_bytes:
+            raise ValueError(f"Firmware binary exceeds maximum size ({max_bytes} bytes)")
+
+        sha256 = hashlib.sha256(data).hexdigest()
+        now = _utc_now_iso()
+        clean_notes = notes.strip()[:240]
+        filename = f"cab_screen_v2_{clean_ver}.bin"
+
+        with self._lock, self._conn:
+            ota_dir.mkdir(parents=True, exist_ok=True)
+            target = (ota_dir / filename).resolve()
+            target.relative_to(ota_dir.resolve())
+
+            tmp_path: Optional[Path] = None
+            try:
+                with tempfile.NamedTemporaryFile(dir=ota_dir, prefix=".ota_", suffix=".tmp", delete=False) as tf:
+                    tmp_path = Path(tf.name)
+                    tf.write(data)
+                    tf.flush()
+                    os.fsync(tf.fileno())
+                os.replace(tmp_path, target)
+                tmp_path = None
+            finally:
+                if tmp_path is not None and tmp_path.exists():
+                    tmp_path.unlink(missing_ok=True)
+
+            cur = self._conn.cursor()
+            if activate:
+                cur.execute("UPDATE ota_releases SET is_active = 0")
+            cur.execute(
+                """
+                INSERT INTO ota_releases (
+                    version, filename, size_bytes, sha256, notes, is_active, uploaded_utc, download_count
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+                ON CONFLICT(version) DO UPDATE SET
+                    filename = excluded.filename,
+                    size_bytes = excluded.size_bytes,
+                    sha256 = excluded.sha256,
+                    notes = excluded.notes,
+                    is_active = CASE WHEN excluded.is_active = 1 THEN 1 ELSE ota_releases.is_active END,
+                    uploaded_utc = excluded.uploaded_utc
+                """,
+                (clean_ver, filename, len(data), sha256, clean_notes, 1 if activate else 0, now),
+            )
+            row = cur.execute(
+                "SELECT * FROM ota_releases WHERE version = ?", (clean_ver,)
+            ).fetchone()
+        return self._serialize_ota(row)
+
+    def _serialize_ota(self, row: sqlite3.Row) -> Dict[str, Any]:
+        return {
+            "version": row["version"],
+            "filename": row["filename"],
+            "size_bytes": int(row["size_bytes"]),
+            "sha256": row["sha256"],
+            "notes": row["notes"],
+            "is_active": bool(row["is_active"]),
+            "uploaded_utc": row["uploaded_utc"],
+            "download_count": int(row["download_count"]),
+        }
+
+    def list_ota_releases(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM ota_releases ORDER BY is_active DESC, uploaded_utc DESC"
+            ).fetchall()
+        return [self._serialize_ota(r) for r in rows]
+
+    def get_active_ota_release(self) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM ota_releases WHERE is_active = 1 LIMIT 1"
+            ).fetchone()
+        return self._serialize_ota(row) if row is not None else None
+
+    def get_ota_release(self, version: str) -> Optional[Dict[str, Any]]:
+        clean_ver = version.strip().lstrip("v")
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM ota_releases WHERE version = ?", (clean_ver,)
+            ).fetchone()
+        return self._serialize_ota(row) if row is not None else None
+
+    def set_active_ota_release(self, version: Optional[str]) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            cur = self._conn.cursor()
+            if version is None or not version.strip():
+                cur.execute("UPDATE ota_releases SET is_active = 0")
+                self._conn.commit()
+                return None
+            clean_ver = version.strip().lstrip("v")
+            exists = cur.execute(
+                "SELECT 1 FROM ota_releases WHERE version = ?", (clean_ver,)
+            ).fetchone()
+            if exists is None:
+                raise KeyError(clean_ver)
+            cur.execute("UPDATE ota_releases SET is_active = 0")
+            cur.execute("UPDATE ota_releases SET is_active = 1 WHERE version = ?", (clean_ver,))
+            self._conn.commit()
+            row = cur.execute(
+                "SELECT * FROM ota_releases WHERE version = ?", (clean_ver,)
+            ).fetchone()
+        return self._serialize_ota(row) if row is not None else None
+
+    def increment_ota_downloads(self, version: str) -> None:
+        clean_ver = version.strip().lstrip("v")
+        with self._lock:
+            self._conn.execute(
+                "UPDATE ota_releases SET download_count = download_count + 1 WHERE version = ?",
+                (clean_ver,),
+            )
+            self._conn.commit()
+
+    def export_ml_rows(self, *, labeled_only: bool = True, limit: int = 10000) -> List[Dict[str, Any]]:
+        """Exports alerts joined with full wheel snapshots for ML training / Excel audits."""
+        where_clause = "WHERE a.mechanic_label != 'unreviewed'" if labeled_only else ""
+        safe_limit = max(1, min(50000, int(limit)))
+        with self._lock:
+            rows = self._conn.execute(
+                f"""
+                SELECT a.id AS alert_id, a.dev_id, a.rec_id, a.ts_utc, a.fleet_name,
+                       a.tractor_id, a.trailer_id, a.unbound, a.alert_type, a.alarm_id,
+                       a.severity, a.wheel_code, a.reason, a.max_temp_c, a.max_delta_c,
+                       a.kmh, a.lat, a.lon, a.mechanic_label, a.mechanic_note,
+                       a.labeled_by, a.labeled_utc,
+                       t.vbus, t.wheels_json
+                FROM alerts a
+                LEFT JOIN telemetry_records t
+                    ON t.dev_id = a.dev_id AND t.rec_id = a.rec_id
+                {where_clause}
+                ORDER BY a.id DESC
+                LIMIT ?
+                """,
+                (safe_limit,),
+            ).fetchall()
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            out.append(
+                {
+                    "alert_id": r["alert_id"],
+                    "dev_id": r["dev_id"],
+                    "rec_id": r["rec_id"],
+                    "ts_utc": r["ts_utc"],
+                    "fleet_name": r["fleet_name"],
+                    "tractor": r["tractor_id"],
+                    "trailer": r["trailer_id"],
+                    "unbound": bool(r["unbound"]),
+                    "alert_type": r["alert_type"],
+                    "alarm_id": r["alarm_id"],
+                    "firmware_severity": r["severity"],
+                    "wheel_code": r["wheel_code"],
+                    "firmware_reason": r["reason"],
+                    "max_temp_c": r["max_temp_c"],
+                    "max_delta_c": r["max_delta_c"],
+                    "kmh": r["kmh"],
+                    "vbus": r["vbus"],
+                    "lat": r["lat"],
+                    "lon": r["lon"],
+                    "mechanic_label": r["mechanic_label"],
+                    "mechanic_note": r["mechanic_note"],
+                    "labeled_by": r["labeled_by"],
+                    "labeled_utc": r["labeled_utc"],
+                    "wheels": json.loads(r["wheels_json"] or "[]"),
+                }
+            )
+        return out
 
     def ingest_batch(
         self,
@@ -185,7 +621,7 @@ class FleetStorage:
         new_alerts: List[Dict[str, Any]] = []
         duplicates = 0
 
-        with self._lock:
+        with self._lock, self._conn:
             cur = self._conn.cursor()
 
             # Ensure device row exists before updating
@@ -203,12 +639,13 @@ class FleetStorage:
             )
 
             existing_dev = cur.execute(
-                "SELECT tractor_id, trailer_id, severity FROM devices WHERE dev_id = ?",
+                "SELECT tractor_id, trailer_id, severity, last_rec_utc FROM devices WHERE dev_id = ?",
                 (batch.dev_id,),
             ).fetchone()
             cur_tractor = existing_dev["tractor_id"] if existing_dev else ""
             cur_trailer = existing_dev["trailer_id"] if existing_dev else ""
             cur_severity = int(existing_dev["severity"]) if existing_dev else 0
+            cur_last_rec = existing_dev["last_rec_utc"] if existing_dev else ""
 
             accepted_raw_recs: List[Dict[str, Any]] = []
             raw_recs_list = raw_payload.get("recs", [])
@@ -216,7 +653,13 @@ class FleetStorage:
             for idx, rec in enumerate(batch.records):
                 wheels_json = json.dumps(
                     [
-                        {"w": w.code, "c": w.temp_c, "vib": w.vib_level, "sev": w.sev}
+                        {
+                            "w": w.code,
+                            "c": w.temp_c,
+                            "vib": w.vib_level,
+                            "sev": w.sev,
+                            "open": w.sensor_open,
+                        }
                         for w in rec.wheels
                     ],
                     ensure_ascii=False,
@@ -265,9 +708,13 @@ class FleetStorage:
                 if idx < len(raw_recs_list) and isinstance(raw_recs_list[idx], dict):
                     accepted_raw_recs.append(raw_recs_list[idx])
 
-                # Track trailer hitch changes
+                # Spec 9.2 backfill guard: older drained history must NOT overwrite live state
+                is_fresher = (not cur_last_rec) or (rec.ts_utc >= cur_last_rec)
+
+                # Track trailer hitch changes (only on live/fresher packets)
                 if (
-                    not rec.unbound
+                    is_fresher
+                    and not rec.unbound
                     and rec.tractor
                     and (rec.trailer != cur_trailer or rec.tractor != cur_tractor or rec.rec_type == "trailer_changed")
                 ):
@@ -290,8 +737,8 @@ class FleetStorage:
                     cur_tractor = rec.tractor
                     cur_trailer = rec.trailer
 
-                # Update live device snapshot (unbound alarms must NOT overwrite own truck's wheels)
-                if not rec.unbound:
+                # Update live device snapshot only when fresher and not an unbound foreign trailer
+                if is_fresher and not rec.unbound:
                     moving_red = 1 if rec.rec_type == "moving_with_red" else 0
                     cur.execute(
                         """
@@ -342,6 +789,7 @@ class FleetStorage:
                             batch.dev_id,
                         ),
                     )
+                    cur_last_rec = rec.ts_utc
                 else:
                     cur.execute(
                         "UPDATE devices SET total_records = total_records + 1 WHERE dev_id = ?",
@@ -353,7 +801,7 @@ class FleetStorage:
                 should_alert = rec.rec_type in ALERT_TYPES or (
                     rec.rec_type == "state" and rec.severity >= 2 and rec.severity > cur_severity
                 )
-                if not rec.unbound and rec.rec_type != "boot":
+                if is_fresher and not rec.unbound and rec.rec_type != "boot":
                     cur_severity = rec.severity
                 if should_alert:
                     alert_sev = rec.severity
@@ -399,9 +847,7 @@ class FleetStorage:
                         if alert_row is not None:
                             new_alerts.append(self._serialize_alert(alert_row))
 
-            self._conn.commit()
-
-            # Spec 9.4: Append raw accepted records to JSON Lines archive
+            # Spec 9.4: Append raw accepted records to JSON Lines archive before committing DB
             if accepted_raw_recs:
                 line = json.dumps(
                     {
@@ -517,6 +963,12 @@ class FleetStorage:
             unreviewed_alerts = self._conn.execute(
                 "SELECT COUNT(*) AS c FROM alerts WHERE severity >= 2 AND mechanic_label = 'unreviewed'"
             ).fetchone()["c"]
+            labeled_alerts = self._conn.execute(
+                "SELECT COUNT(*) AS c FROM alerts WHERE mechanic_label != 'unreviewed'"
+            ).fetchone()["c"]
+            registered_devices = self._conn.execute(
+                "SELECT COUNT(*) AS c FROM device_keys WHERE enabled = 1"
+            ).fetchone()["c"]
 
         vehicles = [self._serialize_device(r, now_epoch) for r in rows]
         vehicles.sort(key=lambda v: (v["priority"], -(v["max_temp_c"] or -999.0), v["tractor"]))
@@ -536,11 +988,19 @@ class FleetStorage:
             "generated_utc": _utc_now_iso(),
             "counts": counts,
             "unreviewed_alerts": int(unreviewed_alerts),
+            "labeled_alerts": int(labeled_alerts),
+            "registered_devices": int(registered_devices),
             "vehicles": vehicles,
         }
 
-    def get_vehicle_detail(self, dev_id: str, history_limit: int = 48) -> Optional[Dict[str, Any]]:
-        now_epoch = datetime.now(timezone.utc).timestamp()
+    def get_vehicle_detail(
+        self, dev_id: str, history_limit: int = 120, hours: int = 0
+    ) -> Optional[Dict[str, Any]]:
+        now_dt = datetime.now(timezone.utc)
+        now_epoch = now_dt.timestamp()
+        cutoff_iso = (
+            (now_dt - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ") if hours > 0 else ""
+        )
         with self._lock:
             dev_row = self._conn.execute(
                 "SELECT * FROM devices WHERE dev_id = ?", (dev_id,)
@@ -548,17 +1008,30 @@ class FleetStorage:
             if dev_row is None:
                 return None
 
-            hist_rows = self._conn.execute(
-                """
-                SELECT rec_id, ts_utc, rec_type, kmh, vbus, severity,
-                       max_temp_c, max_delta_c, hottest_wheel, wheels_json
-                FROM telemetry_records
-                WHERE dev_id = ? AND unbound = 0
-                ORDER BY id DESC
-                LIMIT ?
-                """,
-                (dev_id, history_limit),
-            ).fetchall()
+            if cutoff_iso:
+                hist_rows = self._conn.execute(
+                    """
+                    SELECT rec_id, ts_utc, rec_type, lat, lon, kmh, vbus, severity,
+                           max_temp_c, max_delta_c, hottest_wheel, wheels_json
+                    FROM telemetry_records
+                    WHERE dev_id = ? AND unbound = 0 AND ts_utc >= ?
+                    ORDER BY ts_utc DESC, id DESC
+                    LIMIT ?
+                    """,
+                    (dev_id, cutoff_iso, history_limit),
+                ).fetchall()
+            else:
+                hist_rows = self._conn.execute(
+                    """
+                    SELECT rec_id, ts_utc, rec_type, lat, lon, kmh, vbus, severity,
+                           max_temp_c, max_delta_c, hottest_wheel, wheels_json
+                    FROM telemetry_records
+                    WHERE dev_id = ? AND unbound = 0
+                    ORDER BY ts_utc DESC, id DESC
+                    LIMIT ?
+                    """,
+                    (dev_id, history_limit),
+                ).fetchall()
 
             hitch_rows = self._conn.execute(
                 """
@@ -566,7 +1039,7 @@ class FleetStorage:
                 FROM hitch_history
                 WHERE dev_id = ?
                 ORDER BY id DESC
-                LIMIT 15
+                LIMIT 20
                 """,
                 (dev_id,),
             ).fetchall()
@@ -576,7 +1049,7 @@ class FleetStorage:
                 SELECT * FROM alerts
                 WHERE dev_id = ?
                 ORDER BY id DESC
-                LIMIT 25
+                LIMIT 30
                 """,
                 (dev_id,),
             ).fetchall()
@@ -588,6 +1061,8 @@ class FleetStorage:
                     "rec_id": r["rec_id"],
                     "ts_utc": r["ts_utc"],
                     "type": r["rec_type"],
+                    "lat": r["lat"],
+                    "lon": r["lon"],
                     "kmh": r["kmh"],
                     "vbus": r["vbus"],
                     "severity": r["severity"],

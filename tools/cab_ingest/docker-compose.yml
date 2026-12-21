@@ -18,10 +18,11 @@ services:
       TECHBIT_PORT: "8787"
       TECHBIT_DATA_DIR: "/data"
       TECHBIT_DEVICES_FILE: "/config/devices.json"
+      TECHBIT_TRUST_PROXY: "1"
       TECHBIT_ALLOW_DEMO_KEYS: "${TECHBIT_ALLOW_DEMO_KEYS:-0}"
     volumes:
       - ./data:/data
-      - ./devices.json:/config/devices.json:ro
+      - ./config:/config:ro
     expose:
       - "8787"
     healthcheck:

@@ -75,7 +75,7 @@ DEMO_TRUCKS: List[Dict[str, Any]] = [
 WHEEL_CODES = ("T1-L", "T1-R", "T2-L", "T2-R", "P1-L", "P1-R", "P3-L", "P3-R")
 
 _seq_lock = threading.Lock()
-_seq_counter = 100
+_seq_counter = (int(time.time()) % 90000) + 1000
 
 
 def _next_rec_id(boot: int = 17) -> str:

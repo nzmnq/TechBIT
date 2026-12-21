@@ -12,6 +12,7 @@ import hmac
 import json
 import os
 from pathlib import Path
+import secrets
 from typing import Dict, Optional
 
 
@@ -43,12 +44,18 @@ class ServerConfig:
     cfg_version: int = 1
     offline_after_sec: int = 1800  # 30 min without packets -> offline
     max_body_bytes: int = 65536
+    max_ota_bytes: int = 4 * 1024 * 1024  # 4 MiB max ESP32-S3 OTA image
     fault_mode: str = "normal"  # normal | http_500 | silent | drop_ack
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
     telegram_poll_callbacks: bool = False
     public_base_url: str = ""
+    trust_proxy: bool = False
     admin_token: str = ""
+    dispatcher_user: str = "dispatcher"
+    dispatcher_password: str = ""
+    session_secret: str = field(default_factory=lambda: secrets.token_hex(32))
+    session_ttl_sec: int = 43200
     devices: Dict[str, DeviceRecord] = field(default_factory=dict)
 
     @property
@@ -59,8 +66,20 @@ class ServerConfig:
     def jsonl_path(self) -> Path:
         return self.data_dir / "ingest.jsonl"
 
+    @property
+    def ota_dir(self) -> Path:
+        return self.data_dir / "ota"
+
+    @property
+    def auth_enabled(self) -> bool:
+        return bool(self.dispatcher_password)
+
+    @property
+    def cookie_secure(self) -> bool:
+        return self.public_base_url.lower().startswith("https://")
+
     def verify_device_key(self, dev_id: str, provided_key: str) -> Optional[DeviceRecord]:
-        """Constant-time verification of X-Device-Key for a specific device ID."""
+        """Constant-time verification of X-Device-Key for static configured devices."""
         if not dev_id or not provided_key:
             return None
         rec = self.devices.get(dev_id)
@@ -105,6 +124,8 @@ def load_config(
     devices_file: Optional[Path] = None,
     allow_demo_keys: Optional[bool] = None,
     fault_mode: Optional[str] = None,
+    dispatcher_user: Optional[str] = None,
+    dispatcher_password: Optional[str] = None,
 ) -> ServerConfig:
     base_dir = Path(__file__).resolve().parent
     resolved_data = data_dir or Path(os.environ.get("TECHBIT_DATA_DIR", str(base_dir / "data")))
@@ -115,14 +136,23 @@ def load_config(
     elif resolved_dev_file is None and (base_dir / "devices.json").exists():
         resolved_dev_file = base_dir / "devices.json"
 
+    resolved_host = host or os.environ.get("TECHBIT_HOST", "127.0.0.1")
+    disp_pass = (
+        dispatcher_password
+        if dispatcher_password is not None
+        else os.environ.get("TECHBIT_DISPATCHER_PASS", "").strip()
+    )
+    is_local_host = resolved_host in ("127.0.0.1", "localhost", "::1")
+    default_demo = is_local_host and not bool(disp_pass)
+
     demo_allowed = (
         allow_demo_keys
         if allow_demo_keys is not None
-        else _env_bool("TECHBIT_ALLOW_DEMO_KEYS", True)
+        else _env_bool("TECHBIT_ALLOW_DEMO_KEYS", default_demo)
     )
 
     devices: Dict[str, DeviceRecord] = {}
-    if resolved_dev_file is not None and resolved_dev_file.exists():
+    if resolved_dev_file is not None and resolved_dev_file.is_file():
         devices.update(load_devices_file(resolved_dev_file))
     if demo_allowed and not devices:
         for dev_id, info in DEMO_DEVICE_KEYS.items():
@@ -135,9 +165,15 @@ def load_config(
 
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    disp_user = (
+        dispatcher_user
+        if dispatcher_user is not None
+        else os.environ.get("TECHBIT_DISPATCHER_USER", "dispatcher").strip() or "dispatcher"
+    )
+    sess_secret = os.environ.get("TECHBIT_SESSION_SECRET", "").strip() or secrets.token_hex(32)
 
     return ServerConfig(
-        host=host or os.environ.get("TECHBIT_HOST", "127.0.0.1"),
+        host=resolved_host,
         port=int(port if port is not None else os.environ.get("TECHBIT_PORT", "8787")),
         data_dir=resolved_data,
         devices_file=resolved_dev_file,
@@ -149,6 +185,11 @@ def load_config(
         telegram_chat_id=chat_id,
         telegram_poll_callbacks=_env_bool("TELEGRAM_POLL_CALLBACKS", bool(token and chat_id)),
         public_base_url=os.environ.get("TECHBIT_PUBLIC_URL", "").strip().rstrip("/"),
+        trust_proxy=_env_bool("TECHBIT_TRUST_PROXY", False),
         admin_token=os.environ.get("TECHBIT_ADMIN_TOKEN", "").strip(),
+        dispatcher_user=disp_user,
+        dispatcher_password=disp_pass,
+        session_secret=sess_secret,
+        session_ttl_sec=int(os.environ.get("TECHBIT_SESSION_TTL_SEC", "43200")),
         devices=devices,
     )

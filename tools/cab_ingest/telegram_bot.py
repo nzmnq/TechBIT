@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections import deque
 from datetime import datetime, timezone
 import json
+import queue
 import threading
 import time
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
@@ -120,9 +121,14 @@ class TelegramNotifier:
         self.on_label_callback = on_label_callback
         self._lock = threading.Lock()
         self._log: Deque[Dict[str, Any]] = deque(maxlen=30)
+        self._send_q: queue.Queue[Optional[Tuple[Dict[str, Any], Dict[str, Any]]]] = queue.Queue(maxsize=128)
         self._stop = threading.Event()
         self._poll_thread: Optional[threading.Thread] = None
+        self._send_thread: Optional[threading.Thread] = None
         self._update_offset = 0
+        if self.is_live:
+            self._send_thread = threading.Thread(target=self._send_loop, name="tg-send", daemon=True)
+            self._send_thread.start()
 
     @property
     def is_live(self) -> bool:
@@ -147,10 +153,32 @@ class TelegramNotifier:
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
             return None
 
+    def _send_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                item = self._send_q.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            if item is None:
+                break
+            payload, entry = item
+            res = self._api_call("sendMessage", payload)
+            with self._lock:
+                entry["status"] = "sent" if (res and res.get("ok")) else "error"
+
     def notify_alert(self, alert: Dict[str, Any]) -> Dict[str, Any]:
-        """Dispatches an alert (only severity >= 2 or trailer_changed)."""
+        """Dispatches an alert asynchronously (never blocks POST /api/ingest)."""
         text, markup = format_telegram_alert(alert, self.public_base_url)
-        status = "dry_run"
+        entry = {
+            "ts_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "alert_id": alert.get("id"),
+            "severity": alert.get("severity", 0),
+            "status": "queued" if self.is_live else "dry_run",
+            "text": text,
+        }
+        with self._lock:
+            self._log.appendleft(entry)
+
         if self.is_live:
             payload: Dict[str, Any] = {
                 "chat_id": self.chat_id,
@@ -159,18 +187,11 @@ class TelegramNotifier:
             }
             if markup:
                 payload["reply_markup"] = markup
-            res = self._api_call("sendMessage", payload)
-            status = "sent" if (res and res.get("ok")) else "error"
-
-        entry = {
-            "ts_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "alert_id": alert.get("id"),
-            "severity": alert.get("severity", 0),
-            "status": status,
-            "text": text,
-        }
-        with self._lock:
-            self._log.appendleft(entry)
+            try:
+                self._send_q.put_nowait((payload, entry))
+            except queue.Full:
+                with self._lock:
+                    entry["status"] = "dropped_queue_full"
         return entry
 
     def start_polling(self) -> None:
@@ -182,6 +203,13 @@ class TelegramNotifier:
 
     def stop(self) -> None:
         self._stop.set()
+        try:
+            self._send_q.put_nowait(None)
+        except queue.Full:
+            pass
+        if self._send_thread is not None:
+            self._send_thread.join(timeout=2.0)
+            self._send_thread = None
         if self._poll_thread is not None:
             self._poll_thread.join(timeout=2.0)
             self._poll_thread = None
@@ -202,6 +230,9 @@ class TelegramNotifier:
                     self._update_offset = uid + 1
                 cq = upd.get("callback_query")
                 if not isinstance(cq, dict):
+                    continue
+                msg_chat_id = str(((cq.get("message") or {}).get("chat") or {}).get("id", ""))
+                if msg_chat_id != self.chat_id:
                     continue
                 parsed = parse_callback_data(str(cq.get("data", "")))
                 if parsed is None:

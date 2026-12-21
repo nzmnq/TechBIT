@@ -1,7 +1,8 @@
 """Strict Spec 9.3 payload validator and Ukrainian human-readable formatters.
 
-Matches `firmware/lib/TechBitCabLogic/QueueCodec.cpp` and
-`firmware/lib/TechBitCabUi/strings_uk.h` 1:1.
+Matches `firmware/lib/TechBitCabLogic/QueueCodec.cpp`, `CabState.cpp`, and
+`firmware/lib/TechBitCabUi/strings_uk.h`. Includes defensive normalization for
+v3.0.0 `WheelVisualState` (`0..6`) as well as canonical Spec 9.3 `sev` (`0..3`).
 """
 
 from __future__ import annotations
@@ -21,7 +22,11 @@ VALID_MECHANIC_LABELS = frozenset(
 DEV_ID_RE = re.compile(r"^[A-Za-z0-9_-]{3,24}$")
 REC_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 ASSET_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{0,16}$")
-WHEEL_CODE_RE = re.compile(r"^(?:[TP][1-4]-[LR]|OK|)$")
+# Record-level wheel code also allows module-level "P0" / "T0" emitted by module_lost
+RECORD_WHEEL_RE = re.compile(r"^(?:[TP][1-4]-[LR]|[TP]0|OK|)$")
+# Individual wheel sample must be an actual wheel position (never "OK" or "P0")
+SAMPLE_WHEEL_RE = re.compile(r"^[TP][1-4]-[LR]$")
+REASON_RE = re.compile(r"^[A-Z0-9_]{1,40}$")
 
 # Exact Ukrainian wording aligned with firmware/lib/TechBitCabUi/strings_uk.h
 REASON_UK: Dict[str, str] = {
@@ -31,6 +36,8 @@ REASON_UK: Dict[str, str] = {
     "BASELINE_ZSCORE_DRIFT": "Вібрація вища, ніж зазвичай",
     "VIB_SPIKE": "Сильна вібрація",
     "SENSOR_WEAK_SIGNAL": "Датчик не чути. Перевірте кабель",
+    "COBBLESTONE_FILTERED": "Бруківка / нерівна дорога (відфільтровано)",
+    "POTHOLE_GUARD": "Одиночний удар об яму (відфільтровано)",
     "NORMAL": "Норма",
 }
 
@@ -59,9 +66,10 @@ class ValidationError(ValueError):
 @dataclass(frozen=True)
 class WheelSample:
     code: str
-    temp_c: float
+    temp_c: Optional[float]  # None when sensor open / no data
     vib_level: int  # 0=norm, 1=elevated, 2=high
-    sev: int  # 0=green, 1=shadow, 2=yellow, 3=red
+    sev: int  # -1=no_data, 0=green, 1=stale/shadow, 2=yellow, 3=red
+    sensor_open: bool = False
 
 
 @dataclass(frozen=True)
@@ -95,9 +103,15 @@ class IngestBatch:
 
 
 def format_wheel_uk(code: str) -> str:
-    """Formats e.g. 'P3-L' -> 'Причіп · вісь 3 · ліве (P3-L)'."""
-    if not code or code == "OK" or len(code) < 4:
+    """Formats e.g. 'P3-L' -> 'Причіп · вісь 3 · ліве (P3-L)', 'P0' -> 'Причіп (модуль)'."""
+    if not code or code == "OK":
         return code or "—"
+    if code == "P0":
+        return "Причіп (модуль)"
+    if code == "T0":
+        return "Тягач (модуль)"
+    if len(code) < 4:
+        return code
     unit = "Причіп" if code[0] == "P" else "Тягач"
     axle = code[1]
     side = "праве" if code[3] == "R" else "ліве"
@@ -109,14 +123,20 @@ def translate_reason_uk(reason: str) -> str:
 
 
 def _parse_iso_utc(raw: Any) -> str:
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     if not isinstance(raw, str) or not raw.strip():
-        return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return now_iso
     text = raw.strip()
     try:
         dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        dt_utc = dt.astimezone(timezone.utc)
+        # Firmware emits 1970-01-01T00:00:00Z before first GNSS/AT+CCLK fix;
+        # substitute server receive time so time-windowed charts stay accurate.
+        if dt_utc.year < 2020:
+            return now_iso
+        return dt_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
     except ValueError as exc:
         raise ValidationError(f"Invalid ISO-8601 timestamp: {raw!r}") from exc
 
@@ -128,6 +148,57 @@ def _num(val: Any, name: str, lo: float, hi: float) -> float:
     if not (lo <= f <= hi):
         raise ValidationError(f"Field '{name}'={f} outside physical range [{lo}, {hi}]")
     return f
+
+
+def _normalize_raw_wheels(
+    raw_parsed: List[Tuple[str, float, int, int]],
+    rec_type: str,
+    reason: str,
+    alarm_id: int,
+) -> List[WheelSample]:
+    """Normalizes both canonical Spec 9.3 sev (0..3) and CabState v3.0.0 WheelVisualState (0..6)."""
+    if not raw_parsed:
+        return []
+
+    has_visual_enum = any(sev >= 4 for _, _, _, sev in raw_parsed)
+    if not has_visual_enum:
+        # Detect healthy v3.0.0 boards sending WHL_OK=3 across calm state records
+        max_raw_t = max(t for _, t, _, _ in raw_parsed)
+        if (
+            rec_type in ("state", "boot", "trailer_changed")
+            and reason == "NORMAL"
+            and alarm_id == 0
+            and max_raw_t < 70.0
+            and any(sev == 3 for _, _, _, sev in raw_parsed)
+            and all(sev in (0, 1, 2, 3) for _, _, _, sev in raw_parsed)
+        ):
+            has_visual_enum = True
+
+    out: List[WheelSample] = []
+    if has_visual_enum:
+        # Map CabState.h WheelVisualState:
+        # 0=NO_SENSOR, 1=NO_DATA, 2=STALE, 3=OK, 4=WARN, 5=DANGER, 6=SENSOR_OPEN
+        for code, temp_c, vib_i, vis in raw_parsed:
+            if vis in (0, 1):
+                out.append(WheelSample(code=code, temp_c=None, vib_level=0, sev=-1))
+            elif vis == 2:
+                out.append(WheelSample(code=code, temp_c=temp_c, vib_level=vib_i, sev=1))
+            elif vis == 3:
+                out.append(WheelSample(code=code, temp_c=temp_c, vib_level=vib_i, sev=0))
+            elif vis == 4:
+                out.append(WheelSample(code=code, temp_c=temp_c, vib_level=vib_i, sev=2))
+            elif vis == 5:
+                out.append(WheelSample(code=code, temp_c=temp_c, vib_level=vib_i, sev=3))
+            else:  # 6 = WHL_SENSOR_OPEN
+                out.append(
+                    WheelSample(code=code, temp_c=None, vib_level=vib_i, sev=2, sensor_open=True)
+                )
+        return out
+
+    # Canonical Spec 9.3: 0=green, 1=shadow/stale, 2=yellow, 3=red
+    for code, temp_c, vib_i, sev in raw_parsed:
+        out.append(WheelSample(code=code, temp_c=temp_c, vib_level=vib_i, sev=sev))
+    return out
 
 
 def _compute_wheel_metrics(
@@ -144,7 +215,7 @@ def _compute_wheel_metrics(
     for w in wheels:
         if w.sev > highest_sev:
             highest_sev = w.sev
-        if -50.0 < w.temp_c < 350.0:
+        if w.temp_c is not None and not w.sensor_open and (-55.0 <= w.temp_c <= 650.0):
             if max_temp is None or w.temp_c > max_temp:
                 max_temp = w.temp_c
                 hottest = w.code
@@ -182,14 +253,14 @@ def validate_ingest_batch(payload: Any) -> IngestBatch:
         raise ValidationError("Request body must be a JSON object")
 
     version = payload.get("v", 1)
-    if not isinstance(version, int) or version != 1:
+    if isinstance(version, bool) or not isinstance(version, int) or version != 1:
         raise ValidationError(f"Unsupported protocol version: {version!r}")
 
     dev_id = payload.get("dev")
     if not isinstance(dev_id, str) or not DEV_ID_RE.match(dev_id):
         raise ValidationError("Invalid or missing 'dev' identifier")
 
-    fw = str(payload.get("fw", "unknown"))[:24]
+    fw = str(payload.get("fw", "unknown")).strip()[:24]
 
     raw_recs = payload.get("recs")
     if not isinstance(raw_recs, list) or len(raw_recs) == 0:
@@ -232,7 +303,7 @@ def validate_ingest_batch(payload: Any) -> IngestBatch:
         vbus_raw = item.get("vbus")
         vbus: Optional[float] = None
         if vbus_raw is not None:
-            vbus = round(_num(vbus_raw, "vbus", 0.0, 36.0), 2)
+            vbus = round(_num(vbus_raw, "vbus", 0.0, 65.0), 2)
 
         tractor = str(item.get("tractor", "")).strip()
         trailer = str(item.get("trailer", "")).strip()
@@ -242,34 +313,42 @@ def validate_ingest_batch(payload: Any) -> IngestBatch:
         unbound = bool(item.get("unbound", False))
 
         alarm_id_raw = item.get("alarmId", 0)
-        if isinstance(alarm_id_raw, bool) or not isinstance(alarm_id_raw, int) or not (0 <= alarm_id_raw <= 65535):
+        if (
+            isinstance(alarm_id_raw, bool)
+            or not isinstance(alarm_id_raw, int)
+            or not (0 <= alarm_id_raw <= 65535)
+        ):
             raise ValidationError(f"recs[{idx}].alarmId out of range")
 
         wheel = str(item.get("wheel", "")).strip()
-        if not WHEEL_CODE_RE.match(wheel):
+        if not RECORD_WHEEL_RE.match(wheel):
             raise ValidationError(f"recs[{idx}].wheel invalid: {wheel!r}")
 
-        reason = str(item.get("reason", "NORMAL")).strip()[:40]
+        reason = str(item.get("reason", "NORMAL")).strip().upper()
+        if not reason:
+            reason = "NORMAL"
+        if not REASON_RE.match(reason):
+            raise ValidationError(f"recs[{idx}].reason invalid: {reason!r}")
 
         raw_wheels = item.get("wheels", [])
-        if not isinstance(raw_wheels, list) or len(raw_wheels) > 12:
-            raise ValidationError(f"recs[{idx}].wheels must be a list of <= 12 items")
+        if not isinstance(raw_wheels, list) or len(raw_wheels) > 16:
+            raise ValidationError(f"recs[{idx}].wheels must be a list of <= 16 items")
 
-        wheels: List[WheelSample] = []
+        raw_parsed: List[Tuple[str, float, int, int]] = []
         for w_idx, w_item in enumerate(raw_wheels):
             if not isinstance(w_item, dict):
                 raise ValidationError(f"recs[{idx}].wheels[{w_idx}] must be an object")
             w_code = str(w_item.get("w", "")).strip()
-            if not WHEEL_CODE_RE.match(w_code) or not w_code:
+            if not SAMPLE_WHEEL_RE.match(w_code):
                 raise ValidationError(f"recs[{idx}].wheels[{w_idx}].w invalid: {w_code!r}")
-            temp_c = round(_num(w_item.get("c", 0.0), "c", -55.0, 400.0), 1)
-            # Support both Spec 9.3 ('vib', 'sev') and compact ('v', 's') field aliases
+            temp_c = round(_num(w_item.get("c", 0.0), "c", -55.0, 650.0), 1)
             vib_val = w_item.get("vib", w_item.get("v", 0))
             sev_val = w_item.get("sev", w_item.get("s", 0))
             vib_i = int(_num(vib_val, "vib", 0, 3))
-            sev_i = int(_num(sev_val, "sev", 0, 3))
-            wheels.append(WheelSample(code=w_code, temp_c=temp_c, vib_level=vib_i, sev=sev_i))
+            sev_i = int(_num(sev_val, "sev", 0, 6))
+            raw_parsed.append((w_code, temp_c, vib_i, sev_i))
 
+        wheels = _normalize_raw_wheels(raw_parsed, rec_type, reason, alarm_id_raw)
         max_temp, max_delta, hottest, sev = _compute_wheel_metrics(wheels, rec_type, wheel, reason)
 
         parsed_recs.append(
