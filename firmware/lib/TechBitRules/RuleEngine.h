@@ -105,11 +105,13 @@ struct BurstTriggerEvent {
 };
 
 struct CabinIndicatorState {
-    AlertSeverity driverSeverity; // NEVER equals SEV_SHADOW (keeps driver calm)
-    char          wheelCode[8];   // e.g. "T1-R", "P2-L", or "OK"
+    AlertSeverity driverSeverity;       // NEVER equals SEV_SHADOW; held SEV_GREEN when silentPilotMode is ON
+    char          wheelCode[8];         // e.g. "T1-R", "P2-L", or "OK"
     bool          buzzerOn;
     uint8_t       activeNodeCount;
     uint8_t       offlineNodeCount;
+    AlertSeverity detectedSeverity;     // Underlying rule severity even when silentPilotMode holds driverSeverity GREEN
+    char          detectedWheelCode[8]; // Underlying stressed wheel code for SD CSV logging in Silent Pilot mode
 };
 
 // Domain-Invariant Rule & Auto-Baseline Evaluator (C++17, zero heap allocation).

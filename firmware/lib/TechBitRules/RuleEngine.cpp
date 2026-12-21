@@ -53,8 +53,10 @@ void RuleEngine::init() {
         nodes_[i] = TrackedAxleNode{};
     }
     indicator_ = CabinIndicatorState{};
-    indicator_.driverSeverity = SEV_GREEN;
+    indicator_.driverSeverity   = SEV_GREEN;
+    indicator_.detectedSeverity = SEV_GREEN;
     std::snprintf(indicator_.wheelCode, sizeof(indicator_.wheelCode), "OK");
+    std::snprintf(indicator_.detectedWheelCode, sizeof(indicator_.detectedWheelCode), "OK");
     lastUpdateMs_ = 0;
 }
 
@@ -676,11 +678,21 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
         }
     }
 
-    indicator_.driverSeverity   = highestDriverSev;
-    indicator_.buzzerOn         = (highestDriverSev == SEV_RED);
+    indicator_.detectedSeverity = highestDriverSev;
+    std::snprintf(indicator_.detectedWheelCode, sizeof(indicator_.detectedWheelCode), "%s", highestWheelCode);
+    if (cfg_.silentPilotMode) {
+        // Roadmap Days 1-30 "тільки запис" mode: keep cab display & buzzer strictly calm GREEN
+        // while all DSP/rule states, SD CSV rows, and Black Box anomaly bursts record normally.
+        indicator_.driverSeverity = SEV_GREEN;
+        indicator_.buzzerOn       = false;
+        std::snprintf(indicator_.wheelCode, sizeof(indicator_.wheelCode), "OK");
+    } else {
+        indicator_.driverSeverity = highestDriverSev;
+        indicator_.buzzerOn       = (highestDriverSev == SEV_RED);
+        std::snprintf(indicator_.wheelCode, sizeof(indicator_.wheelCode), "%s", highestWheelCode);
+    }
     indicator_.activeNodeCount  = onlineCount;
     indicator_.offlineNodeCount = offlineCount;
-    std::snprintf(indicator_.wheelCode, sizeof(indicator_.wheelCode), "%s", highestWheelCode);
 
     return evt;
 }

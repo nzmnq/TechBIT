@@ -205,9 +205,11 @@ void SdMmcLoggerV2::logTelemetrySnapshot(const char* utcIso,
                   "crest_l,crest_r,kurt_l,kurt_r,hf_l,hf_r,z_l,z_r,moving_l,moving_r,silent_l,silent_r,reason");
     }
 
+    // Log underlying detected severity/wheelCode so Days 1-30 Silent Pilot SD CSVs preserve
+    // all algorithm detections even while the cab display & buzzer remain calm GREEN.
     const char* tsStr  = (utcIso && utcIso[0] != '\0') ? utcIso : "1970-01-01T00:00:00Z";
-    const char* sevStr = severityLabel(ind.driverSeverity);
-    const char* wcStr  = (ind.wheelCode[0] != '\0') ? ind.wheelCode : "OK";
+    const char* sevStr = severityLabel(ind.detectedSeverity);
+    const char* wcStr  = (ind.detectedWheelCode[0] != '\0') ? ind.detectedWheelCode : "OK";
 
     char row[352];
     for (uint8_t i = 0; i < maxNodes; ++i) {

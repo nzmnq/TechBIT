@@ -36,6 +36,7 @@ struct RuleConfig {
     uint32_t yellowConfirmMs     = kDefaultYellowConfirmMs;     // > 60 s ignores potholes
     uint32_t redConfirmMs        = kDefaultRedConfirmMs;
     bool     shadowModeEnabled   = kDefaultShadowModeEnabled;
+    bool     silentPilotMode     = false; // Days 1-30 road pilot: record SD/BlackBox events silently, keep cab GREEN
     uint32_t configVersion       = 1;
 };
 
@@ -178,6 +179,11 @@ inline bool applyJsonConfigUpdate(const char* json, RuleConfig& cfg) {
     if (detail::extractBoolField(json, "\"shadow_mode_enabled\"", bVal) ||
         detail::extractBoolField(json, "\"shadow_mode\"", bVal)) {
         cfg.shadowModeEnabled = bVal;
+        changed = true;
+    }
+    if (detail::extractBoolField(json, "\"silent_pilot_mode\"", bVal) ||
+        detail::extractBoolField(json, "\"silent_pilot\"", bVal)) {
+        cfg.silentPilotMode = bVal;
         changed = true;
     }
     if (detail::extractU32Field(json, "\"config_version\"", uVal) && uVal > 0U) {

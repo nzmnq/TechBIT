@@ -229,6 +229,7 @@ void loadStateFromNvs() {
     cfg.autoBaselineEnabled = g_prefs.getBool("auto_bl", cfg.autoBaselineEnabled);
     cfg.yellowConfirmMs     = g_prefs.getUInt("y_ms", cfg.yellowConfirmMs);
     cfg.shadowModeEnabled   = g_prefs.getBool("shadow", cfg.shadowModeEnabled);
+    cfg.silentPilotMode     = g_prefs.getBool("pil_sil", cfg.silentPilotMode);
     cfg.configVersion       = g_prefs.getUInt("cfg_ver", 1);
 
     // Spec 5.3: increment & commit bootCount BEFORE transmitting any AES-CCM packet!
@@ -264,6 +265,7 @@ void saveConfigToNvs() {
     g_prefs.putBool("auto_bl", cfg.autoBaselineEnabled);
     g_prefs.putUInt("y_ms", cfg.yellowConfirmMs);
     g_prefs.putBool("shadow", cfg.shadowModeEnabled);
+    g_prefs.putBool("pil_sil", cfg.silentPilotMode);
     g_prefs.putUInt("cfg_ver", cfg.configVersion);
     g_prefs.end();
 }
@@ -433,7 +435,8 @@ bool buildAndSealModulePacketV3(uint32_t nowMs, uint8_t outWire[blelr2::kModuleW
         if (b.moving)                wf |= blelr2::WHL_FLAG_MOVING;
         if (b.silent)                wf |= blelr2::WHL_FLAG_SILENT;
         if (b.ready)                 wf |= blelr2::WHL_FLAG_BASE_READY;
-        if ((ax->yellowLatched || ax->redLatched) && (ax->rightIsHotSide == right)) {
+        if (!g_rules.config().silentPilotMode &&
+            (ax->yellowLatched || ax->redLatched) && (ax->rightIsHotSide == right)) {
             wf |= blelr2::WHL_FLAG_ALARM_HOT;
         }
         w.wheelFlags = wf;
@@ -550,7 +553,8 @@ void publishSerialJson(uint32_t nowMs) {
         "\"deviceId\":\"%s\",\"role\":\"%s\",\"asset\":\"%s\",\"axleTotal\":%u,\"ax1\":%u,\"ax2\":%u,"
         "\"fleetKey\":\"%s\",\"vin\":%.1f,\"usbOnly\":%s,\"pfail\":%s,\"kl15\":%s,"
         "\"cjcL\":%.1f,\"cjcR\":%.1f,\"sd\":%s,\"bleTx\":%lu,\"cabRx\":%lu,\"cabRssi\":%d,"
-        "\"cabKmh\":%.1f,\"alarmId\":%u,\"cabAck\":%u,\"severity\":\"%s\",\"wheelCode\":\"%s\",\"axles\":[",
+        "\"cabKmh\":%.1f,\"alarmId\":%u,\"cabAck\":%u,\"shadow\":%s,\"silentPilot\":%s,"
+        "\"severity\":\"%s\",\"wheelCode\":\"%s\",\"axles\":[",
         static_cast<unsigned long>(++g_lineSeq),
         static_cast<unsigned long>(g_bootId),
         static_cast<unsigned long>(nowMs),
@@ -575,6 +579,8 @@ void publishSerialJson(uint32_t nowMs) {
         g_cabSpeedValid ? g_cabSpeedKmh : -1.0f,
         static_cast<unsigned>(g_activeAlarmId),
         static_cast<unsigned>(g_cabAckAlarmId),
+        g_rules.config().shadowModeEnabled ? "true" : "false",
+        g_rules.config().silentPilotMode ? "true" : "false",
         sev,
         ind.wheelCode));
 
@@ -607,7 +613,7 @@ void printStatus() {
 
     Serial.printf("\n=== TechBIT main_module_v2 (%s) fw=%s proto=v3(AES-CCM) ===\n",
                   g_deviceId, kFirmwareVersion);
-    Serial.printf("Role=%s Asset=%s Axles=%u(ch1=%u,ch2=%u) Class=%s FleetKey=%s(%s) Boot=%lu\n",
+    Serial.printf("Role=%s Asset=%s Axles=%u(ch1=%u,ch2=%u) Class=%s FleetKey=%s(%s) Shadow=%s SilentPilot=%s Boot=%lu\n",
                   g_role == blelr2::ROLE_TRAILER ? "TRAILER" : "TRACTOR",
                   g_assetId,
                   static_cast<unsigned>(g_axleTotalCount),
@@ -616,6 +622,8 @@ void printStatus() {
                   cfg.vehicleClass == rules::VEHICLE_TRUCK ? "TRUCK" : "CROSSOVER",
                   g_fleetKeySet ? "SET" : "NONE",
                   fp,
+                  cfg.shadowModeEnabled ? "ON" : "OFF",
+                  cfg.silentPilotMode ? "ON" : "OFF",
                   static_cast<unsigned long>(g_bootId));
     Serial.printf("Power: Vin=%.1fV USB=%s KL15=%s PFAIL=%s | AlarmId=%u CabAck=%u\n",
                   g_vinV,
@@ -644,7 +652,7 @@ void printStatus() {
                   g_temps.tempC[1], g_temps.openCircuit[1] ? "OPEN" : "OK",
                   g_temps.tempC[2], g_temps.openCircuit[2] ? "OPEN" : "OK",
                   g_temps.tempC[3], g_temps.openCircuit[3] ? "OPEN" : "OK");
-    Serial.println("CLI: status | role tractor|trailer | asset <ID> | set axles <tot> <a1> <a2> | set fleetkey <32hex> | selftest crypto | vehicle crossover|truck | cfg <json> | relearn | diag | sd | time <epoch> | json | human\n");
+    Serial.println("CLI: status | role tractor|trailer | asset <ID> | set axles <tot> <a1> <a2> | set fleetkey <32hex> | shadow on|off | pilot silent on|off | selftest crypto | vehicle crossover|truck | cfg <json> | relearn | diag | sd | time <epoch> | json | human\n");
 }
 
 void handleCli(const char* line) {
@@ -716,6 +724,17 @@ void handleCli(const char* line) {
         g_rules.resetBaselines();
         saveConfigToNvs();
         Serial.println("[M2] Vehicle class -> TRUCK");
+    } else if (std::strcmp(line, "shadow on") == 0 || std::strcmp(line, "shadow off") == 0) {
+        g_rules.config().shadowModeEnabled = (std::strcmp(line, "shadow on") == 0);
+        saveConfigToNvs();
+        Serial.printf("[M2] Shadow early-drift logging -> %s\n",
+                      g_rules.config().shadowModeEnabled ? "ON" : "OFF");
+    } else if (std::strcmp(line, "pilot silent on") == 0 || std::strcmp(line, "pilot silent off") == 0) {
+        g_rules.config().silentPilotMode = (std::strcmp(line, "pilot silent on") == 0);
+        saveConfigToNvs();
+        g_sd.logSystemEvent(millis(), g_rules.config().silentPilotMode ? "PILOT_SILENT_ON" : "PILOT_SILENT_OFF");
+        Serial.printf("[M2] Silent Pilot mode (record-only, cab GREEN) -> %s\n",
+                      g_rules.config().silentPilotMode ? "ON" : "OFF");
     } else if (std::strcmp(line, "relearn") == 0) {
         g_rules.resetBaselines();
         Serial.println("[M2] Auto-Baseline reset.");

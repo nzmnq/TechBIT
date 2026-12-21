@@ -30,7 +30,7 @@ struct IngestWheelBin {
     int16_t  tempDeciC;    // Signed 0.1 C
     uint16_t vibRmsX100;   // 0.01 mm/s
     uint8_t  vibLevel;     // 0=normal, 1=elevated, 2=high
-    uint8_t  sev;          // 0=green, 1=yellow, 2=red, 3=stale, 4=no_data, 5=sensor_open
+    uint8_t  sev;          // Canonical Spec 9.3: 0=green, 1=stale/shadow, 2=yellow, 3=red
     uint8_t  slotMeta;     // bit7: 0=T/1=P, bits4..6: axleNum(1..4), bit0: 0=L/1=R, 0xFF=unused
     uint8_t  flags;        // WHL_FLAG_*
 };
@@ -96,6 +96,33 @@ size_t formatIngestBatchJson(const char* devId,
 
 // Returns true iff server response JSON contains `"ack":[... "<recId>" ...]` (spec 9.1).
 bool parseIngestAckContainsId(const char* respJson, const char* recId);
+
+// Dual 3 MB OTA slots (`app0`/`app1` = 0x300000 in `partitions_cab_screen_8mb.csv`).
+static constexpr uint32_t kOtaMinImageBytes = 65536U;
+static constexpr uint32_t kOtaMaxImageBytes = 3145728U;
+
+// Parsed `"fw": {"ver":..., "url":..., "sha256":..., "size":...}` offer from `/api/ingest`.
+struct OtaOffer {
+    bool     valid;
+    char     ver[16];
+    char     url[192];
+    char     sha256Hex[65];
+    uint32_t sizeBytes;
+};
+
+// Parses optional `"fw":{...}` OTA offer from `/api/ingest` response JSON (zero heap).
+// Returns false on `"fw":null`, missing/invalid fields, bad SHA-256 hex, or out-of-range size.
+bool parseIngestOtaOffer(const char* respJson, OtaOffer& out);
+
+// Strictly compares semantic versions `major.minor.patch` (returns true iff offerVer > currentVer).
+bool isNewerSemver(const char* currentVer, const char* offerVer);
+
+// Resolves absolute or relative (`/api/ota/download/...`) OTA URL against `ingestUrl`.
+// Rejects HTTPS -> HTTP scheme downgrades and control characters.
+bool resolveOtaUrl(const char* ingestUrl, const char* offerUrl, char* outUrl, size_t outCap);
+
+// Decodes an exact 64-character hex SHA-256 digest into 32 raw bytes.
+bool parseHexSha256(const char* hex64, uint8_t out[32]);
 
 } // namespace cab
 } // namespace techbit

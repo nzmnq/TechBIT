@@ -3,11 +3,18 @@
 #include "ModemTask.h"
 
 #include <Arduino.h>
+#include <Update.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
+#include "esp_task_wdt.h"
+#include "mbedtls/sha256.h"
+#include "mbedtls/version.h"
+
+#include "AesCcm128.h"
 #include "board_pins_cab_screen_v2.h"
 #include "ble_lr_protocol_v2.h"
 
@@ -21,6 +28,24 @@ static constexpr uint32_t kModemDischargeMs    = 5000U;   // Spec 9.1 & R23: 5 s
 static constexpr uint32_t kModemBootWaitMs     = 15000U;  // Wait MODEM_STATUS_N = 0 up to 15 s
 static constexpr uint32_t kMaxBackoffMs        = 300000U; // Max retry pause 5 min
 static constexpr const char* kCaCertName       = "techbit_ca.pem";
+static constexpr size_t   kOtaChunkBytes       = 1024U;
+static constexpr uint8_t  kEsp32ImageMagic     = 0xE9U;
+
+inline void feedWdtSafe() {
+    if (esp_task_wdt_status(nullptr) == ESP_OK) {
+        esp_task_wdt_reset();
+    }
+}
+
+void delayFeedingWdt(uint32_t ms) {
+    uint32_t rem = ms;
+    while (rem > 0U) {
+        const uint32_t step = (rem > 250U) ? 250U : rem;
+        vTaskDelay(pdMS_TO_TICKS(step));
+        feedWdtSafe();
+        rem -= step;
+    }
+}
 
 // Convert civil UTC date/time to Unix epoch seconds (Howard Hinnant algorithm)
 uint32_t utcDateTimeToEpoch(int y, int m, int d, int hh, int mm, int ss) {
@@ -46,6 +71,21 @@ double nmeaToDeg(double ddmm, char hemi) {
 }
 
 } // namespace
+
+const char* otaResultName(OtaDownloadResult r) {
+    switch (r) {
+        case OTA_OK:          return "OK";
+        case OTA_ERR_NET:     return "NET_ERR";
+        case OTA_ERR_URL:     return "BAD_URL";
+        case OTA_ERR_HTTP:    return "HTTP_ERR";
+        case OTA_ERR_SIZE:    return "SIZE_MISMATCH";
+        case OTA_ERR_MAGIC:   return "BAD_MAGIC";
+        case OTA_ERR_FLASH:   return "FLASH_ERR";
+        case OTA_ERR_SHA256:  return "SHA256_MISMATCH";
+        case OTA_ERR_ABORTED: return "ABORTED_UNSAFE";
+        default:              return "UNKNOWN";
+    }
+}
 
 SimcomA7670Uplink::SimcomA7670Uplink()
     : cfg_{},
@@ -93,13 +133,13 @@ bool SimcomA7670Uplink::isStatusPinActive() const {
 
 void SimcomA7670Uplink::pulsePwrKey(uint32_t ms) {
     digitalWrite(pins_cab_screen_v2::PIN_MODEM_PWRKEY, HIGH);
-    vTaskDelay(pdMS_TO_TICKS(ms));
+    delayFeedingWdt(ms);
     digitalWrite(pins_cab_screen_v2::PIN_MODEM_PWRKEY, LOW);
 }
 
 void SimcomA7670Uplink::pulseReset(uint32_t ms) {
     digitalWrite(pins_cab_screen_v2::PIN_MODEM_RESET, HIGH);
-    vTaskDelay(pdMS_TO_TICKS(ms));
+    delayFeedingWdt(ms);
     digitalWrite(pins_cab_screen_v2::PIN_MODEM_RESET, LOW);
 }
 
@@ -133,15 +173,26 @@ bool SimcomA7670Uplink::sendAt(const char* cmd,
     size_t pos = 0U;
     out[0] = '\0';
 
+    const size_t expLen = expect ? std::strlen(expect) : 0U;
+    const bool waitLineEnd = (expLen > 0U && expect[expLen - 1U] == ':');
+
     const uint32_t t0 = millis();
     while (millis() - t0 < timeoutMs) {
+        feedWdtSafe();
         while (Serial1.available() > 0 && pos + 1U < cap) {
             out[pos++] = static_cast<char>(Serial1.read());
             out[pos]   = '\0';
         }
-        if (expect && std::strstr(out, expect) != nullptr) {
-            lastAtOkMs_ = millis();
-            return true;
+        if (expect) {
+            const char* hit = std::strstr(out, expect);
+            if (hit != nullptr) {
+                // For URC prefixes ending with ':' (e.g. "+HTTPACTION:", "+CEREG:", "+CGNSSINFO:"),
+                // wait until the full line terminator '\n' arrives so payload digits are never truncated.
+                if (!waitLineEnd || std::strchr(hit, '\n') != nullptr || pos + 1U >= cap) {
+                    lastAtOkMs_ = millis();
+                    return true;
+                }
+            }
         }
         if (std::strstr(out, "\r\nERROR") != nullptr) {
             return false;
@@ -149,6 +200,112 @@ bool SimcomA7670Uplink::sendAt(const char* cmd,
         vTaskDelay(pdMS_TO_TICKS(10));
     }
     return false;
+}
+
+// Binary-safe SIMCom A7670E HTTPREAD parser:
+// A7670E replies: `\r\nOK\r\n\r\n+HTTPREAD: DATA,<n>\r\n<n raw bytes>\r\n+HTTPREAD: 0\r\n`.
+// Reading line-by-line until `+HTTPREAD: DATA,<n>\n` ensures we never stop early on `OK`
+// and never corrupt binary firmware bytes containing `0x00`.
+bool SimcomA7670Uplink::readHttpBodyChunk(size_t offset,
+                                          size_t len,
+                                          uint8_t* outBuf,
+                                          size_t& outRead) {
+    outRead = 0U;
+    if (!outBuf || len == 0U) return false;
+
+    while (Serial1.available() > 0) Serial1.read();
+    char cmd[48];
+    std::snprintf(cmd, sizeof(cmd), "AT+HTTPREAD=%lu,%lu",
+                  static_cast<unsigned long>(offset),
+                  static_cast<unsigned long>(len));
+    Serial1.println(cmd);
+
+    // Phase 1: locate `+HTTPREAD: DATA,<actualLen>\n` line
+    char line[128] = {};
+    size_t linePos = 0U;
+    unsigned long actualLen = 0UL;
+    bool gotHeader = false;
+    const uint32_t tHdr = millis();
+
+    while (millis() - tHdr < 4000U) {
+        feedWdtSafe();
+        if (Serial1.available() <= 0) {
+            vTaskDelay(pdMS_TO_TICKS(2));
+            continue;
+        }
+        const char ch = static_cast<char>(Serial1.read());
+        if (ch == '\r') continue;
+        if (ch == '\n') {
+            line[linePos] = '\0';
+            if (std::strcmp(line, "ERROR") == 0) {
+                return false;
+            }
+            const char* pData = std::strstr(line, "+HTTPREAD: DATA,");
+            if (pData != nullptr) {
+                if (std::sscanf(pData, "+HTTPREAD: DATA,%lu", &actualLen) == 1) {
+                    gotHeader = true;
+                    break;
+                }
+            } else if (std::strstr(line, "+HTTPREAD: 0") != nullptr) {
+                // Zero-byte chunk / EOF
+                lastAtOkMs_ = millis();
+                outRead = 0U;
+                return true;
+            } else {
+                const char* pPlain = std::strstr(line, "+HTTPREAD:");
+                if (pPlain != nullptr && std::sscanf(pPlain, "+HTTPREAD: %lu", &actualLen) == 1 && actualLen > 0UL) {
+                    gotHeader = true;
+                    break;
+                }
+            }
+            linePos = 0U;
+        } else if (linePos + 1U < sizeof(line)) {
+            line[linePos++] = ch;
+        }
+    }
+    if (!gotHeader || actualLen > len) {
+        return false;
+    }
+
+    // Phase 2: read exact `actualLen` raw bytes
+    size_t got = 0U;
+    const uint32_t tBody = millis();
+    while (got < actualLen && (millis() - tBody < 5000U)) {
+        feedWdtSafe();
+        const int avail = Serial1.available();
+        if (avail > 0) {
+            const size_t want = std::min<size_t>(static_cast<size_t>(avail), actualLen - got);
+            const size_t n = Serial1.readBytes(outBuf + got, want);
+            got += n;
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(2));
+        }
+    }
+    if (got != actualLen) {
+        return false;
+    }
+
+    // Phase 3: drain trailing `\r\n+HTTPREAD: 0\r\n` or `\r\nOK\r\n` cleanly without stalling
+    char tail[96] = {};
+    size_t tailPos = 0U;
+    const uint32_t tTail = millis();
+    while (millis() - tTail < 300U) {
+        feedWdtSafe();
+        while (Serial1.available() > 0 && tailPos + 1U < sizeof(tail)) {
+            tail[tailPos++] = static_cast<char>(Serial1.read());
+            tail[tailPos]   = '\0';
+        }
+        if (std::strstr(tail, "+HTTPREAD: 0") != nullptr ||
+            std::strstr(tail, "\r\nOK\r\n") != nullptr ||
+            tailPos + 1U >= sizeof(tail)) {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+
+    lastAtOkMs_ = millis();
+    outRead = got;
+    return true;
 }
 
 bool SimcomA7670Uplink::loadRootCaCert(const char* pemData, size_t pemLen) {
@@ -253,14 +410,23 @@ void SimcomA7670Uplink::step(uint32_t nowMs, bool allowPower) {
             // Enable GNSS receiver (A7670E-FASE built-in GNSS)
             sendAt("AT+CGNSSPWR=1", "OK", 1000U);
 
-            // Configure TLS context 0 (TLS 1.2 + CA verification if cert present)
+            // Configure TLS context 0 (TLS 1.2 + mandatory CA verification if cert is stored in modem FS)
             sendAt("AT+CSSLCFG=\"sslversion\",0,3", "OK", 500U);
+            {
+                char certList[256] = {};
+                if (sendAt("AT+CCERTLIST", "OK", 800U, certList, sizeof(certList)) &&
+                    std::strstr(certList, kCaCertName) != nullptr) {
+                    certLoaded_ = true;
+                }
+            }
             if (certLoaded_) {
                 char sslCmd[96];
                 std::snprintf(sslCmd, sizeof(sslCmd), "AT+CSSLCFG=\"cacert\",0,\"%s\"", kCaCertName);
-                sendAt(sslCmd, "OK", 500U);
-                sendAt("AT+CSSLCFG=\"authmode\",0,1", "OK", 500U);
-                status_.tlsReady = true;
+                const bool caOk   = sendAt(sslCmd, "OK", 500U);
+                const bool authOk = sendAt("AT+CSSLCFG=\"authmode\",0,1", "OK", 500U);
+                status_.tlsReady  = (caOk && authOk);
+            } else {
+                status_.tlsReady = false;
             }
 
             backoffMs_     = 5000U;
@@ -458,13 +624,16 @@ bool SimcomA7670Uplink::postIngestJson(const char* jsonBody,
                 if (p && std::sscanf(p, "+HTTPACTION: %d,%d,%d", &method, &httpCode, &respLen) == 3 &&
                     httpCode == 200) {
                     if (respLen > 0 && respOut && respCap > 1U) {
-                        const int toRead = (respLen < static_cast<int>(respCap - 1U))
-                                               ? respLen
-                                               : static_cast<int>(respCap - 1U);
-                        std::snprintf(cmd, sizeof(cmd), "AT+HTTPREAD=0,%d", toRead);
-                        sendAt(cmd, "OK", 2000U, respOut, respCap);
+                        const size_t toRead = std::min<size_t>(
+                            static_cast<size_t>(respLen), respCap - 1U);
+                        size_t got = 0U;
+                        if (readHttpBodyChunk(0U, toRead, reinterpret_cast<uint8_t*>(respOut), got)) {
+                            respOut[got] = '\0';
+                            ok = true;
+                        }
+                    } else {
+                        ok = true;
                     }
-                    ok = true;
                 }
             }
         }
@@ -474,6 +643,189 @@ bool SimcomA7670Uplink::postIngestJson(const char* jsonBody,
     if (ok) ++status_.txSuccessCount;
     else ++status_.txFailCount;
     return ok;
+}
+
+OtaDownloadResult SimcomA7670Uplink::downloadAndFlashOta(const char* devId,
+                                                         const cab::OtaOffer& offer,
+                                                         bool (*abortCheckFn)()) {
+    if (phase_ != PHASE_RUNNING || !status_.registered || !devId || devId[0] == '\0' || !offer.valid) {
+        return OTA_ERR_NET;
+    }
+    if (offer.sizeBytes < cab::kOtaMinImageBytes || offer.sizeBytes > cab::kOtaMaxImageBytes) {
+        return OTA_ERR_SIZE;
+    }
+    uint8_t expectedHash[32] = {};
+    if (!cab::parseHexSha256(offer.sha256Hex, expectedHash)) {
+        return OTA_ERR_SHA256;
+    }
+
+    char fullUrl[256] = {};
+    if (!cab::resolveOtaUrl(cfg_.ingestUrl, offer.url, fullUrl, sizeof(fullUrl))) {
+        return OTA_ERR_URL;
+    }
+
+    if (!sendAt("AT+HTTPINIT", "OK", 1000U)) {
+        sendAt("AT+HTTPTERM", "OK", 400U);
+        if (!sendAt("AT+HTTPINIT", "OK", 1000U)) {
+            return OTA_ERR_NET;
+        }
+    }
+
+    OtaDownloadResult result = OTA_ERR_NET;
+    bool updateStarted = false;
+    bool shaInit = false;
+    mbedtls_sha256_context shaCtx;
+
+    do {
+        if (std::strncmp(fullUrl, "https://", 8) == 0) {
+            // Refuse HTTPS OTA without verified Root CA certificate (prevents cellular MITM flash!)
+            if (!status_.tlsReady || !sendAt("AT+HTTPPARA=\"SSLCFG\",0", "OK", 500U)) {
+                result = OTA_ERR_NET;
+                break;
+            }
+        }
+
+        // Enable offset-based chunk reads & generous receive timeout for 1..3 MB images over Cat-1 LTE
+        sendAt("AT+HTTPPARA=\"READMODE\",1", "OK", 400U);
+        sendAt("AT+HTTPPARA=\"RECVTO\",60", "OK", 400U);
+
+        char cmd[320];
+        std::snprintf(cmd, sizeof(cmd), "AT+HTTPPARA=\"URL\",\"%s\"", fullUrl);
+        if (!sendAt(cmd, "OK", 600U)) {
+            result = OTA_ERR_URL;
+            break;
+        }
+
+        // Send both X-Device-Id and X-Device-Key: try single combined USERDATA header block first
+        // (avoids second USERDATA overwriting the first on A7670E), fall back to paired calls if rejected.
+        bool hdrOk = false;
+        if (cfg_.deviceKey[0] != '\0') {
+            std::snprintf(cmd, sizeof(cmd),
+                          "AT+HTTPPARA=\"USERDATA\",\"X-Device-Id: %.24s\\r\\nX-Device-Key: %.63s\"",
+                          devId, cfg_.deviceKey);
+            hdrOk = sendAt(cmd, "OK", 500U);
+            if (!hdrOk) {
+                std::snprintf(cmd, sizeof(cmd), "AT+HTTPPARA=\"USERDATA\",\"X-Device-Id: %.24s\"", devId);
+                const bool idOk = sendAt(cmd, "OK", 400U);
+                std::snprintf(cmd, sizeof(cmd), "AT+HTTPPARA=\"USERDATA\",\"X-Device-Key: %.63s\"", cfg_.deviceKey);
+                const bool keyOk = sendAt(cmd, "OK", 400U);
+                hdrOk = (idOk && keyOk);
+            }
+        } else {
+            std::snprintf(cmd, sizeof(cmd), "AT+HTTPPARA=\"USERDATA\",\"X-Device-Id: %.24s\"", devId);
+            hdrOk = sendAt(cmd, "OK", 400U);
+        }
+        if (!hdrOk) {
+            result = OTA_ERR_HTTP;
+            break;
+        }
+
+        if (abortCheckFn && abortCheckFn()) {
+            result = OTA_ERR_ABORTED;
+            break;
+        }
+
+        char actResp[128] = {};
+        if (!sendAt("AT+HTTPACTION=0", "+HTTPACTION:", 60000U, actResp, sizeof(actResp))) {
+            result = OTA_ERR_NET;
+            break;
+        }
+        const char* p = std::strstr(actResp, "+HTTPACTION:");
+        int method = 0, httpCode = 0, respLen = 0;
+        if (!p || std::sscanf(p, "+HTTPACTION: %d,%d,%d", &method, &httpCode, &respLen) != 3) {
+            result = OTA_ERR_HTTP;
+            break;
+        }
+        if (httpCode != 200) {
+            result = OTA_ERR_HTTP;
+            break;
+        }
+        if (respLen != static_cast<int>(offer.sizeBytes)) {
+            result = OTA_ERR_SIZE;
+            break;
+        }
+
+        mbedtls_sha256_init(&shaCtx);
+        shaInit = true;
+#if MBEDTLS_VERSION_MAJOR >= 3
+        if (mbedtls_sha256_starts(&shaCtx, 0) != 0) {
+#else
+        if (mbedtls_sha256_starts_ret(&shaCtx, 0) != 0) {
+#endif
+            result = OTA_ERR_SHA256;
+            break;
+        }
+
+        // Static chunk buffer keeps FreeRTOS modem task stack usage minimal (modemTask is sole owner)
+        static uint8_t chunkBuf[kOtaChunkBytes];
+        size_t offset = 0U;
+        result = OTA_OK;
+
+        while (offset < offer.sizeBytes) {
+            feedWdtSafe();
+            if (abortCheckFn && abortCheckFn()) {
+                result = OTA_ERR_ABORTED;
+                break;
+            }
+            const size_t want = std::min<size_t>(kOtaChunkBytes, offer.sizeBytes - offset);
+            size_t got = 0U;
+            if (!readHttpBodyChunk(offset, want, chunkBuf, got) || got == 0U) {
+                result = OTA_ERR_NET;
+                break;
+            }
+
+            if (offset == 0U) {
+                if (chunkBuf[0] != kEsp32ImageMagic) {
+                    result = OTA_ERR_MAGIC;
+                    break;
+                }
+                if (!Update.begin(offer.sizeBytes, U_FLASH)) {
+                    result = OTA_ERR_FLASH;
+                    break;
+                }
+                updateStarted = true;
+            }
+
+#if MBEDTLS_VERSION_MAJOR >= 3
+            mbedtls_sha256_update(&shaCtx, chunkBuf, got);
+#else
+            mbedtls_sha256_update_ret(&shaCtx, chunkBuf, got);
+#endif
+            if (Update.write(chunkBuf, got) != got) {
+                result = OTA_ERR_FLASH;
+                break;
+            }
+            offset += got;
+        }
+
+        if (result != OTA_OK) break;
+
+        uint8_t computedHash[32] = {};
+#if MBEDTLS_VERSION_MAJOR >= 3
+        mbedtls_sha256_finish(&shaCtx, computedHash);
+#else
+        mbedtls_sha256_finish_ret(&shaCtx, computedHash);
+#endif
+        if (!crypto::constantTimeEqual(computedHash, expectedHash, 32U)) {
+            result = OTA_ERR_SHA256;
+            break;
+        }
+
+        if (!Update.end(true)) {
+            result = OTA_ERR_FLASH;
+            break;
+        }
+        updateStarted = false; // Successfully finalized
+    } while (false);
+
+    if (updateStarted) {
+        Update.abort();
+    }
+    if (shaInit) {
+        mbedtls_sha256_free(&shaCtx);
+    }
+    sendAt("AT+HTTPTERM", "OK", 500U);
+    return result;
 }
 
 } // namespace cabhw

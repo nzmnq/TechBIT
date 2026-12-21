@@ -250,6 +250,7 @@ void loadStateFromNvs() {
     cfg.autoBaselineEnabled = g_prefs.getBool("auto_bl", cfg.autoBaselineEnabled);
     cfg.yellowConfirmMs     = g_prefs.getUInt("y_ms", cfg.yellowConfirmMs);
     cfg.shadowModeEnabled   = g_prefs.getBool("shadow", cfg.shadowModeEnabled);
+    cfg.silentPilotMode     = g_prefs.getBool("pil_sil", cfg.silentPilotMode);
     cfg.configVersion       = g_prefs.getUInt("cfg_ver", 1);
 
     g_bootId = g_prefs.getUInt("boot_n", 0) + 1U;
@@ -279,6 +280,7 @@ void saveConfigToNvs() {
     g_prefs.putBool("auto_bl", cfg.autoBaselineEnabled);
     g_prefs.putUInt("y_ms", cfg.yellowConfirmMs);
     g_prefs.putBool("shadow", cfg.shadowModeEnabled);
+    g_prefs.putBool("pil_sil", cfg.silentPilotMode);
     g_prefs.putUInt("cfg_ver", cfg.configVersion);
     g_prefs.end();
 }
@@ -413,7 +415,7 @@ void publishS3WorkbenchJson(uint32_t nowMs) {
         "\"fw\":\"%s\",\"mcu\":\"ESP32-S3\",\"deviceId\":\"%s\","
         "\"vehicleClass\":\"%s\",\"tractorId\":\"%s\",\"trailerId\":\"%s\",\"severity\":\"%s\",\"wheelCode\":\"%s\","
         "\"buzzerOn\":%s,\"activeNodes\":%u,\"offlineNodes\":%u,\"blackBoxRecs\":%u,"
-        "\"bleActive\":%s,\"lteOnline\":%s,\"pendingQueue\":%u,\"shadow\":%s,"
+        "\"bleActive\":%s,\"lteOnline\":%s,\"pendingQueue\":%u,\"shadow\":%s,\"silentPilot\":%s,"
         "\"sdMounted\":%s,\"sdEvents\":%lu,\"canRx\":%lu,\"nodes\":[",
         static_cast<unsigned long>(++g_lineSeq),
         static_cast<unsigned long>(g_bootId),
@@ -435,6 +437,7 @@ void publishS3WorkbenchJson(uint32_t nowMs) {
         lteModemOnline() ? "true" : "false",
         ltePendingCount(),
         g_rules.config().shadowModeEnabled ? "true" : "false",
+        g_rules.config().silentPilotMode ? "true" : "false",
         g_sd.isMounted() ? "true" : "false",
         static_cast<unsigned long>(g_sd.savedEvents()),
         static_cast<unsigned long>(g_can.rxCount())));
@@ -540,8 +543,9 @@ void printStatus() {
     Serial.printf("\n=== TechBIT S3 Master (%s) Tractor=%s Trailer=%s ===\n",
                   g_deviceId, g_rules.tractorId(),
                   g_rules.trailerId()[0] ? g_rules.trailerId() : "NONE");
-    Serial.printf("LED=%u Code=%s ActiveNodes=%u Offline=%u BlackBoxRecs=%u BLE=%s LTE=%s PendingQ=%u CfgV=%lu\n",
+    Serial.printf("LED=%u(det=%u) Code=%s ActiveNodes=%u Offline=%u BlackBoxRecs=%u BLE=%s LTE=%s PendingQ=%u Shadow=%s SilentPilot=%s CfgV=%lu\n",
                   static_cast<unsigned>(ind.driverSeverity),
+                  static_cast<unsigned>(ind.detectedSeverity),
                   ind.wheelCode,
                   ind.activeNodeCount,
                   ind.offlineNodeCount,
@@ -549,6 +553,8 @@ void printStatus() {
                   g_ble.isActive() ? "ON(15m)" : "OFF",
                   TECHBIT_ENABLE_LTE ? (lteModemOnline() ? "ONLINE" : "OFFLINE") : "DISABLED",
                   ltePendingCount(),
+                  cfg.shadowModeEnabled ? "ON" : "OFF",
+                  cfg.silentPilotMode ? "ON" : "OFF",
                   static_cast<unsigned long>(cfg.configVersion));
     Serial.printf("Boot=%lu TFT=%s(%s) SD=%s(%lu/%luMB rows=%lu events=%lu) CAN_RX=%lu\n",
                   static_cast<unsigned long>(g_bootId),
@@ -588,7 +594,7 @@ void printStatus() {
                       nodes[i].pairedNow ? " paired L+R" : "",
                       nodes[i].online ? "ONLINE" : "OFFLINE");
     }
-    Serial.println("CLI: status | time <epoch> | map <nodeId> <1..5> [L|R] | ble on | ble off | cfg <json> | sd | disp | sim | dump\n");
+    Serial.println("CLI: status | time <epoch> | map <nodeId> <1..5> [L|R] | shadow on|off | pilot silent on|off | ble on | ble off | cfg <json> | sd | disp | sim | dump\n");
 }
 
 void handleSerialCmd(const char* line) {
@@ -608,6 +614,17 @@ void handleSerialCmd(const char* line) {
     } else if (std::strncmp(line, "trailer ", 8) == 0) {
         g_rules.setAssetIds(g_rules.tractorId(), line + 8);
         saveMappingAndIdsToNvs();
+    } else if (std::strcmp(line, "shadow on") == 0 || std::strcmp(line, "shadow off") == 0) {
+        g_rules.config().shadowModeEnabled = (std::strcmp(line, "shadow on") == 0);
+        saveConfigToNvs();
+        Serial.printf("[S3 Master] Shadow early-drift logging -> %s\n",
+                      g_rules.config().shadowModeEnabled ? "ON" : "OFF");
+    } else if (std::strcmp(line, "pilot silent on") == 0 || std::strcmp(line, "pilot silent off") == 0) {
+        g_rules.config().silentPilotMode = (std::strcmp(line, "pilot silent on") == 0);
+        saveConfigToNvs();
+        g_sd.logSystemEvent(millis(), g_rules.config().silentPilotMode ? "PILOT_SILENT_ON" : "PILOT_SILENT_OFF");
+        Serial.printf("[S3 Master] Silent Pilot mode (record-only, cab GREEN) -> %s\n",
+                      g_rules.config().silentPilotMode ? "ON" : "OFF");
     } else if (std::strcmp(line, "relearn") == 0) {
         g_rules.resetBaselines();
         Serial.println("[S3 Master] Auto-Baseline reset — learning new vehicle norm.");
