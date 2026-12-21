@@ -1,0 +1,154 @@
+"""Configuration loader for TechBIT cab_ingest server.
+
+Reads settings from environment variables and an optional devices.json key file.
+Never hardcodes production credentials; local development defaults are strictly
+opt-in or scoped to localhost testing.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import hmac
+import json
+import os
+from pathlib import Path
+from typing import Dict, Optional
+
+
+# Default local-only demo device keys used ONLY when no devices.json is present
+# and allow_demo_keys=True (matches tools/cab_ingest/demo_feed.py).
+DEMO_DEVICE_KEYS: Dict[str, Dict[str, str]] = {
+    "CAB_A1B2C3": {"key": "demo-dev-key-cab-01", "fleet": "Львів-Транс (Демо)", "label": "DAF XF 105"},
+    "CAB_D4E5F6": {"key": "demo-dev-key-cab-02", "fleet": "Львів-Транс (Демо)", "label": "MAN TGX 18.480"},
+    "CAB_789ABC": {"key": "demo-dev-key-cab-03", "fleet": "Львів-Транс (Демо)", "label": "Volvo FH 500"},
+    "CAB_DEF012": {"key": "demo-dev-key-cab-04", "fleet": "Львів-Транс (Демо)", "label": "Scania R450"},
+}
+
+
+@dataclass(frozen=True)
+class DeviceRecord:
+    dev_id: str
+    key: str
+    fleet: str = "Default Fleet"
+    label: str = ""
+
+
+@dataclass
+class ServerConfig:
+    host: str = "127.0.0.1"
+    port: int = 8787
+    data_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent / "data")
+    devices_file: Optional[Path] = None
+    allow_demo_keys: bool = True
+    cfg_version: int = 1
+    offline_after_sec: int = 1800  # 30 min without packets -> offline
+    max_body_bytes: int = 65536
+    fault_mode: str = "normal"  # normal | http_500 | silent | drop_ack
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    telegram_poll_callbacks: bool = False
+    public_base_url: str = ""
+    admin_token: str = ""
+    devices: Dict[str, DeviceRecord] = field(default_factory=dict)
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "fleet.db"
+
+    @property
+    def jsonl_path(self) -> Path:
+        return self.data_dir / "ingest.jsonl"
+
+    def verify_device_key(self, dev_id: str, provided_key: str) -> Optional[DeviceRecord]:
+        """Constant-time verification of X-Device-Key for a specific device ID."""
+        if not dev_id or not provided_key:
+            return None
+        rec = self.devices.get(dev_id)
+        if rec is None:
+            return None
+        if hmac.compare_digest(rec.key.encode("utf-8"), provided_key.encode("utf-8")):
+            return rec
+        return None
+
+
+def load_devices_file(path: Path) -> Dict[str, DeviceRecord]:
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    out: Dict[str, DeviceRecord] = {}
+    items = raw.get("devices", raw) if isinstance(raw, dict) else {}
+    if not isinstance(items, dict):
+        raise ValueError("devices.json must be a JSON object mapping dev_id -> key/config")
+    for dev_id, val in items.items():
+        if isinstance(val, str):
+            out[dev_id] = DeviceRecord(dev_id=dev_id, key=val)
+        elif isinstance(val, dict) and isinstance(val.get("key"), str):
+            out[dev_id] = DeviceRecord(
+                dev_id=dev_id,
+                key=val["key"],
+                fleet=str(val.get("fleet", "Default Fleet")),
+                label=str(val.get("label", "")),
+            )
+    return out
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def load_config(
+    *,
+    host: Optional[str] = None,
+    port: Optional[int] = None,
+    data_dir: Optional[Path] = None,
+    devices_file: Optional[Path] = None,
+    allow_demo_keys: Optional[bool] = None,
+    fault_mode: Optional[str] = None,
+) -> ServerConfig:
+    base_dir = Path(__file__).resolve().parent
+    resolved_data = data_dir or Path(os.environ.get("TECHBIT_DATA_DIR", str(base_dir / "data")))
+    env_dev_file = os.environ.get("TECHBIT_DEVICES_FILE", "").strip()
+    resolved_dev_file: Optional[Path] = devices_file
+    if resolved_dev_file is None and env_dev_file:
+        resolved_dev_file = Path(env_dev_file)
+    elif resolved_dev_file is None and (base_dir / "devices.json").exists():
+        resolved_dev_file = base_dir / "devices.json"
+
+    demo_allowed = (
+        allow_demo_keys
+        if allow_demo_keys is not None
+        else _env_bool("TECHBIT_ALLOW_DEMO_KEYS", True)
+    )
+
+    devices: Dict[str, DeviceRecord] = {}
+    if resolved_dev_file is not None and resolved_dev_file.exists():
+        devices.update(load_devices_file(resolved_dev_file))
+    if demo_allowed and not devices:
+        for dev_id, info in DEMO_DEVICE_KEYS.items():
+            devices[dev_id] = DeviceRecord(
+                dev_id=dev_id,
+                key=info["key"],
+                fleet=info["fleet"],
+                label=info["label"],
+            )
+
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+
+    return ServerConfig(
+        host=host or os.environ.get("TECHBIT_HOST", "127.0.0.1"),
+        port=int(port if port is not None else os.environ.get("TECHBIT_PORT", "8787")),
+        data_dir=resolved_data,
+        devices_file=resolved_dev_file,
+        allow_demo_keys=demo_allowed,
+        cfg_version=int(os.environ.get("TECHBIT_CFG_VERSION", "1")),
+        offline_after_sec=int(os.environ.get("TECHBIT_OFFLINE_SEC", "1800")),
+        fault_mode=(fault_mode or os.environ.get("TECHBIT_FAULT_MODE", "normal")).strip().lower(),
+        telegram_bot_token=token,
+        telegram_chat_id=chat_id,
+        telegram_poll_callbacks=_env_bool("TELEGRAM_POLL_CALLBACKS", bool(token and chat_id)),
+        public_base_url=os.environ.get("TECHBIT_PUBLIC_URL", "").strip().rstrip("/"),
+        admin_token=os.environ.get("TECHBIT_ADMIN_TOKEN", "").strip(),
+        devices=devices,
+    )

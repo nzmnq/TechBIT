@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="uk" data-theme="day">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TechBIT Диспетчер — контроль гальм і коліс автопарку</title>
+  <meta name="description" content="Диспетчерський кабінет моніторингу температури й вібрації коліс вантажівок і причепів TechBIT.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-workspace">Перейти до робочої області</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <svg class="brand-mark" width="24" height="24" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect width="32" height="32" rx="6" fill="currentColor" fill-opacity="0.1"/>
+          <rect x="6" y="7" width="5" height="9" rx="1.5" fill="var(--accent)"/>
+          <rect x="21" y="7" width="5" height="9" rx="1.5" fill="var(--ok)"/>
+          <rect x="6" y="18" width="5" height="7" rx="1.5" fill="var(--ok)"/>
+          <rect x="21" y="18" width="5" height="7" rx="1.5" fill="var(--ok)"/>
+          <path d="M11 11.5h10M11 21.5h10M16 7v18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+        <div class="brand-text">
+          <span class="brand-name">TechBIT Диспетчер</span>
+          <span class="brand-sub" id="fleet-title">Моніторинг коліс і гальм</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="conn-pill" id="sse-pill" aria-live="polite">
+          <span class="conn-dot" aria-hidden="true"></span>
+          <span id="sse-text">Підключення...</span>
+        </div>
+
+        <div class="demo-wrap" id="demo-controls" hidden>
+          <button type="button" class="btn btn-secondary" id="demo-menu-btn" aria-expanded="false" aria-controls="demo-popover">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="6 3 20 12 6 21 6 3"/>
+            </svg>
+            <span>Сценарії демо</span>
+          </button>
+          <div class="popover" id="demo-popover" role="menu" hidden>
+            <p class="popover-head">Надіслати пакет через /api/ingest</p>
+            <button type="button" class="popover-item" role="menuitem" data-scenario="seed_fleet">Заповнити 4 фури (12 точок)</button>
+            <button type="button" class="popover-item" role="menuitem" data-scenario="yellow_bearing">Жовта: удари в підшипнику P3-L</button>
+            <button type="button" class="popover-item popover-danger" role="menuitem" data-scenario="red_brake_lock">Червона: заклинило гальмо P3-L (106°C)</button>
+            <button type="button" class="popover-item popover-danger" role="menuitem" data-scenario="moving_with_red">Ескалація: рух із червоною тривогою</button>
+            <button type="button" class="popover-item" role="menuitem" data-scenario="rehook_trailer">Перечеплення: TR_003 → TL_099</button>
+            <button type="button" class="popover-item" role="menuitem" data-scenario="low_vbus">Слабке живлення USB (4.42 В)</button>
+            <button type="button" class="popover-item" role="menuitem" data-scenario="recover_all">Скинути парк у норму</button>
+          </div>
+        </div>
+
+        <button type="button" class="btn btn-icon" id="theme-toggle" aria-label="Перемкнути денну або нічну тему" title="Змінити тему (День / Ніч)">
+          <svg id="icon-moon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+          </svg>
+          <svg id="icon-sun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <section class="control-bar" aria-label="Фільтр стану автопарку">
+    <div class="control-bar-inner">
+      <div class="filter-strip" role="group" aria-label="Статус фур">
+        <button type="button" class="filter-chip is-active" data-filter="all">
+          <span>Усі</span>
+          <span class="chip-count tabular-nums" id="cnt-all">0</span>
+        </button>
+        <button type="button" class="filter-chip chip-red" data-filter="red">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/><path d="M15 9l-6 6M9 9l6 6"/>
+          </svg>
+          <span>Критичні</span>
+          <span class="chip-count tabular-nums" id="cnt-red">0</span>
+        </button>
+        <button type="button" class="filter-chip chip-yellow" data-filter="yellow">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/>
+          </svg>
+          <span>Увага</span>
+          <span class="chip-count tabular-nums" id="cnt-yellow">0</span>
+        </button>
+        <button type="button" class="filter-chip chip-ok" data-filter="ok">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/>
+          </svg>
+          <span>В нормі</span>
+          <span class="chip-count tabular-nums" id="cnt-ok">0</span>
+        </button>
+        <button type="button" class="filter-chip chip-offline" data-filter="offline">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>
+          </svg>
+          <span>Офлайн</span>
+          <span class="chip-count tabular-nums" id="cnt-offline">0</span>
+        </button>
+      </div>
+
+      <div class="control-right">
+        <label class="search-field" for="fleet-search">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+          </svg>
+          <span class="visually-hidden">Пошук за тягачем або причепом</span>
+          <input type="search" id="fleet-search" placeholder="Пошук: TR_001, TL_042..." autocomplete="off">
+        </label>
+        <span class="unreviewed-pill" id="unreviewed-badge" hidden>
+          <span class="tabular-nums" id="unreviewed-count">0</span> без розмітки
+        </span>
+      </div>
+    </div>
+  </section>
+
+  <div class="shell">
+    <aside class="fleet-rail" aria-label="Світлофор парку">
+      <div class="rail-header">
+        <h2 class="rail-title">Світлофор парку</h2>
+        <span class="rail-hint">Червоні завжди зверху</span>
+      </div>
+      <div class="fleet-list" id="fleet-list" role="list"></div>
+      <div class="empty-state" id="fleet-empty" hidden>
+        <p class="empty-title">Немає даних від машин</p>
+        <p class="empty-desc">Надішліть пакет на <code>POST /api/ingest</code> або завантажте демо-парк.</p>
+        <button type="button" class="btn btn-primary" id="empty-seed-btn">Завантажити 4 демо-фури</button>
+      </div>
+    </aside>
+
+    <main class="workspace" id="main-workspace" tabindex="-1">
+      <div class="alert-banner" id="critical-banner" role="alert" hidden>
+        <div class="alert-banner-main">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/>
+          </svg>
+          <div>
+            <strong id="banner-title">СТІЙ — критичний перегрів</strong>
+            <span id="banner-detail"></span>
+          </div>
+        </div>
+        <a class="btn btn-banner" id="banner-map-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Точка на карті</a>
+      </div>
+
+      <section class="vehicle-empty" id="vehicle-empty">
+        <h1>Оберіть зчіпку ліворуч</h1>
+        <p>Тут відображатиметься схема 8 коліс, графік температур за рейс, історія причепів і журнал тривог із розміткою для ML.</p>
+      </section>
+
+      <div id="vehicle-content" hidden>
+        <header class="vehicle-header">
+          <div>
+            <div class="vh-title-row">
+              <h1 class="vh-title tabular-nums" id="vh-pair">TR_001 · TL_042</h1>
+              <span class="status-badge" id="vh-status-badge">В нормі</span>
+            </div>
+            <p class="vh-meta" id="vh-sub">—</p>
+          </div>
+
+          <dl class="vh-metrics">
+            <div class="vh-metric">
+              <dt>Швидкість</dt>
+              <dd class="tabular-nums" id="vh-kmh">—</dd>
+            </div>
+            <div class="vh-metric">
+              <dt>Макс. / Δ осі</dt>
+              <dd class="tabular-nums" id="vh-temp-delta">—</dd>
+            </div>
+            <div class="vh-metric">
+              <dt>USB VBUS</dt>
+              <dd class="tabular-nums" id="vh-vbus">—</dd>
+            </div>
+            <div class="vh-metric">
+              <dt>Координати</dt>
+              <dd id="vh-coords">—</dd>
+            </div>
+          </dl>
+        </header>
+
+        <section class="inspection-grid" aria-label="Схема коліс і тренд температури">
+          <div class="card schematic-card">
+            <div class="card-head">
+              <h2>Схема 8 коліс</h2>
+              <span class="card-sub">Натисніть колесо для деталей</span>
+            </div>
+            <div class="schematic-split">
+              <div class="schematic-stage" id="schematic-stage" aria-label="Інтерактивна схема тягача і причепа"></div>
+              <div class="wheel-inspector" id="wheel-inspector">
+                <p class="wi-loc" id="wi-loc">Оберіть колесо</p>
+                <div class="wi-temp-row">
+                  <span class="wi-temp tabular-nums" id="wi-temp">—</span>
+                  <span class="wi-code font-mono" id="wi-code"></span>
+                </div>
+                <p class="wi-delta tabular-nums" id="wi-delta">Різниця на осі: —</p>
+                <div class="wi-vib-block">
+                  <div class="wi-vib-head">
+                    <span>Вібрація</span>
+                    <strong id="wi-vib-word">—</strong>
+                  </div>
+                  <div class="vib-bars" id="wi-vib-bars" aria-hidden="true">
+                    <span class="vib-seg"></span>
+                    <span class="vib-seg"></span>
+                    <span class="vib-seg"></span>
+                  </div>
+                </div>
+                <p class="wi-note" id="wi-note"></p>
+              </div>
+            </div>
+          </div>
+
+          <div class="card chart-card">
+            <div class="card-head">
+              <h2>Динаміка нагріву за рейс</h2>
+              <div class="chart-legend" aria-hidden="true">
+                <span class="leg-item"><i class="leg-swatch leg-hot"></i>Макс. колесо (°C)</span>
+                <span class="leg-item"><i class="leg-swatch leg-delta"></i>Δ на осі (°C)</span>
+              </div>
+            </div>
+            <div class="chart-stage" id="chart-stage"></div>
+            <p class="chart-caption tabular-nums" id="chart-caption">Останні знімки стану</p>
+          </div>
+        </section>
+
+        <section class="card ledger-card" aria-label="Журнали та інтеграції">
+          <div class="ledger-tabs" role="tablist" aria-label="Розділи журналу">
+            <button type="button" class="tab-btn is-active" role="tab" id="tab-alerts" aria-selected="true" aria-controls="panel-alerts" data-tab="alerts">
+              Журнал тривог і розмітка ML
+            </button>
+            <button type="button" class="tab-btn" role="tab" id="tab-hitch" aria-selected="false" aria-controls="panel-hitch" data-tab="hitch">
+              Історія зчіпок
+            </button>
+            <button type="button" class="tab-btn" role="tab" id="tab-ops" aria-selected="false" aria-controls="panel-ops" data-tab="ops">
+              Telegram і стенд-тести
+            </button>
+          </div>
+
+          <div class="tab-panel" id="panel-alerts" role="tabpanel" aria-labelledby="tab-alerts">
+            <div class="panel-toolbar">
+              <div class="scope-switch" role="group" aria-label="Обсяг тривог">
+                <button type="button" class="scope-btn is-active" data-alert-scope="all">Увесь парк</button>
+                <button type="button" class="scope-btn" data-alert-scope="vehicle">Лише ця фура</button>
+              </div>
+              <span class="panel-note">Натисніть підсумок огляду — мітка записується в БД для навчання ML</span>
+            </div>
+            <div class="alerts-list" id="alerts-list"></div>
+          </div>
+
+          <div class="tab-panel" id="panel-hitch" role="tabpanel" aria-labelledby="tab-hitch" hidden>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Тягач</th>
+                    <th scope="col">Причіп</th>
+                    <th scope="col">Початок зчіпки (UTC)</th>
+                    <th scope="col">Завершення (UTC)</th>
+                  </tr>
+                </thead>
+                <tbody id="hitch-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="tab-panel" id="panel-ops" role="tabpanel" aria-labelledby="tab-ops" hidden>
+            <div class="ops-grid">
+              <div class="ops-box">
+                <h3>Канал Telegram-сповіщень</h3>
+                <p class="ops-status" id="tg-mode-text">—</p>
+                <div class="tg-log" id="tg-log"></div>
+              </div>
+              <div class="ops-box">
+                <h3>Симуляція збоїв зв'язку (Spec 9.4)</h3>
+                <p class="ops-desc">Перевірка черги повторів <code>LittleFS</code> на живій платі <code>cab_screen_v2</code>.</p>
+                <div class="fault-group" role="group" aria-label="Режим відповіді /api/ingest">
+                  <button type="button" class="fault-btn" data-fault="normal">Норма (200 + ack)</button>
+                  <button type="button" class="fault-btn" data-fault="http_500">HTTP 500</button>
+                  <button type="button" class="fault-btn" data-fault="drop_ack">200 без ack</button>
+                  <button type="button" class="fault-btn" data-fault="silent">Мовчати (таймаут)</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>

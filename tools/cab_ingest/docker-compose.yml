@@ -1,0 +1,70 @@
+services:
+  cab-ingest:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: techbit-cab-ingest
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TECHBIT_HOST: "0.0.0.0"
+      TECHBIT_PORT: "8787"
+      TECHBIT_DATA_DIR: "/data"
+      TECHBIT_DEVICES_FILE: "/config/devices.json"
+      TECHBIT_ALLOW_DEMO_KEYS: "${TECHBIT_ALLOW_DEMO_KEYS:-0}"
+    volumes:
+      - ./data:/data
+      - ./devices.json:/config/devices.json:ro
+    expose:
+      - "8787"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/api/health', timeout=3).read()"]
+      interval: 30s
+      timeout: 4s
+      retries: 3
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: techbit-caddy
+    restart: unless-stopped
+    depends_on:
+      cab-ingest:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      TECHBIT_DOMAIN: "${TECHBIT_DOMAIN:-localhost}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  # Optional production scale-up profile (100+ trucks):
+  # docker compose --profile scale up -d
+  timescaledb:
+    image: timescale/timescaledb:latest-pg16
+    container_name: techbit-timescaledb
+    profiles: ["scale"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-techbit}"
+      POSTGRES_USER: "${POSTGRES_USER:-techbit}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-change-me-in-env}"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./schema_postgres.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    ports:
+      - "127.0.0.1:5432:5432"
+
+volumes:
+  caddy_data:
+  caddy_config:
+  pg_data:
