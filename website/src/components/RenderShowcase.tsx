@@ -147,6 +147,7 @@ export function RenderShowcase({
         <div className="relative aspect-[16/9] w-full bg-black">
           <video
             ref={videoRef}
+            suppressHydrationWarning
             className="h-full w-full object-cover"
             width={asset.width}
             height={asset.height}

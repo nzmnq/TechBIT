@@ -31,8 +31,8 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: `${BRAND.productName} (${BRAND.companyName}) — контроль гальм, коліс і підшипників вантажівок`,
-    template: `%s | ${BRAND.productName} (${BRAND.companyName})`,
+    default: `${BRAND.productName} (${BRAND.companyName}) — контроль гальм і коліс вантажівок`,
+    template: `%s | ${BRAND.productName}`,
   },
   description: BRAND.taglineUk,
   icons: {
@@ -51,7 +51,7 @@ export const metadata: Metadata = {
 export default function UkLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="uk" className={`${robotoFlex.variable} ${jetbrainsMono.variable}`}>
-      <body className="flex min-h-screen flex-col bg-canvas text-ink antialiased">
+      <body suppressHydrationWarning className="flex min-h-screen flex-col bg-canvas text-ink antialiased">
         <a href="#main-content" className="skip-link">
           Перейти до основного вмісту
         </a>

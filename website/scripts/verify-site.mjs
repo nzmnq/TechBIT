@@ -80,6 +80,9 @@ const FORBIDDEN_PATTERNS = [
   /1\s+(frame\s+)?module\s+per\s+4/i,
   /обрив(у)?\s+(кабел|сенсорн)/i,
   /open-cable/i,
+  /lorem\s+ipsum/i,
+  /lorem@ipsum/i,
+  /wheelguard\.com\.ua/i,
 ];
 
 const errors = [];
@@ -213,10 +216,10 @@ for (const route of ['/', '/en/', '/yak-pratsiuie/', '/en/how-it-works/']) {
   }
 }
 
-// 4. Verify robots.txt, sitemap.xml, and llms.txt contents (including IP-protection on llms.txt)
+// 4. Verify robots.txt, sitemap.xml, and llms.txt contents (including wheelguard.pp.ua & IP checks)
 const robotsTxt = fs.readFileSync(path.join(OUT_DIR, 'robots.txt'), 'utf8');
-if (!robotsTxt.includes('OAI-SearchBot') || !robotsTxt.includes('GPTBot') || !robotsTxt.includes('sitemap.xml')) {
-  fail('robots.txt missing expected AI search/training bot directives or sitemap URL');
+if (!robotsTxt.includes('OAI-SearchBot') || !robotsTxt.includes('GPTBot') || !robotsTxt.includes('wheelguard.pp.ua/sitemap.xml')) {
+  fail('robots.txt missing expected AI search/training bot directives or wheelguard.pp.ua sitemap URL');
 }
 
 const sitemapXml = fs.readFileSync(path.join(OUT_DIR, 'sitemap.xml'), 'utf8');
@@ -224,10 +227,13 @@ const locCount = (sitemapXml.match(/<loc>/g) || []).length;
 if (locCount !== EXPECTED_ROUTES.length) {
   fail(`sitemap.xml expected ${EXPECTED_ROUTES.length} <loc> entries, found ${locCount}`);
 }
+if (!sitemapXml.includes('https://wheelguard.pp.ua/') || sitemapXml.includes('wheelguard.com.ua')) {
+  fail('sitemap.xml must reference https://wheelguard.pp.ua/ and contain no old wheelguard.com.ua URLs');
+}
 
 const llmsTxt = fs.readFileSync(path.join(OUT_DIR, 'llms.txt'), 'utf8');
-if (!llmsTxt.includes('WheelGuard') || !llmsTxt.includes('+380 (96) 923-04-68') || /Осьовик/i.test(llmsTxt)) {
-  fail('llms.txt failed WheelGuard branding or contact check');
+if (!llmsTxt.includes('WheelGuard') || !llmsTxt.includes('https://wheelguard.pp.ua/') || !llmsTxt.includes('+380 (96) 923-04-68') || /Осьовик/i.test(llmsTxt)) {
+  fail('llms.txt failed WheelGuard domain, branding, or contact check');
 }
 for (const pattern of FORBIDDEN_PATTERNS) {
   if (pattern.test(llmsTxt)) {

@@ -21,30 +21,30 @@
 
 ## Key Pages (Ukrainian — Primary)
 
-- [Головна сторінка WheelGuard](https://wheelguard.com.ua/): Огляд рішення для автопарків і рефрижераторів, 3D-візуалізація, інтерактивні дорожні сценарії та розрахунок втрат від простою.
-- [Як працює WheelGuard](https://wheelguard.com.ua/yak-pratsiuie/): Як система попереджає водія та диспетчера без хибних тривог на спусках, працює без батарейок у колесах і зі змінними напівпричепами.
-- [Порівняння підходів](https://wheelguard.com.ua/porivniannia/): Порівняння WheelGuard із ручним пірометром, шинною TPMS та термоковпачками.
-- [Часті питання (FAQ)](https://wheelguard.com.ua/pytannia/): Відповіді для власників автопарків щодо комплектації, підйомних осей, перечеплення причепів, живлення, 1 SIM та вартості.
-- [Команда TechBIT](https://wheelguard.com.ua/pro-nas/): Хто створює WheelGuard у Львові (Назарій Доскочинський, Тарас Недовіз, Матвій Івков).
-- [Контакти](https://wheelguard.com.ua/kontakty/): Прямий телефон, Viber, Telegram і пошта для комерційного прорахунку.
-- [Статті та база знань](https://wheelguard.com.ua/statti/): Практичні розбори вартості простою, причин загоряння коліс, діагностики ступиць, змінних причепів і відмінностей від TPMS.
-- [Політика конфіденційності](https://wheelguard.com.ua/polityka-konfidentsiinosti/): Статичний сайт без cookies і форм збору персональних даних.
+- [Головна сторінка WheelGuard](https://wheelguard.pp.ua/): Короткий огляд рішення для автопарків і рефрижераторів, 3D-візуалізація, інтерактивні дорожні сценарії, команда TechBIT і прямий зв’язок.
+- [Як працює WheelGuard](https://wheelguard.pp.ua/yak-pratsiuie/): Як система попереджає водія та диспетчера без хибних тривог на спусках, працює без батарейок у колесах і зі змінними напівпричепами.
+- [Порівняння підходів](https://wheelguard.pp.ua/porivniannia/): Порівняння WheelGuard із ручним пірометром, шинною TPMS та термоковпачками.
+- [Часті питання (FAQ)](https://wheelguard.pp.ua/pytannia/): Відповіді для власників автопарків щодо комплектації, підйомних осей, перечеплення причепів, живлення, 1 SIM та вартості.
+- [Команда TechBIT](https://wheelguard.pp.ua/pro-nas/): Хто створює WheelGuard у Львові (Назарій Доскочинський, Тарас Недовіз, Матвій Івков).
+- [Контакти](https://wheelguard.pp.ua/kontakty/): Прямий телефон, Viber, Telegram і пошта команди TechBIT для комерційного прорахунку.
+- [Статті та база знань](https://wheelguard.pp.ua/statti/): Практичні розбори вартості простою, причин загоряння коліс, діагностики ступиць, змінних причепів і відмінностей від TPMS.
+- [Політика конфіденційності](https://wheelguard.pp.ua/polityka-konfidentsiinosti/): Статичний сайт без cookies і форм збору персональних даних.
 
 ## Key Pages (English — International Fleets & Partners)
 
-- [WheelGuard Overview (EN)](https://wheelguard.com.ua/en/): Fleet monitoring value proposition, 3D visuals, and road scenarios for commercial carriers and partners.
-- [How WheelGuard Works (EN)](https://wheelguard.com.ua/en/how-it-works/): Operational overview, fleet benefits, and comparison against TPMS and manual checks.
-- [Market & Risk Context (EN)](https://wheelguard.com.ua/en/market/): Verified wheel-fire, hub-repair, downtime, and operating-cost benchmarks.
-- [TechBIT Team (EN)](https://wheelguard.com.ua/en/team/): Founding team in Lviv, Ukraine.
-- [Contact TechBIT (EN)](https://wheelguard.com.ua/en/contact/): Direct commercial and fleet specification inquiries.
+- [WheelGuard Overview (EN)](https://wheelguard.pp.ua/en/): Concise fleet monitoring overview, 3D visual, interactive road scenarios, and TechBIT team contacts.
+- [How WheelGuard Works (EN)](https://wheelguard.pp.ua/en/how-it-works/): Operational overview, fleet benefits, and comparison against TPMS and manual checks.
+- [Market & Risk Context (EN)](https://wheelguard.pp.ua/en/market/): Verified wheel-fire, hub-repair, downtime, and operating-cost benchmarks.
+- [TechBIT Team (EN)](https://wheelguard.pp.ua/en/team/): Founding team in Lviv, Ukraine.
+- [Contact TechBIT (EN)](https://wheelguard.pp.ua/en/contact/): Direct commercial and fleet specification inquiries.
 
 ## Fleet Articles (Ukrainian)
 
-- [Скільки коштує одне заклинене колесо на трасі](https://wheelguard.com.ua/statti/skilky-koshtuie-odne-zaklynene-koleso/)
-- [Чому горять колеса і гальма у вантажівок та напівпричепів](https://wheelguard.com.ua/statti/chomu-horiat-kolesa-i-halma-u-vantazhivok/)
-- [Як вчасно помітити перегрів ступиці та підшипника колеса](https://wheelguard.com.ua/statti/iak-vchasno-pomityty-perehriv-stupytci/)
-- [Контроль коліс напівпричепа, коли тягачі змінюються](https://wheelguard.com.ua/statti/kontrol-koles-prychipa-koli-tiagachi-zminiuiutsia/)
-- [TPMS чи контроль температури гальм і ступиць: у чому різниця](https://wheelguard.com.ua/statti/tpms-chy-kontrol-temperatury-halm/)
+- [Скільки коштує одне заклинене колесо на трасі](https://wheelguard.pp.ua/statti/skilky-koshtuie-odne-zaklynene-koleso/)
+- [Чому горять колеса і гальма у вантажівок та напівпричепів](https://wheelguard.pp.ua/statti/chomu-horiat-kolesa-i-halma-u-vantazhivok/)
+- [Як вчасно помітити перегрів ступиці та підшипника колеса](https://wheelguard.pp.ua/statti/iak-vchasno-pomityty-perehriv-stupytci/)
+- [Контроль коліс напівпричепа, коли тягачі змінюються](https://wheelguard.pp.ua/statti/kontrol-koles-prychipa-koli-tiagachi-zminiuiutsia/)
+- [TPMS чи контроль температури гальм і ступиць: у чому різниця](https://wheelguard.pp.ua/statti/tpms-chy-kontrol-temperatury-halm/)
 
 ## Direct Contact
 

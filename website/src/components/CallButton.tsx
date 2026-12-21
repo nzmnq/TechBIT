@@ -7,17 +7,27 @@ import { PhoneIcon } from './Icons';
 interface CallButtonProps {
   locale: Locale;
   label: string;
+  sublabel?: string;
   className?: string;
   iconSize?: number;
+  toastAlign?: 'left' | 'center' | 'right';
 }
 
 /**
- * tel: link. On desktops, where tel: often does nothing, the click also copies the
- * number and says so, so the visitor is never left with a dead click.
+ * tel: link showing who will answer. On desktops, where tel: often does nothing,
+ * the click also copies the number and shows a confirmation with the contact name.
  */
-export function CallButton({ locale, label, className = '', iconSize = 16 }: CallButtonProps) {
+export function CallButton({
+  locale,
+  label,
+  sublabel,
+  className = '',
+  iconSize = 16,
+  toastAlign = 'left',
+}: CallButtonProps) {
   const [copied, setCopied] = useState(false);
   const timer = useRef(0);
+  const person = locale === 'uk' ? CONTACTS.contactPersonUk : CONTACTS.contactPersonEn;
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
@@ -28,24 +38,47 @@ export function CallButton({ locale, label, className = '', iconSize = 16 }: Cal
       .then(() => {
         setCopied(true);
         window.clearTimeout(timer.current);
-        timer.current = window.setTimeout(() => setCopied(false), 2400);
+        timer.current = window.setTimeout(() => setCopied(false), 2600);
       })
       .catch(() => undefined);
   };
 
+  const title =
+    locale === 'uk'
+      ? `Подзвонити: ${person} (${CONTACTS.phoneDisplay})`
+      : `Call ${person} (${CONTACTS.phoneDisplay})`;
+
+  const toastPosition =
+    toastAlign === 'right'
+      ? 'right-0'
+      : toastAlign === 'center'
+        ? 'left-1/2 -translate-x-1/2'
+        : 'left-0';
+
   return (
-    <span className="relative inline-flex">
-      <a href={CONTACTS.phoneHref} onClick={onClick} className={className}>
-        <PhoneIcon size={iconSize} />
-        <span className="tabular-nums">{label}</span>
+    <span className="relative inline-flex w-full sm:w-auto">
+      <a href={CONTACTS.phoneHref} onClick={onClick} title={title} aria-label={title} className={className}>
+        <PhoneIcon size={iconSize} className="shrink-0" />
+        {sublabel ? (
+          <span className="flex flex-col text-left leading-tight">
+            <span className="text-[10px] font-semibold opacity-85">{sublabel}</span>
+            <span className="font-mono text-xs font-bold tabular-nums sm:text-[13px]">{label}</span>
+          </span>
+        ) : (
+          <span className="tabular-nums">{label}</span>
+        )}
       </a>
       <span
         role="status"
-        className={`pointer-events-none absolute left-1/2 top-full mt-2 -translate-x-1/2 whitespace-nowrap rounded-md bg-ink px-2.5 py-1 text-xs font-semibold text-white transition-opacity duration-200 ${
+        className={`pointer-events-none absolute top-full z-50 mt-2 whitespace-nowrap bg-ink px-2.5 py-1 text-xs font-semibold text-white transition-opacity duration-200 ${toastPosition} ${
           copied ? 'opacity-100' : 'opacity-0'
         }`}
       >
-        {copied ? (locale === 'uk' ? `Номер ${CONTACTS.phoneDisplay} скопійовано` : `Copied ${CONTACTS.phoneDisplay}`) : ''}
+        {copied
+          ? locale === 'uk'
+            ? `${person} · ${CONTACTS.phoneDisplay} (скопійовано)`
+            : `${person} · ${CONTACTS.phoneDisplay} (copied)`
+          : ''}
       </span>
     </span>
   );

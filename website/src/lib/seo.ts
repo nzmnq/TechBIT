@@ -34,7 +34,7 @@ export function buildPageMetadata({
   const canonical = absoluteUrl(path);
   const pair = getBilingualAlternate(path);
   const ogImage = locale === 'uk' ? absoluteUrl(BRAND.ogImageUk) : absoluteUrl(BRAND.ogImageEn);
-  const fullTitle = useRawTitle ? title : `${title} | ${BRAND.productName} (${BRAND.companyName})`;
+  const fullTitle = useRawTitle ? title : `${title} | ${BRAND.productName}`;
 
   const languages: Record<string, string> | undefined = pair
     ? {
