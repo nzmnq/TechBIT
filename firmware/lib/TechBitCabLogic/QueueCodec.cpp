@@ -1,6 +1,8 @@
 #include "QueueCodec.h"
 
+#include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "BlackBoxBuffer.h"
@@ -129,15 +131,17 @@ size_t formatIngestBatchJson(const char* devId,
             if (r.wheels[w].slotMeta == 0xFFU) continue;
             char code[8];
             formatSlotMetaCode(r.wheels[w].slotMeta, code);
-            char wJson[96];
+            const bool isOpen = (r.wheels[w].flags & blelr2::WHL_FLAG_TEMP_OPEN) != 0U;
+            char wJson[112];
             std::snprintf(
                 wJson, sizeof(wJson),
-                "%s{\"w\":\"%s\",\"c\":%.1f,\"vib\":%u,\"sev\":%u}",
+                "%s{\"w\":\"%s\",\"c\":%.1f,\"vib\":%u,\"sev\":%u%s}",
                 firstW ? "" : ",",
                 code,
                 static_cast<double>(r.wheels[w].tempDeciC) * 0.1,
                 static_cast<unsigned>(r.wheels[w].vibLevel),
-                static_cast<unsigned>(r.wheels[w].sev));
+                static_cast<unsigned>(r.wheels[w].sev),
+                isOpen ? ",\"open\":true" : "");
             if (!append(wJson)) return 0U;
             firstW = false;
         }
@@ -167,6 +171,255 @@ bool parseIngestAckContainsId(const char* respJson, const char* recId) {
         if (!found || found >= closeBracket) return false;
         if (found + qLen <= closeBracket) return true;
         p = found + 1;
+    }
+    return false;
+}
+
+namespace {
+
+int hexVal(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    return -1;
+}
+
+bool extractJsonStringInRange(const char* start,
+                              const char* end,
+                              const char* keyToken,
+                              char* outBuf,
+                              size_t outCap) {
+    if (!start || !end || start >= end || !keyToken || !outBuf || outCap < 2U) return false;
+    outBuf[0] = '\0';
+    const size_t kLen = std::strlen(keyToken);
+    const char* p = start;
+    while (p < end) {
+        const char* hit = std::strstr(p, keyToken);
+        if (!hit || hit >= end) return false;
+        const char* q = hit + kLen;
+        while (q < end && (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n')) ++q;
+        if (q >= end || *q != ':') {
+            p = hit + 1;
+            continue;
+        }
+        ++q;
+        while (q < end && (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n')) ++q;
+        if (q >= end || *q != '"') return false;
+        ++q;
+        size_t w = 0U;
+        while (q < end && *q != '"') {
+            unsigned char ch = static_cast<unsigned char>(*q);
+            if (ch == '\\') {
+                ++q;
+                if (q >= end) return false;
+                // Only accept simple JSON string escapes used in URLs (`\/`)
+                if (*q == '/' || *q == '\\' || *q == '"') {
+                    ch = static_cast<unsigned char>(*q);
+                } else {
+                    return false;
+                }
+            }
+            if (ch < 0x20U || ch == 0x7FU) return false; // Reject control chars / CRLF injection
+            if (w + 1U >= outCap) return false;          // Reject silent truncation!
+            outBuf[w++] = static_cast<char>(ch);
+            ++q;
+        }
+        if (q >= end || *q != '"') return false;
+        outBuf[w] = '\0';
+        return w > 0U;
+    }
+    return false;
+}
+
+bool extractJsonU32InRange(const char* start,
+                           const char* end,
+                           const char* keyToken,
+                           uint32_t& outVal) {
+    if (!start || !end || start >= end || !keyToken) return false;
+    const size_t kLen = std::strlen(keyToken);
+    const char* p = start;
+    while (p < end) {
+        const char* hit = std::strstr(p, keyToken);
+        if (!hit || hit >= end) return false;
+        const char* q = hit + kLen;
+        while (q < end && (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n')) ++q;
+        if (q >= end || *q != ':') {
+            p = hit + 1;
+            continue;
+        }
+        ++q;
+        while (q < end && (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n')) ++q;
+        if (q >= end || !std::isdigit(static_cast<unsigned char>(*q))) return false;
+        unsigned long long acc = 0ULL;
+        while (q < end && std::isdigit(static_cast<unsigned char>(*q))) {
+            acc = acc * 10ULL + static_cast<unsigned long long>(*q - '0');
+            if (acc > 0xFFFFFFFFULL) return false;
+            ++q;
+        }
+        // Require a valid JSON value terminator after the integer digits (reject e.g. `918432abc`)
+        if (q < end && *q != ',' && *q != '}' && *q != ']' &&
+            *q != ' ' && *q != '\t' && *q != '\r' && *q != '\n') {
+            return false;
+        }
+        outVal = static_cast<uint32_t>(acc);
+        return true;
+    }
+    return false;
+}
+
+bool parseSemverParts(const char* ver, unsigned& maj, unsigned& min, unsigned& pat) {
+    if (!ver || ver[0] == '\0') return false;
+    if (*ver == 'v' || *ver == 'V') ++ver;
+    unsigned a = 0U, b = 0U, c = 0U;
+    int consumed = 0;
+    if (std::sscanf(ver, "%u.%u.%u%n", &a, &b, &c, &consumed) < 3) return false;
+    if (consumed <= 0 || ver[consumed] != '\0') return false;
+    if (a > 999U || b > 999U || c > 999U) return false;
+    maj = a;
+    min = b;
+    pat = c;
+    return true;
+}
+
+} // namespace
+
+bool parseHexSha256(const char* hex64, uint8_t out[32]) {
+    if (!hex64 || !out) return false;
+    if (std::strlen(hex64) != 64U) return false;
+    for (size_t i = 0U; i < 32U; ++i) {
+        const int hi = hexVal(hex64[i * 2U]);
+        const int lo = hexVal(hex64[i * 2U + 1U]);
+        if (hi < 0 || lo < 0) return false;
+        out[i] = static_cast<uint8_t>((hi << 4) | lo);
+    }
+    return true;
+}
+
+bool isNewerSemver(const char* currentVer, const char* offerVer) {
+    unsigned cMaj = 0U, cMin = 0U, cPat = 0U;
+    unsigned oMaj = 0U, oMin = 0U, oPat = 0U;
+    if (!parseSemverParts(currentVer, cMaj, cMin, cPat)) return false;
+    if (!parseSemverParts(offerVer, oMaj, oMin, oPat)) return false;
+    if (oMaj != cMaj) return oMaj > cMaj;
+    if (oMin != cMin) return oMin > cMin;
+    return oPat > cPat;
+}
+
+bool parseIngestOtaOffer(const char* respJson, OtaOffer& out) {
+    std::memset(&out, 0, sizeof(out));
+    if (!respJson) return false;
+
+    const char* fwKey = std::strstr(respJson, "\"fw\"");
+    if (!fwKey) return false;
+    const char* p = fwKey + 4;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    if (*p != ':') return false;
+    ++p;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    if (*p != '{') return false; // `"fw":null` or non-object -> no offer
+
+    // Locate matching closing brace (flat JSON object, tracking escaped quotes accurately)
+    const char* objStart = p + 1;
+    const char* cur = objStart;
+    bool inStr = false;
+    bool escaped = false;
+    int depth = 1;
+    while (*cur != '\0' && depth > 0) {
+        if (inStr) {
+            if (escaped) {
+                escaped = false;
+            } else if (*cur == '\\') {
+                escaped = true;
+            } else if (*cur == '"') {
+                inStr = false;
+            }
+        } else {
+            if (*cur == '"') inStr = true;
+            else if (*cur == '{') ++depth;
+            else if (*cur == '}') --depth;
+        }
+        if (depth > 0) ++cur;
+    }
+    if (depth != 0) return false;
+    const char* objEnd = cur;
+
+    OtaOffer parsed{};
+    if (!extractJsonStringInRange(objStart, objEnd, "\"ver\"", parsed.ver, sizeof(parsed.ver))) return false;
+    if (!extractJsonStringInRange(objStart, objEnd, "\"url\"", parsed.url, sizeof(parsed.url))) return false;
+    if (!extractJsonStringInRange(objStart, objEnd, "\"sha256\"", parsed.sha256Hex, sizeof(parsed.sha256Hex))) return false;
+    if (!extractJsonU32InRange(objStart, objEnd, "\"size\"", parsed.sizeBytes)) return false;
+
+    unsigned maj = 0U, min = 0U, pat = 0U;
+    if (!parseSemverParts(parsed.ver, maj, min, pat)) return false;
+    uint8_t digest[32];
+    if (!parseHexSha256(parsed.sha256Hex, digest)) return false;
+    if (parsed.sizeBytes < kOtaMinImageBytes || parsed.sizeBytes > kOtaMaxImageBytes) return false;
+
+    // Normalize sha256Hex to lowercase and reject spaces/quotes in URL
+    for (size_t i = 0U; i < 64U; ++i) {
+        parsed.sha256Hex[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(parsed.sha256Hex[i])));
+    }
+    for (const char* u = parsed.url; *u != '\0'; ++u) {
+        const unsigned char c = static_cast<unsigned char>(*u);
+        if (c <= 0x20U || c == '"' || c == '\'' || c == 0x7FU) return false;
+    }
+
+    parsed.valid = true;
+    out = parsed;
+    return true;
+}
+
+bool resolveOtaUrl(const char* ingestUrl, const char* offerUrl, char* outUrl, size_t outCap) {
+    if (!offerUrl || offerUrl[0] == '\0' || !outUrl || outCap < 16U) return false;
+    outUrl[0] = '\0';
+
+    // Always validate URL characters directly (never rely solely on parseIngestOtaOffer)
+    for (const char* u = offerUrl; *u != '\0'; ++u) {
+        const unsigned char c = static_cast<unsigned char>(*u);
+        if (c <= 0x20U || c == '"' || c == '\'' || c == '\\' || c == 0x7FU) return false;
+    }
+
+    auto extractOriginLen = [](const char* url) -> size_t {
+        if (!url) return 0U;
+        const char* schemeEnd = std::strstr(url, "://");
+        if (!schemeEnd) return 0U;
+        const char* hostStart = schemeEnd + 3;
+        if (*hostStart == '\0' || *hostStart == '/') return 0U;
+        const char* pathStart = std::strchr(hostStart, '/');
+        return pathStart ? static_cast<size_t>(pathStart - url) : std::strlen(url);
+    };
+
+    const size_t ingestOriginLen = extractOriginLen(ingestUrl);
+    const bool ingestIsHttps = (ingestUrl != nullptr) && (std::strncmp(ingestUrl, "https://", 8) == 0);
+
+    if (std::strncmp(offerUrl, "https://", 8) == 0 || std::strncmp(offerUrl, "http://", 7) == 0) {
+        const bool offerIsHttps = (std::strncmp(offerUrl, "https://", 8) == 0);
+        // Security: never allow HTTPS -> HTTP downgrade for firmware OTA binaries!
+        if (ingestIsHttps && !offerIsHttps) return false;
+        const size_t offerOriginLen = extractOriginLen(offerUrl);
+        if (offerOriginLen == 0U) return false;
+        // Security: enforce same-origin with ingestUrl so X-Device-Key is never sent to third-party hosts!
+        if (ingestOriginLen > 0U) {
+            if (offerOriginLen != ingestOriginLen) return false;
+            for (size_t i = 0U; i < ingestOriginLen; ++i) {
+                if (std::tolower(static_cast<unsigned char>(offerUrl[i])) !=
+                    std::tolower(static_cast<unsigned char>(ingestUrl[i]))) {
+                    return false;
+                }
+            }
+        }
+        if (std::strlen(offerUrl) + 1U > outCap) return false;
+        std::snprintf(outUrl, outCap, "%s", offerUrl);
+        return true;
+    }
+    if (offerUrl[0] == '/' && offerUrl[1] != '/') {
+        if (ingestOriginLen == 0U) return false;
+        const size_t offerLen = std::strlen(offerUrl);
+        if (ingestOriginLen + offerLen + 1U > outCap) return false;
+        std::memcpy(outUrl, ingestUrl, ingestOriginLen);
+        std::memcpy(outUrl + ingestOriginLen, offerUrl, offerLen);
+        outUrl[ingestOriginLen + offerLen] = '\0';
+        return true;
     }
     return false;
 }

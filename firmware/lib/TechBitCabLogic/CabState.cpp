@@ -37,6 +37,30 @@ bool parseWheelCodeParts(const char* code, bool& isTrailer, uint8_t& axleNum, bo
     return true;
 }
 
+uint8_t toCanonicalWheelSev(const WheelUiInfo& w) {
+    switch (w.visual) {
+        case WHL_DANGER:      return 3U; // Red
+        case WHL_WARN:        return 2U; // Yellow
+        case WHL_SENSOR_OPEN: return (w.severity == rules::SEV_RED) ? 3U : 2U;
+        case WHL_STALE:       return 1U; // Stale
+        case WHL_OK:
+        default:              return 0U; // Green
+    }
+}
+
+void parseFwVersionBytes(const char* fwStr, uint8_t& maj, uint8_t& min, uint8_t& pat) {
+    unsigned a = 3U, b = 0U, c = 0U;
+    if (fwStr && std::sscanf(fwStr, "%u.%u.%u", &a, &b, &c) == 3) {
+        maj = static_cast<uint8_t>(a & 0xFFU);
+        min = static_cast<uint8_t>(b & 0xFFU);
+        pat = static_cast<uint8_t>(c & 0xFFU);
+    } else {
+        maj = 3U;
+        min = 0U;
+        pat = 0U;
+    }
+}
+
 } // namespace
 
 CabState::CabState() {
@@ -128,6 +152,9 @@ void CabState::init(uint32_t cabId24, uint32_t bootCount, const char* fwVersion)
     pendingHead_        = 0U;
     pendingCount_       = 0U;
 
+    std::memset(unboundDedupe_, 0, sizeof(unboundDedupe_));
+    unboundDedupeNext_  = 0U;
+
     rebuildWheelGrid();
 }
 
@@ -213,9 +240,28 @@ void CabState::onModulePacket(const blelr2::PacketHeaderV3& hdr,
     const bool isOurTrailer = (id != 0U && id == pairing_.pairedTrailerId());
 
     if (!isOurTractor && !isOurTrailer) {
-        // Spec 5.2: Never show unbound module alarm to driver; forward to server flagged `unbound`
+        // Spec 5.2: Never show unbound module alarm to driver; forward to server flagged `unbound`.
+        // Multi-slot dedupe suppresses repeated 1 Hz packets even when multiple neighboring trucks alarm.
         if (body.driverSeverity >= rules::SEV_YELLOW && !demoMode_) {
-            pushRecord(REC_ALARM, true, nowMs, body.wheelCode, body.reasonCode, body.alarmId);
+            int matchIdx = -1;
+            for (size_t i = 0U; i < kUnboundDedupeCap; ++i) {
+                if (unboundDedupe_[i].senderId24 == id) {
+                    matchIdx = static_cast<int>(i);
+                    break;
+                }
+            }
+            const bool isNewUnbound =
+                (matchIdx < 0) ||
+                (body.alarmId != unboundDedupe_[matchIdx].alarmId) ||
+                (body.driverSeverity > unboundDedupe_[matchIdx].severity);
+            if (isNewUnbound) {
+                const size_t slotIdx = (matchIdx >= 0) ? static_cast<size_t>(matchIdx) : unboundDedupeNext_;
+                unboundDedupe_[slotIdx] = {id, body.alarmId, body.driverSeverity};
+                if (matchIdx < 0) {
+                    unboundDedupeNext_ = (unboundDedupeNext_ + 1U) % kUnboundDedupeCap;
+                }
+                pushRecord(REC_ALARM, true, nowMs, body.wheelCode, body.reasonCode, body.alarmId);
+            }
         }
         return;
     }
@@ -251,17 +297,19 @@ void CabState::onModulePacket(const blelr2::PacketHeaderV3& hdr,
         rawW[i] = body.wheels[i];
     }
 
-    // Spec 5.3: Trigger immediate CAB broadcast when a module escalates severity so ACK reaches it fast
-    if (body.driverSeverity > prevSev ||
-        (body.driverSeverity >= rules::SEV_YELLOW && body.alarmId != 0U && body.alarmId != prevAlarmId)) {
+    // Rebuild wheel grid and alarm state BEFORE serializing REC_ALARM so the pushed
+    // ingest record carries the live hot temperature & canonical severity from this packet!
+    rebuildWheelGrid();
+    evaluateAlarmsAndBuzzer(nowMs);
+
+    // Spec 5.3: Trigger immediate CAB broadcast when a module escalates into/within YELLOW/RED
+    if (body.driverSeverity >= rules::SEV_YELLOW &&
+        (body.driverSeverity > prevSev || (body.alarmId != 0U && body.alarmId != prevAlarmId))) {
         immediateCabTx_ = true;
         if (!demoMode_) {
             pushRecord(REC_ALARM, false, nowMs, body.wheelCode, body.reasonCode, body.alarmId);
         }
     }
-
-    rebuildWheelGrid();
-    evaluateAlarmsAndBuzzer(nowMs);
 }
 
 void CabState::onGnssUpdate(const GnssTelemetry& gnss, uint32_t nowMs) {
@@ -1039,20 +1087,20 @@ void CabState::pushRecord(IngestRecType type,
     size_t outW = 0U;
     for (int i = 0; i < kMaxTotalWheels && outW < 8U; ++i) {
         const WheelUiInfo& w = wheels_[i];
-        if (!w.exists || !w.hasSensor) continue;
+        if (!w.exists || !w.hasSensor || w.visual == WHL_NO_DATA || w.visual == WHL_NO_SENSOR) continue;
         IngestWheelBin& bw = r.wheels[outW++];
-        bw.tempDeciC  = static_cast<int16_t>(std::max(-550.0f, std::min(6500.0f, w.tempC * 10.0f)));
+        bw.tempDeciC  = w.tempOpen
+                            ? 0
+                            : static_cast<int16_t>(std::max(-550.0f, std::min(6500.0f, w.tempC * 10.0f)));
         bw.vibRmsX100 = static_cast<uint16_t>(std::max(0.0f, std::min(65000.0f, w.vibRmsMmS * 100.0f)));
         bw.vibLevel   = w.vibLevel;
-        bw.sev        = static_cast<uint8_t>(w.visual);
+        bw.sev        = toCanonicalWheelSev(w);
         bw.slotMeta   = packSlotMeta(w.isTrailer, w.axleNum, w.isRight);
         bw.flags      = (w.tempOpen ? blelr2::WHL_FLAG_TEMP_OPEN : blelr2::WHL_FLAG_TEMP_OK) |
                         (w.moving ? blelr2::WHL_FLAG_MOVING : 0U);
     }
 
-    r.fwMajor = 3U;
-    r.fwMinor = 0U;
-    r.fwPatch = 0U;
+    parseFwVersionBytes(fwVersion_, r.fwMajor, r.fwMinor, r.fwPatch);
     finalizeIngestRecord(r);
 
     if (pendingCount_ == kPendingRecordCap) {
@@ -1172,6 +1220,32 @@ CabSnapshot CabState::snapshot() const {
     s.settings  = settings_;
     s.uptimeSec = lastUpdateMs_ / 1000U;
     return s;
+}
+
+bool canStartOtaNow(const CabSnapshot& snap, const char* currentFw, const OtaOffer& offer) {
+    if (snap.demoMode) return false;
+    if (!offer.valid) return false;
+    if (offer.sizeBytes < kOtaMinImageBytes || offer.sizeBytes > kOtaMaxImageBytes) return false;
+    if (!isNewerSemver(currentFw, offer.ver)) return false;
+
+    // Never touch flash while any wheel warning/danger is active or power rail is sagging
+    if (snap.highestSeverity >= rules::SEV_YELLOW) return false;
+    if (snap.lowVbusWarn || snap.modemOffLowVbus || snap.vbusVolts < 4.70f) return false;
+
+    // Require zero rolling motion across all sensed wheels
+    for (int i = 0; i < kMaxTotalWheels; ++i) {
+        const WheelUiInfo& w = snap.wheels[i];
+        if (w.exists && w.hasSensor && w.moving) {
+            return false;
+        }
+    }
+
+    // Require explicit parked proof: EITHER valid live GNSS fix < 3 km/h OR parkedScreenOff (>5 min still).
+    // Never trust effectiveSpeedKmhX10 == 0 when GNSS has no fix (e.g. cold boot on highway or tunnel!).
+    const bool gnssStopped = (snap.gnss.quality >= 1U) &&
+                             (snap.gnss.speedKmhX10 != blelr2::kSpeedUnknown) &&
+                             (snap.gnss.speedKmhX10 < kStoppedSpeedX10);
+    return snap.parkedScreenOff || gnssStopped;
 }
 
 } // namespace cab

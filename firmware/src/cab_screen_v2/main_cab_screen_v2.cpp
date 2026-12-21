@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "esp_ota_ops.h"
 #include "esp_task_wdt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -32,14 +33,21 @@
 //       3. `modem` (prio 2): Exclusive UART1 owner (A7670E LTE-only + GNSS + LittleFS dual ring)
 // ============================================================================
 
+// Override Arduino-ESP32 weak hook so `initArduino()` does NOT cancel OTA rollback
+// before `setup()` runs AES-128-CCM & BLE radio self-tests!
+extern "C" bool verifyRollbackLater() {
+    return true;
+}
+
 using namespace techbit;
 
 namespace {
 
-static constexpr const char* kCabFwVersion    = "3.0.0";
+static constexpr const char* kCabFwVersion    = "3.1.0";
 static constexpr uint32_t    kCabTxPeriodMs   = 5000U;  // Spec 5.3: CAB packet every 5 s
 static constexpr uint32_t    kWdtTimeoutSec   = 15U;
 static constexpr size_t      kBatchSizeState  = 5U;     // Spec 9.1: batch up to 5 state records
+static constexpr uint8_t     kOtaMaxRetries   = 3U;
 
 // Shared state protected by single mutex (spec Section 4)
 SemaphoreHandle_t      g_stateMutex = nullptr;
@@ -60,6 +68,7 @@ uint32_t               g_bootCount                 = 1U;
 uint8_t                g_fleetKey[crypto::kKeyLen] = {};
 bool                   g_fleetKeySet               = false;
 cabhw::UplinkConfig    g_uplinkCfg{};
+bool                   g_uplinkCfgDirty            = false;
 
 bool                   g_serialJson                = true;
 bool                   g_certLoadMode              = false;
@@ -69,6 +78,58 @@ bool                   g_pendingCertUpload         = false;
 char                   g_cmdBuf[256];
 size_t                 g_cmdLen                    = 0U;
 uint32_t               g_lineSeq                   = 0U;
+
+// Pending HTTPS OTA state (protected by g_stateMutex)
+cab::OtaOffer          g_pendingOta{};
+uint8_t                g_otaFailCount              = 0U;
+uint32_t               g_otaLastFailMs             = 0U;
+uint32_t               g_otaBackoffMs              = 0U;
+cabhw::OtaDownloadResult g_otaLastResult           = cabhw::OTA_OK;
+
+bool otaAbortCheck() {
+    if (!g_stateMutex || xSemaphoreTake(g_stateMutex, pdMS_TO_TICKS(50)) != pdTRUE) {
+        return false;
+    }
+    const cab::CabSnapshot snap = g_state.snapshot();
+    xSemaphoreGive(g_stateMutex);
+    // Abort download immediately if driver wakes/moves, GNSS loses lock while not parked,
+    // an alarm fires, or VBUS drops
+    if (snap.demoMode || snap.highestSeverity >= rules::SEV_YELLOW ||
+        snap.lowVbusWarn || snap.modemOffLowVbus || snap.vbusVolts < 4.70f) {
+        return true;
+    }
+    for (int i = 0; i < cab::kMaxTotalWheels; ++i) {
+        if (snap.wheels[i].exists && snap.wheels[i].hasSensor && snap.wheels[i].moving) {
+            return true;
+        }
+    }
+    const bool gnssStopped = (snap.gnss.quality >= 1U) &&
+                             (snap.gnss.speedKmhX10 != blelr2::kSpeedUnknown) &&
+                             (snap.gnss.speedKmhX10 < cab::kStoppedSpeedX10);
+    if (!snap.parkedScreenOff && !gnssStopped) {
+        return true;
+    }
+    return false;
+}
+
+void confirmOtaImageAfterSelfTest(bool selfTestPassed) {
+    const esp_partition_t* running = esp_ota_get_running_partition();
+    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    if (!running || esp_ota_get_state_partition(running, &state) != ESP_OK) {
+        return;
+    }
+    if (state != ESP_OTA_IMG_PENDING_VERIFY) {
+        return;
+    }
+    if (selfTestPassed) {
+        esp_ota_mark_app_valid_cancel_rollback();
+        Serial.println("[CAB OTA] Boot self-test PASS; confirmed active firmware slot.");
+    } else {
+        Serial.println("[CAB OTA] Boot self-test FAIL; rolling back to previous slot!");
+        delay(200);
+        esp_ota_mark_app_invalid_rollback_and_reboot();
+    }
+}
 
 uint32_t lvTickCb() {
     return millis();
@@ -175,7 +236,10 @@ void saveUplinkToNvs() {
     g_prefs.end();
 }
 
-void printCliStatus(const cab::CabSnapshot& snap) {
+void printCliStatus(const cab::CabSnapshot& snap,
+                    const cab::OtaOffer& pendingOta,
+                    uint8_t otaFails,
+                    cabhw::OtaDownloadResult otaLastResult) {
     Serial.printf("\n=== TechBIT cab_screen_v2 (%s) fw=%s boot=%lu ===\n",
                   snap.devId, snap.fwVersion, static_cast<unsigned long>(g_bootCount));
     Serial.printf("FleetKey=%s(%s) DevKey=%s URL=%s APN=%s\n",
@@ -200,7 +264,12 @@ void printCliStatus(const cab::CabSnapshot& snap) {
                   static_cast<unsigned long>(g_queue.alarmPending()),
                   static_cast<unsigned long>(g_queue.statePending()),
                   snap.demoMode ? 1U : 0U);
-    Serial.println("CLI: status | set fleetkey <32hex> | set devkey <str> | set url <url> | set apn <str> | set tractor <hex> | set trailer <hex|none> | cert load | selftest | selftest crypto | demo on|off | json | human | factory\n");
+    Serial.printf("OTA: pending=%s(size=%lu) fails=%u last=%s\n",
+                  pendingOta.valid ? pendingOta.ver : "NONE",
+                  static_cast<unsigned long>(pendingOta.sizeBytes),
+                  static_cast<unsigned>(otaFails),
+                  cabhw::otaResultName(otaLastResult));
+    Serial.println("CLI: status | ota status | set fleetkey <32hex> | set devkey <str> | set url <url> | set apn <str> | set tractor <hex> | set trailer <hex|none> | cert load | selftest | selftest crypto | demo on|off | json | human | factory\n");
 }
 
 void handleCliLine(const char* line) {
@@ -224,8 +293,26 @@ void handleCliLine(const char* line) {
     if (std::strcmp(line, "status") == 0) {
         xSemaphoreTake(g_stateMutex, portMAX_DELAY);
         const cab::CabSnapshot snap = g_state.snapshot();
+        const cab::OtaOffer otaCopy = g_pendingOta;
+        const uint8_t otaFails = g_otaFailCount;
+        const cabhw::OtaDownloadResult otaLast = g_otaLastResult;
         xSemaphoreGive(g_stateMutex);
-        printCliStatus(snap);
+        printCliStatus(snap, otaCopy, otaFails, otaLast);
+    } else if (std::strcmp(line, "ota status") == 0) {
+        xSemaphoreTake(g_stateMutex, portMAX_DELAY);
+        const cab::OtaOffer offer = g_pendingOta;
+        const cab::CabSnapshot snap = g_state.snapshot();
+        const uint8_t fails = g_otaFailCount;
+        const cabhw::OtaDownloadResult lastR = g_otaLastResult;
+        xSemaphoreGive(g_stateMutex);
+        Serial.printf("[CAB OTA] current=%s offer=%s size=%lu canStart=%u fails=%u/%u last=%s\n",
+                      kCabFwVersion,
+                      offer.valid ? offer.ver : "NONE",
+                      static_cast<unsigned long>(offer.sizeBytes),
+                      cab::canStartOtaNow(snap, kCabFwVersion, offer) ? 1U : 0U,
+                      static_cast<unsigned>(fails),
+                      static_cast<unsigned>(kOtaMaxRetries),
+                      cabhw::otaResultName(lastR));
     } else if (std::strcmp(line, "json") == 0) {
         g_serialJson = true;
     } else if (std::strcmp(line, "human") == 0) {
@@ -247,20 +334,26 @@ void handleCliLine(const char* line) {
             Serial.println("[CAB] ERR fleetkey requires 32 hex chars.");
         }
     } else if (std::strncmp(line, "set devkey ", 11) == 0) {
+        xSemaphoreTake(g_stateMutex, portMAX_DELAY);
         std::snprintf(g_uplinkCfg.deviceKey, sizeof(g_uplinkCfg.deviceKey), "%.63s", line + 11);
+        g_uplinkCfgDirty = true;
+        xSemaphoreGive(g_stateMutex);
         saveUplinkToNvs();
-        g_modem.configure(g_uplinkCfg);
         Serial.println("[CAB] Device key updated.");
     } else if (std::strncmp(line, "set url ", 8) == 0) {
+        xSemaphoreTake(g_stateMutex, portMAX_DELAY);
         std::snprintf(g_uplinkCfg.ingestUrl, sizeof(g_uplinkCfg.ingestUrl), "%.127s", line + 8);
+        g_uplinkCfgDirty = true;
+        xSemaphoreGive(g_stateMutex);
         saveUplinkToNvs();
-        g_modem.configure(g_uplinkCfg);
-        Serial.printf("[CAB] Ingest URL -> %s\n", g_uplinkCfg.ingestUrl);
+        Serial.printf("[CAB] Ingest URL -> %s\n", line + 8);
     } else if (std::strncmp(line, "set apn ", 8) == 0) {
+        xSemaphoreTake(g_stateMutex, portMAX_DELAY);
         std::snprintf(g_uplinkCfg.apn, sizeof(g_uplinkCfg.apn), "%.47s", line + 8);
+        g_uplinkCfgDirty = true;
+        xSemaphoreGive(g_stateMutex);
         saveUplinkToNvs();
-        g_modem.configure(g_uplinkCfg);
-        Serial.printf("[CAB] APN -> %s\n", g_uplinkCfg.apn);
+        Serial.printf("[CAB] APN -> %s\n", line + 8);
     } else if (std::strncmp(line, "set tractor ", 12) == 0) {
         const uint32_t id = static_cast<uint32_t>(std::strtoul(line + 12, nullptr, 16)) & 0xFFFFFFU;
         xSemaphoreTake(g_stateMutex, portMAX_DELAY);
@@ -306,8 +399,9 @@ void handleCliLine(const char* line) {
     } else if (std::strcmp(line, "demo off") == 0) {
         xSemaphoreTake(g_stateMutex, portMAX_DELAY);
         g_state.setDemoMode(false);
-        xSemaphoreGive(g_stateMutex);
         loadNvs();
+        g_uplinkCfgDirty = true;
+        xSemaphoreGive(g_stateMutex);
         Serial.println("[CAB] Demo mode OFF.");
     } else if (std::strcmp(line, "factory") == 0) {
         g_prefs.begin("tb_cab3", false);
@@ -518,16 +612,20 @@ void uiTask(void* /*arg*/) {
 void modemTask(void* /*arg*/) {
     esp_task_wdt_add(nullptr);
     static char jsonBuf[2048];
-    static char respBuf[256];
+    static char respBuf[640]; // Sized to hold full `"ack":[...],"cfg":...,"fw":{ver,url,sha256,size}`
     uint32_t lastUploadTryMs = 0U;
 
     for (;;) {
         const uint32_t nowMs = millis();
 
-        // 1. Drain newly produced binary records from CabState into persistent LittleFS ring
+        // 1. Drain newly produced binary records from CabState (hold mutex briefly; push to LittleFS outside lock)
         bool allowModem = true;
         bool demoMode   = false;
         char devId[16]  = {};
+        bool applyCfg   = false;
+        cabhw::UplinkConfig cfgCopy{};
+        cab::IngestRecordBin drained[cab::CabState::kPendingRecordCap];
+        size_t drainedCount = 0U;
 
         xSemaphoreTake(g_stateMutex, portMAX_DELAY);
         {
@@ -535,14 +633,26 @@ void modemTask(void* /*arg*/) {
             allowModem = !snap.modemOffLowVbus && !snap.demoMode;
             demoMode   = snap.demoMode;
             std::snprintf(devId, sizeof(devId), "%s", snap.devId);
-            cab::IngestRecordBin rec{};
-            while (g_state.popPendingRecord(rec)) {
-                g_queue.push(rec);
+            if (g_uplinkCfgDirty) {
+                cfgCopy          = g_uplinkCfg;
+                g_uplinkCfgDirty = false;
+                applyCfg         = true;
+            }
+            while (drainedCount < cab::CabState::kPendingRecordCap &&
+                   g_state.popPendingRecord(drained[drainedCount])) {
+                ++drainedCount;
             }
         }
         xSemaphoreGive(g_stateMutex);
 
+        for (size_t i = 0U; i < drainedCount; ++i) {
+            g_queue.push(drained[i]);
+        }
+
 #if TECHBIT_ENABLE_LTE
+        if (applyCfg) {
+            g_modem.configure(cfgCopy);
+        }
         if (g_pendingCertUpload && g_certLen > 0U) {
             if (g_modem.loadRootCaCert(g_certBuf, g_certLen)) {
                 Serial.println("[CAB] Root CA installed into A7670E.");
@@ -593,7 +703,67 @@ void modemTask(void* /*arg*/) {
                     if (acked > 0U) {
                         g_queue.commitPop(fromAlarm, acked);
                     }
+                    // Parse optional `"fw":{ver,url,sha256,size}` OTA offer from server response
+                    cab::OtaOffer offer{};
+                    if (cab::parseIngestOtaOffer(respBuf, offer) &&
+                        cab::isNewerSemver(kCabFwVersion, offer.ver)) {
+                        xSemaphoreTake(g_stateMutex, portMAX_DELAY);
+                        const bool changed = !g_pendingOta.valid ||
+                                             std::strcmp(g_pendingOta.ver, offer.ver) != 0 ||
+                                             std::strcmp(g_pendingOta.sha256Hex, offer.sha256Hex) != 0 ||
+                                             std::strcmp(g_pendingOta.url, offer.url) != 0;
+                        if (changed) {
+                            g_pendingOta    = offer;
+                            g_otaFailCount  = 0U;
+                            g_otaLastFailMs = 0U;
+                            g_otaBackoffMs  = 0U;
+                            Serial.printf("[CAB OTA] Queued offer v%s (%lu B); waiting for parked+calm gate.\n",
+                                          offer.ver, static_cast<unsigned long>(offer.sizeBytes));
+                        }
+                        xSemaphoreGive(g_stateMutex);
+                    }
                 }
+            }
+        }
+
+        // 3. Safe parked-only HTTPS OTA execution (dual-slot with SHA-256 + rollback protection)
+        cab::OtaOffer otaToRun{};
+        bool runOta = false;
+        xSemaphoreTake(g_stateMutex, portMAX_DELAY);
+        const bool backoffReady = (g_otaBackoffMs == 0U) ||
+                                  ((nowMs - g_otaLastFailMs) >= g_otaBackoffMs);
+        if (allowModem && mstat.registered && g_pendingOta.valid &&
+            g_otaFailCount < kOtaMaxRetries && backoffReady) {
+            const auto liveSnap = g_state.snapshot();
+            if (cab::canStartOtaNow(liveSnap, kCabFwVersion, g_pendingOta)) {
+                otaToRun = g_pendingOta;
+                runOta   = true;
+            }
+        }
+        xSemaphoreGive(g_stateMutex);
+
+        if (runOta) {
+            Serial.printf("[CAB OTA] Starting download v%s (%lu B)...\n",
+                          otaToRun.ver, static_cast<unsigned long>(otaToRun.sizeBytes));
+            const cabhw::OtaDownloadResult r = g_modem.downloadAndFlashOta(devId, otaToRun, otaAbortCheck);
+            xSemaphoreTake(g_stateMutex, portMAX_DELAY);
+            g_otaLastResult = r;
+            if (r != cabhw::OTA_OK) {
+                ++g_otaFailCount;
+                g_otaLastFailMs = millis();
+                g_otaBackoffMs  = (g_otaFailCount == 1U) ? 300000U : 900000U;
+            }
+            xSemaphoreGive(g_stateMutex);
+
+            if (r == cabhw::OTA_OK) {
+                Serial.printf("[CAB OTA] Verified SHA-256 & flashed v%s. Rebooting...\n", otaToRun.ver);
+                delay(250);
+                ESP.restart();
+            } else {
+                Serial.printf("[CAB OTA] Failed (%s); retry %u/%u.\n",
+                              cabhw::otaResultName(r),
+                              static_cast<unsigned>(g_otaFailCount),
+                              static_cast<unsigned>(kOtaMaxRetries));
             }
         }
 #else
@@ -642,6 +812,10 @@ void setup() {
     // Start BLE 5.0 Long Range duplex listening for ModulePacketV3 (0x01)
     g_ble.beginDuplex(blelr2::kPktTypeModule);
 
+    // Confirm newly flashed OTA slot ONLY after AES-128-CCM & BLE radio init succeed
+    const bool bootSelfTestOk = crypto::runRfc3610SelfTest() && g_ble.isReady();
+    confirmOtaImageAfterSelfTest(bootSelfTestOk);
+
     // Supervise all 3 tasks with ESP32 Task Watchdog (spec Section 4)
     esp_task_wdt_init(kWdtTimeoutSec, true);
 
@@ -649,7 +823,13 @@ void setup() {
     xTaskCreatePinnedToCore(uiTask,    "tb_ui",    8192, nullptr, 3, nullptr, 1);
     xTaskCreatePinnedToCore(modemTask, "tb_modem", 6144, nullptr, 2, nullptr, 0);
 
-    printCliStatus(g_state.snapshot());
+    xSemaphoreTake(g_stateMutex, portMAX_DELAY);
+    const cab::CabSnapshot bootSnap = g_state.snapshot();
+    const cab::OtaOffer bootOta     = g_pendingOta;
+    const uint8_t bootFails         = g_otaFailCount;
+    const cabhw::OtaDownloadResult bootLast = g_otaLastResult;
+    xSemaphoreGive(g_stateMutex);
+    printCliStatus(bootSnap, bootOta, bootFails, bootLast);
 }
 
 void loop() {
