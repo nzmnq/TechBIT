@@ -57,7 +57,8 @@ export function BlackStage({ title, hot, lead, actions, note, locale, shots }: B
     };
     const list = listRef.current;
     const onSwipe = () => {
-      if (list) setActive(Math.min(count - 1, Math.round(list.scrollLeft / list.clientWidth)));
+      if (!list || !list.clientWidth) return;
+      setActive(Math.min(count - 1, Math.round(list.scrollLeft / list.clientWidth)));
     };
     schedule();
     list?.addEventListener('scroll', onSwipe, { passive: true });
@@ -109,7 +110,7 @@ export function BlackStage({ title, hot, lead, actions, note, locale, shots }: B
                     <img
                       src={`/media/stage/${shot.image}-1920.webp`}
                       srcSet={`/media/stage/${shot.image}-960.webp 960w, /media/stage/${shot.image}-1920.webp 1920w`}
-                      sizes="(min-width: 1024px) 80vw, 60vw"
+                      sizes="(min-width: 1200px) 80vw, 100vw"
                       width={1920}
                       height={1080}
                       alt={shot.alt}
