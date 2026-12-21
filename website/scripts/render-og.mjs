@@ -1,20 +1,28 @@
 // Renders public/og/og-uk.png and og-en.png (1200x630) with headless Chrome.
 // Usage: node scripts/render-og.mjs   (set CHROME_PATH if Chrome is elsewhere)
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const ROOT = resolve(import.meta.dirname, '..');
-const CHROME = process.env.CHROME_PATH ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const CHROME_CANDIDATES = [
+  process.env.CHROME_PATH,
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+].filter(Boolean);
+const CHROME = CHROME_CANDIDATES.find((candidate) => existsSync(candidate)) ?? CHROME_CANDIDATES[0];
 const POSTER = pathToFileURL(join(ROOT, 'public/media/truck-360-poster.webp')).href;
 const PHONE = '+380 (96) 923-04-68';
 
 const COPY = {
   uk: {
     lang: 'uk',
-    stamp: 'Попередній опис',
+    stamp: 'Контроль колісних вузлів',
     title: 'Вчасне попередження про перегрів колеса, гальм і підшипника <span class="hot">в&nbsp;русі.</span>',
     facts: 'Тягач + напівпричіп · без батарейок у колесах · екран 3.5″ у кабіні',
     caption: '<b>Рисунок 1.</b> Огляд встановлення на автопоїзді',
@@ -22,7 +30,7 @@ const COPY = {
   },
   en: {
     lang: 'en',
-    stamp: 'Preliminary datasheet',
+    stamp: 'Wheel-end monitoring',
     title: 'Early wheel, brake, and hub-bearing overheat warnings <span class="hot">while&nbsp;driving.</span>',
     facts: 'Tractor + semi-trailer · zero wheel batteries · 3.5″ cab screen',
     caption: '<b>Figure 1.</b> Full-rig overview',
@@ -59,7 +67,7 @@ figcaption{margin-top:10px;font-size:15px;color:#3d3d3a}
 <div class="band"><div><div class="wm">wh${wheel()}${wheel('hot')}lguard</div><div class="by">by TechBIT</div></div><div class="phone">${PHONE}</div></div>
 <div class="main"><div><span class="stamp">${c.stamp}</span><h1>${c.title}</h1><p class="facts">${c.facts}</p></div>
 <figure><div class="plate"><img src="${POSTER}" alt=""></div><figcaption>${c.caption}</figcaption></figure></div>
-<div class="foot"><span>${c.foot}</span><span>TB-WG-001A · Rev. A</span></div>
+<div class="foot"><span>${c.foot}</span><span>WheelGuard · TechBIT</span></div>
 </body></html>`;
 
 const dir = mkdtempSync(join(tmpdir(), 'wg-og-'));

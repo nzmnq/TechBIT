@@ -51,7 +51,7 @@ export const metadata: Metadata = {
 export default function UkLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="uk" className={`${robotoFlex.variable} ${jetbrainsMono.variable}`}>
-      <body className="flex min-h-screen flex-col bg-canvas text-ink antialiased">
+      <body suppressHydrationWarning className="flex min-h-screen flex-col bg-canvas text-ink antialiased">
         <a href="#main-content" className="skip-link">
           Перейти до основного вмісту
         </a>

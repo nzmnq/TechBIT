@@ -29,7 +29,7 @@ export default function EnContactPage() {
           Contact TechBIT (WheelGuard)
         </h1>
         <p className="mt-4 text-base leading-relaxed text-ink-secondary sm:text-lg">
-          No lead forms or call centers. Contact the founding team directly by phone, Telegram, Viber, or email to discuss your fleet’s tractor/trailer layout and pricing on request.
+          No lead forms or call centers. Call or message us directly by phone, Telegram, Viber, or email to discuss your fleet’s tractor/trailer layout and pricing on request.
         </p>
       </header>
 
@@ -50,6 +50,7 @@ export default function EnContactPage() {
               <dd className="sm:col-span-2">
                 <a
                   href={CONTACTS.phoneHref}
+                  title={`Call ${CONTACTS.contactPersonEn} (${CONTACTS.phoneDisplay})`}
                   className="tabular-nums text-base font-semibold text-accent-text hover:text-accent"
                 >
                   {CONTACTS.phoneDisplay}

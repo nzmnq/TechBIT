@@ -9,7 +9,6 @@ import { JsonLd } from '@/components/JsonLd';
 import { RenderShowcase } from '@/components/RenderShowcase';
 import { WheelGuardSchematic } from '@/components/WheelGuardSchematic';
 import { ContactActions } from '@/components/ContactActions';
-import { DOC_ID } from '@/components/SiteFooter';
 import { ArrowRightIcon } from '@/components/Icons';
 
 export const metadata = buildPageMetadata({
@@ -62,9 +61,8 @@ export default function EnHomePage() {
 
       <div className="border-b-2 border-ink">
         <div className={`${WRAP} flex flex-wrap items-center justify-between gap-x-6 gap-y-2 py-3.5 text-xs text-ink-secondary sm:text-sm`}>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            <span className="font-mono font-bold text-ink">{DOC_ID}</span>
-            <span>Reefers & commercial freight fleets</span>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-semibold text-ink">Reefers & commercial freight fleets</span>
             <span className="hidden sm:inline">· {BRAND.cityEn}</span>
           </div>
           <p className="font-mono text-xs font-bold uppercase tracking-[0.08em] text-ink">

@@ -30,7 +30,7 @@ export default function ContactsUkPage() {
           Контакти TechBIT (WheelGuard)
         </h1>
         <p className="mt-4 text-base leading-relaxed text-ink-secondary sm:text-lg">
-          Ми не ховаємо контакти за формами зворотного зв’язку. Зателефонуйте або напишіть команді напряму — обговоримо склад вашого автопарку й підготуємо комерційну специфікацію.
+          Ми не ховаємо контакти за формами зворотного зв’язку. Зателефонуйте або напишіть нам напряму — обговоримо склад вашого автопарку й підготуємо комерційну специфікацію.
         </p>
       </header>
 
@@ -51,6 +51,7 @@ export default function ContactsUkPage() {
               <dd className="sm:col-span-2">
                 <a
                   href={CONTACTS.phoneHref}
+                  title={`Подзвонити: ${CONTACTS.contactPersonUk} (${CONTACTS.phoneDisplay})`}
                   className="tabular-nums text-base font-semibold text-accent-text hover:text-accent"
                 >
                   {CONTACTS.phoneDisplay}

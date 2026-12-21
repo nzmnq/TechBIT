@@ -2,8 +2,6 @@ import Link from 'next/link';
 import { BRAND, CONTACTS, NAV_EN, NAV_UK, type Locale } from '@/lib/site-config';
 import { Wordmark } from './Wordmark';
 
-export const DOC_ID = 'TB-WG-001A';
-
 /* Clean datasheet footer: zero placeholder text, full TechBIT team attribution, accessible logo link. */
 export function SiteFooter({ locale }: { locale: Locale }) {
   const isUk = locale === 'uk';
@@ -72,7 +70,15 @@ export function SiteFooter({ locale }: { locale: Locale }) {
                 {isUk ? CONTACTS.locationUk : CONTACTS.locationEn}
               </li>
               <li>
-                <a href={CONTACTS.phoneHref} className="font-mono font-semibold text-ink hover:text-accent-text">
+                <a
+                  href={CONTACTS.phoneHref}
+                  title={
+                    isUk
+                      ? `Подзвонити: ${CONTACTS.contactPersonUk} (${CONTACTS.phoneDisplay})`
+                      : `Call ${CONTACTS.contactPersonEn} (${CONTACTS.phoneDisplay})`
+                  }
+                  className="font-mono font-semibold text-ink hover:text-accent-text"
+                >
                   {CONTACTS.phoneDisplay}
                 </a>
               </li>
@@ -101,7 +107,7 @@ export function SiteFooter({ locale }: { locale: Locale }) {
             {isUk ? 'Усі права захищено.' : 'All rights reserved.'}
           </p>
           <p className="font-mono">
-            {BRAND.productName} · {DOC_ID} · wheelguard.pp.ua
+            {BRAND.productName} · wheelguard.pp.ua
           </p>
         </div>
       </div>

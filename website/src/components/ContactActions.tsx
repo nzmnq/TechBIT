@@ -12,6 +12,7 @@ interface ContactActionsProps {
    Phones get a full-width stack instead of a ragged wrap. */
 export function ContactActions({ locale, compact = false, dark = false }: ContactActionsProps) {
   const isUk = locale === 'uk';
+  const person = isUk ? CONTACTS.contactPersonUk : CONTACTS.contactPersonEn;
 
   const base =
     'pressable inline-flex min-h-12 w-full items-center justify-center gap-2 border-[1.5px] ps-3.5 pe-4 text-[15px] font-bold sm:w-auto';
@@ -26,7 +27,13 @@ export function ContactActions({ locale, compact = false, dark = false }: Contac
     <div className="grid gap-2.5 sm:flex sm:flex-wrap sm:items-center">
       <CallButton
         locale={locale}
-        label={compact ? CONTACTS.phoneDisplay : isUk ? `Подзвонити: ${CONTACTS.phoneDisplay}` : `Call: ${CONTACTS.phoneDisplay}`}
+        label={
+          compact
+            ? `${person} · ${CONTACTS.phoneDisplay}`
+            : isUk
+              ? `${person}: ${CONTACTS.phoneDisplay}`
+              : `Call ${person}: ${CONTACTS.phoneDisplay}`
+        }
         className={`${base} ${primaryStyle}`}
       />
 
@@ -42,7 +49,11 @@ export function ContactActions({ locale, compact = false, dark = false }: Contac
 
       <a
         href={CONTACTS.viberHref}
-        title={isUk ? `Відкриє Viber. Номер: ${CONTACTS.phoneDisplay}` : `Opens Viber. Number: ${CONTACTS.phoneDisplay}`}
+        title={
+          isUk
+            ? `Відкриє Viber (${person}: ${CONTACTS.phoneDisplay})`
+            : `Opens Viber (${person}: ${CONTACTS.phoneDisplay})`
+        }
         className={`${base} ${secondaryStyle}`}
       >
         <ViberIcon size={16} />
