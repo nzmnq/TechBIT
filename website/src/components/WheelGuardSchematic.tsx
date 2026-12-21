@@ -11,7 +11,7 @@ import type { Locale } from '@/lib/site-config';
  * no data is slate.
  */
 
-type ScenarioId = 'normal' | 'downhill' | 'asymmetry' | 'linkloss';
+type ScenarioId = 'normal' | 'downhill' | 'overheat' | 'swap';
 type WheelState = 'ok' | 'warm' | 'alert' | 'offline';
 type WheelKey = 't1L' | 't1R' | 't2L' | 't2R' | 'tr1L' | 'tr1R' | 'tr2L' | 'tr2R';
 type Tone = 'neutral' | 'warm' | 'alert' | 'offline';
@@ -86,7 +86,7 @@ const SCENARIOS: readonly ScenarioConfig[] = [
     },
   },
   {
-    id: 'asymmetry',
+    id: 'overheat',
     tab: { uk: 'Підклинив супорт', en: 'Sticking caliper' },
     screenBadge: { uk: 'ТРИВОГА • ПРИЧІП', en: 'ALERT • TRAILER' },
     screenLine1: { uk: 'ЗАДНЯ ВІСЬ • ПРАВЕ', en: 'REAR AXLE • RIGHT' },
@@ -110,7 +110,7 @@ const SCENARIOS: readonly ScenarioConfig[] = [
     },
   },
   {
-    id: 'linkloss',
+    id: 'swap',
     tab: { uk: 'Перечеплення причепа', en: 'Trailer swap' },
     screenBadge: { uk: 'ПРИЧІП ВІД’ЄДНАНО', en: 'TRAILER DISCONNECTED' },
     screenLine1: { uk: 'ОЧІКУВАННЯ ПРИЧЕПА', en: 'AUTO-CONNECT READY' },
@@ -296,7 +296,7 @@ export function WheelGuardSchematic({ locale }: { locale: Locale }) {
         if (!entries[0]?.isIntersecting || playedIntroRef.current || interactedRef.current) return;
         playedIntroRef.current = true;
         timer = window.setTimeout(() => {
-          if (!interactedRef.current) setActiveId('asymmetry');
+          if (!interactedRef.current) setActiveId('overheat');
         }, 900);
       },
       { threshold: 1 }
