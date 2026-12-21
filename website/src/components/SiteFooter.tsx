@@ -4,45 +4,33 @@ import { Wordmark } from './Wordmark';
 
 export const DOC_ID = 'TB-WG-001A';
 
-/* Datasheet back matter: the notice about preview values, the index, the document line. */
+/* Clean datasheet footer: zero placeholder text, full TechBIT team attribution, accessible logo link. */
 export function SiteFooter({ locale }: { locale: Locale }) {
   const isUk = locale === 'uk';
   const navItems = isUk ? NAV_UK : NAV_EN;
   const label = 'text-xs font-bold uppercase tracking-[0.12em] text-ink';
 
   return (
-    <footer className="mt-24">
-      <div className="border-y border-ink bg-surface-subtle">
-        <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
-          <h2 className={label}>{isUk ? 'Важливе повідомлення' : 'Important notice'}</h2>
-          <p className="mt-3 max-w-[66ch] text-sm leading-relaxed text-ink-secondary">
-            {isUk ? (
-              <>
-                Цей документ описує продукт на етапі попереднього випуску. Значення, позначені{' '}
-                <span className="ds-dagger">‡</span>, — заглушки, які команда замінить підтвердженими даними. Ціна
-                формується за запитом залежно від кількості тягачів і напівпричепів. Сайт не використовує cookies.
-              </>
-            ) : (
-              <>
-                This document describes a product in preview. Values marked <span className="ds-dagger">‡</span> are
-                placeholders the team will replace with confirmed data. Pricing on request by fleet size. This site uses
-                no cookies.
-              </>
-            )}
-          </p>
-        </div>
-      </div>
-
-      <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 lg:px-8">
-        <div className="grid gap-10 md:grid-cols-12">
+    <footer className="mt-16 border-t-2 border-ink bg-white">
+      <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
+        <div className="grid gap-8 md:grid-cols-12">
           <div className="md:col-span-5">
-            <Link href={isUk ? '/' : '/en/'} className="inline-flex items-center text-ink">
+            <Link
+              href={isUk ? '/' : '/en/'}
+              aria-label={isUk ? 'WheelGuard by TechBIT — на головну' : 'WheelGuard by TechBIT — Home'}
+              className="inline-flex items-center text-ink"
+            >
               <Wordmark className="text-[26px]" hotClassName="text-accent" />
             </Link>
             <p className="mt-3 max-w-sm text-sm leading-relaxed text-ink-secondary">
               {isUk
                 ? 'Система безперервного контролю гальм, коліс і підшипників комерційних вантажівок та напівпричепів. Розробка TechBIT, Львів.'
                 : 'Continuous brake, wheel, and hub-bearing monitoring for commercial trucks and semi-trailers. Developed by TechBIT in Lviv, Ukraine.'}
+            </p>
+            <p className="mt-2.5 text-xs text-ink-muted">
+              {isUk
+                ? 'Ціна за запитом залежно від складу автопарку. Сайт не використовує cookies.'
+                : 'Pricing on request by fleet size. This static site uses no cookies.'}
             </p>
           </div>
 
@@ -103,20 +91,17 @@ export function SiteFooter({ locale }: { locale: Locale }) {
                   {CONTACTS.email}
                 </a>
               </li>
-              <li className="ds-tbd">
-                {isUk ? 'Доменна пошта' : 'Domain email'}: lorem@ipsum.ua <span className="ds-dagger">‡</span>
-              </li>
             </ul>
           </div>
         </div>
 
-        <div className="mt-10 flex flex-col gap-2 border-t border-ink pt-5 text-xs text-ink-muted sm:flex-row sm:items-center sm:justify-between">
+        <div className="mt-8 flex flex-col gap-2 border-t border-ink pt-5 text-xs text-ink-muted sm:flex-row sm:items-center sm:justify-between">
           <p>
             © {new Date().getFullYear()} {BRAND.companyName} — {BRAND.productName}.{' '}
             {isUk ? 'Усі права захищено.' : 'All rights reserved.'}
           </p>
           <p className="font-mono">
-            {BRAND.productName} · {DOC_ID} · {isUk ? 'грудень 2026' : 'December 2026'}
+            {BRAND.productName} · {DOC_ID} · wheelguard.pp.ua
           </p>
         </div>
       </div>

@@ -1,6 +1,6 @@
 export type Locale = 'uk' | 'en';
 
-const RAW_SITE_URL = process.env.NEXT_PUBLIC_SITE_URL?.trim() || 'https://wheelguard.com.ua';
+const RAW_SITE_URL = process.env.NEXT_PUBLIC_SITE_URL?.trim() || 'https://wheelguard.pp.ua';
 
 export const SITE_URL = RAW_SITE_URL.replace(/\/+$/, '');
 
@@ -56,6 +56,8 @@ export interface TeamMember {
   nameEn: string;
   roleUk: string;
   roleEn: string;
+  shortRoleUk: string;
+  shortRoleEn: string;
   bioUk: string;
   bioEn: string;
   initials: string;
@@ -69,6 +71,8 @@ export const TEAM_MEMBERS: readonly TeamMember[] = [
     nameEn: 'Nazarii Doskochynskyi',
     roleUk: 'Співзасновник, архітектура системи та апаратна частина',
     roleEn: 'Co-founder, System Architecture & Hardware',
+    shortRoleUk: 'Архітектура та апаратна частина',
+    shortRoleEn: 'Architecture & Hardware',
     bioUk:
       'Відповідає за промислове виконання обладнання для комерційного транспорту, стендові випробування та технічний супровід автопарків.',
     bioEn:
@@ -81,6 +85,8 @@ export const TEAM_MEMBERS: readonly TeamMember[] = [
     nameEn: 'Taras Nedoviz',
     roleUk: 'Співзасновник, електроніка та вбудоване ПЗ',
     roleEn: 'Co-founder, Electronics & Embedded Software',
+    shortRoleUk: 'Електроніка та вбудоване ПЗ',
+    shortRoleEn: 'Electronics & Embedded Software',
     bioUk:
       'Відповідає за електроніку, інтелектуальні алгоритми розпізнавання несправностей і стабільність системи сповіщень у дорозі.',
     bioEn:
@@ -93,6 +99,8 @@ export const TEAM_MEMBERS: readonly TeamMember[] = [
     nameEn: 'Matvii Ivkov',
     roleUk: 'Співзасновник, інтерфейс кабіни та робота з клієнтами',
     roleEn: 'Co-founder, Cab Interface & Fleet Operations',
+    shortRoleUk: 'Інтерфейс кабіни та робота з автопарками',
+    shortRoleEn: 'Cab Interface & Fleet Operations',
     bioUk:
       'Відповідає за інтерфейс дисплея водія, сповіщення для диспетчерів, комунікацію з перевізниками та впровадження системи в автопарках.',
     bioEn:

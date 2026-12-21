@@ -19,7 +19,11 @@ export function SiteHeader({ locale }: SiteHeaderProps) {
     <>
       <header className="sticky top-0 z-40 border-b-2 border-hair bg-accent text-white">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-          <Link href={homeHref} className="inline-flex items-center py-1 text-white">
+          <Link
+            href={homeHref}
+            aria-label={locale === 'uk' ? 'WheelGuard by TechBIT — на головну' : 'WheelGuard by TechBIT — Home'}
+            className="inline-flex items-center py-1 text-white"
+          >
             <span className="flex flex-col leading-none">
               <Wordmark className="text-[27px]" hotClassName="text-ink" />
               <span className="mt-1 text-[11px] font-medium tracking-wide text-white">

@@ -31,8 +31,8 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: `${BRAND.productName} (${BRAND.companyName}) — контроль гальм, коліс і підшипників вантажівок`,
-    template: `%s | ${BRAND.productName} (${BRAND.companyName})`,
+    default: `${BRAND.productName} (${BRAND.companyName}) — контроль гальм і коліс вантажівок`,
+    template: `%s | ${BRAND.productName}`,
   },
   description: BRAND.taglineUk,
   icons: {

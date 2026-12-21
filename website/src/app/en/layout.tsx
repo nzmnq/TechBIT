@@ -31,8 +31,8 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: `${BRAND.productName} (${BRAND.companyName}) — Truck Wheel, Brake & Bearing Monitoring`,
-    template: `%s | ${BRAND.productName} (${BRAND.companyName})`,
+    default: `${BRAND.productName} (${BRAND.companyName}) — Truck Wheel & Brake Monitoring`,
+    template: `%s | ${BRAND.productName}`,
   },
   description: BRAND.taglineEn,
   icons: {

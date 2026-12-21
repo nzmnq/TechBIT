@@ -18,7 +18,7 @@ const COPY = {
     title: 'Вчасне попередження про перегрів колеса, гальм і підшипника <span class="hot">в&nbsp;русі.</span>',
     facts: 'Тягач + напівпричіп · без батарейок у колесах · екран 3.5″ у кабіні',
     caption: '<b>Рисунок 1.</b> Огляд встановлення на автопоїзді',
-    foot: 'wheelguard.com.ua · Львів',
+    foot: 'wheelguard.pp.ua · Львів',
   },
   en: {
     lang: 'en',
@@ -26,7 +26,7 @@ const COPY = {
     title: 'Early wheel, brake, and hub-bearing overheat warnings <span class="hot">while&nbsp;driving.</span>',
     facts: 'Tractor + semi-trailer · zero wheel batteries · 3.5″ cab screen',
     caption: '<b>Figure 1.</b> Full-rig overview',
-    foot: 'wheelguard.com.ua · Lviv, Ukraine',
+    foot: 'wheelguard.pp.ua · Lviv, Ukraine',
   },
 };
 

@@ -8,9 +8,9 @@ import { ContactActions } from '@/components/ContactActions';
 export const metadata = buildPageMetadata({
   locale: 'uk',
   path: '/kontakty/',
-  title: 'Контакти TechBIT — замовити розрахунок WheelGuard',
+  title: 'Контакти TechBIT — розрахунок WheelGuard',
   description:
-    'Прямі контакти розробників WheelGuard (TechBIT, Львів): телефон +380 (96) 923-04-68, Viber, Telegram @Techbitcorp та email techbit.corp@gmail.com. Ціна за запитом.',
+    'Прямі контакти команди TechBIT (Львів) для прорахунку WheelGuard: +380 (96) 923-04-68, Viber, Telegram @Techbitcorp, techbit.corp@gmail.com.',
 });
 
 export default function ContactsUkPage() {
@@ -30,7 +30,7 @@ export default function ContactsUkPage() {
           Контакти TechBIT (WheelGuard)
         </h1>
         <p className="mt-4 text-base leading-relaxed text-ink-secondary sm:text-lg">
-          Ми не ховаємо контакти за формами зворотного зв’язку. Зателефонуйте або напишіть напряму — обговоримо склад вашого автопарку й підготуємо комерційну специфікацію.
+          Ми не ховаємо контакти за формами зворотного зв’язку. Зателефонуйте або напишіть команді напряму — обговоримо склад вашого автопарку й підготуємо комерційну специфікацію.
         </p>
       </header>
 

@@ -27,7 +27,7 @@ npm run preview
 Перед релізом на бойовому домені встановіть змінну середовища:
 
 ```bash
-NEXT_PUBLIC_SITE_URL=https://wheelguard.com.ua
+NEXT_PUBLIC_SITE_URL=https://wheelguard.pp.ua
 ```
 
 ## Медіа та фото команди
