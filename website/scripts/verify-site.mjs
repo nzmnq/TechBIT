@@ -32,14 +32,13 @@ const REQUIRED_STATIC_FILES = [
   'robots.txt',
   'sitemap.xml',
   'llms.txt',
+  '_headers',
   'favicon.svg',
   'og/og-uk.png',
   'og/og-en.png',
   'og/logo-mark.svg',
-  'media/truck-360.mp4',
+  ...['rig', 'module', 'wheel', 'cab', 'trailer'].flatMap((n) => [`media/stage/${n}-1920.webp`, `media/stage/${n}-960.webp`]),
   'media/truck-360-poster.webp',
-  'media/truck-zoom.mp4',
-  'media/truck-zoom-poster.webp',
 ];
 
 // Compliance, brand, and IP-protection guardrails (never expose internal algorithms or board topology)
@@ -102,6 +101,14 @@ for (const rel of REQUIRED_STATIC_FILES) {
   if (!fs.existsSync(full) || fs.statSync(full).size === 0) {
     fail(`Missing or empty asset: ${rel}`);
   }
+}
+
+// Cloudflare free plan: at most 20,000 static files, 25 MiB each
+const outFiles = fs.readdirSync(OUT_DIR, { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
+if (outFiles.length > 20000) fail(`Too many files for the Cloudflare free plan: ${outFiles.length}`);
+for (const f of outFiles) {
+  const size = fs.statSync(path.join(f.parentPath, f.name)).size;
+  if (size > 25 * 1024 * 1024) fail(`File over 25 MiB: ${f.name}`);
 }
 
 // 2. Verify all 18 HTML routes
@@ -207,16 +214,7 @@ for (const { route, lang, expectHreflang } of EXPECTED_ROUTES) {
   }
 }
 
-// 3. Verify VideoObject JSON-LD exists on homepage and /en/
-for (const route of ['/', '/en/', '/yak-pratsiuie/', '/en/how-it-works/']) {
-  const relFile = route === '/' ? 'index.html' : path.join(route.slice(1), 'index.html');
-  const html = fs.readFileSync(path.join(OUT_DIR, relFile), 'utf8');
-  if (!html.includes('"@type":"VideoObject"') && !html.includes('"@type": "VideoObject"')) {
-    fail(`${route}: missing VideoObject JSON-LD for 3D render`);
-  }
-}
-
-// 4. Verify robots.txt, sitemap.xml, and llms.txt contents (including wheelguard.pp.ua & IP checks)
+// 3. Verify robots.txt, sitemap.xml, and llms.txt contents (including wheelguard.pp.ua & IP checks)
 const robotsTxt = fs.readFileSync(path.join(OUT_DIR, 'robots.txt'), 'utf8');
 if (!robotsTxt.includes('OAI-SearchBot') || !robotsTxt.includes('GPTBot') || !robotsTxt.includes('wheelguard.pp.ua/sitemap.xml')) {
   fail('robots.txt missing expected AI search/training bot directives or wheelguard.pp.ua sitemap URL');
@@ -249,4 +247,4 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log(`WheelGuard verification PASSED: ${EXPECTED_ROUTES.length} static routes, ${REQUIRED_STATIC_FILES.length} required assets, JSON-LD, hreflang, VideoObject, robots.txt, sitemap.xml, llms.txt, and IP/compliance checks all clean.`);
+console.log(`WheelGuard verification PASSED: ${EXPECTED_ROUTES.length} static routes, ${REQUIRED_STATIC_FILES.length} required assets, JSON-LD, hreflang, robots.txt, sitemap.xml, llms.txt, and IP/compliance checks all clean.`);

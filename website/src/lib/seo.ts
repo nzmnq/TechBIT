@@ -4,7 +4,6 @@ import {
   BRAND,
   CONTACTS,
   getBilingualAlternate,
-  MEDIA,
   SITE_URL,
   TEAM_MEMBERS,
   type Locale,
@@ -168,8 +167,8 @@ export function buildProductJsonLd(locale: Locale) {
         ? 'WheelGuard — система безперервного контролю стану гальм, ступиць і підшипників тягачів та напівпричепів. Власний алгоритм виявляє перегрів і знос на ранній стадії та відсіює хибні тривоги на спусках, попереджаючи водія на 3.5-дюймовому дисплеї та диспетчера автопарку.'
         : 'WheelGuard continuously monitors brakes, hubs, and wheel bearings on commercial tractors and semi-trailers. Its proprietary algorithm detects overheating and wear early while filtering false alarms on descents, alerting the driver on a 3.5-inch cab display and fleet dispatch.',
     image: [
-      absoluteUrl(MEDIA.truck360.posterUrl),
-      absoluteUrl(MEDIA.truckZoom.posterUrl),
+      absoluteUrl('/media/stage/rig-1920.webp'),
+      absoluteUrl('/media/stage/module-1920.webp'),
     ],
     url: locale === 'uk' ? absoluteUrl('/') : absoluteUrl('/en/'),
     audience: {
@@ -205,42 +204,6 @@ export function buildProductJsonLd(locale: Locale) {
             : '3.5-inch cab display with audible alert + single SIM with GNSS location for dispatch',
       },
     ],
-  };
-}
-
-export function buildVideoObjectJsonLd(
-  variant: 'truck360' | 'truckZoom',
-  locale: Locale,
-  pagePath: string
-) {
-  const asset = MEDIA[variant];
-  const is360 = variant === 'truck360';
-  return {
-    '@context': 'https://schema.org',
-    '@type': 'VideoObject',
-    name:
-      locale === 'uk'
-        ? is360
-          ? 'WheelGuard — 3D-огляд 360° системи контролю коліс і гальм на автопоїзді'
-          : 'WheelGuard — 3D-огляд захищеного бортового блоку на рамі вантажівки'
-        : is360
-          ? 'WheelGuard — 360° 3D overview of truck and semi-trailer wheel monitoring'
-          : 'WheelGuard — 3D overview of the sealed chassis onboard unit',
-    description:
-      locale === 'uk'
-        ? is360
-          ? 'Оглядовий 3D-рендер автопоїзда з WheelGuard: безперервний контроль коліс тягача та напівпричепа, захищені бортові блоки на рамі й дисплей у кабіні водія.'
-          : '3D-візуалізація захищеного розміщення бортового обладнання WheelGuard на рамі вантажівки зі штатним живленням 24 В.'
-        : is360
-          ? '360-degree 3D render showing WheelGuard monitoring across tractor and semi-trailer wheel ends with a 3.5-inch cab display.'
-          : '3D render highlighting the sealed chassis-mounted WheelGuard unit running on standard 24V power.',
-    thumbnailUrl: [absoluteUrl(asset.posterUrl)],
-    contentUrl: absoluteUrl(asset.videoUrl),
-    embedUrl: absoluteUrl(pagePath),
-    uploadDate: asset.uploadDate,
-    duration: asset.durationIso,
-    inLanguage: locale === 'uk' ? 'uk-UA' : 'en-US',
-    publisher: { '@id': ORG_ID },
   };
 }
 

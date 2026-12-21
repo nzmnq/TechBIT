@@ -4,13 +4,14 @@ import {
   buildFaqJsonLd,
   buildPageMetadata,
   buildProductJsonLd,
-  buildVideoObjectJsonLd,
 } from '@/lib/seo';
 import { getAllArticles } from '@/lib/articles';
 import { FAQ_HOME_PREVIEW } from '@/lib/faq-data';
 import { JsonLd } from '@/components/JsonLd';
-import { RenderShowcase } from '@/components/RenderShowcase';
+import { BlackStage } from '@/components/BlackStage';
 import { WheelGuardSchematic } from '@/components/WheelGuardSchematic';
+import { STAGE_SHOTS } from '@/lib/stage-shots';
+import { LossMetrics } from '@/components/LossMetrics';
 import { ContactActions } from '@/components/ContactActions';
 import { ArrowRightIcon } from '@/components/Icons';
 
@@ -29,7 +30,7 @@ const KEY_METRICS = [
   {
     value: VERIFIED_STATS.ttClubFireShare.value,
     label: 'пожеж вантажівок починаються біля коліс і гальм',
-    source: 'TT Club, 2024',
+    source: 'TT Club, 2026',
     heat: true,
   },
   {
@@ -60,80 +61,34 @@ export default function HomePage() {
       <JsonLd
         data={[
           buildProductJsonLd('uk'),
-          buildVideoObjectJsonLd('truck360', 'uk', '/'),
           buildFaqJsonLd(FAQ_HOME_PREVIEW),
         ]}
       />
 
-      {/* ================= COMPACT DOCUMENT ROW ================= */}
-      <div className="border-b-2 border-ink">
-        <div className={`${WRAP} flex flex-wrap items-center justify-between gap-x-6 gap-y-2 py-3.5 text-xs text-ink-secondary sm:text-sm`}>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="font-semibold text-ink">Рефрижератори та перевізники</span>
-            <span className="hidden sm:inline">· {BRAND.cityUk}</span>
-          </div>
-          <p className="font-mono text-xs font-bold uppercase tracking-[0.08em] text-ink">
-            {BRAND.productName} · Контроль колісних вузлів
-          </p>
-        </div>
-      </div>
-
-      {/* ================= HERO: CONCISE OVERVIEW, EXPLORATION-FIRST CTA ================= */}
-      <section className={`${WRAP} pb-8 pt-6 lg:pb-10 lg:pt-8`}>
-        <div className="grid items-start gap-7 lg:grid-cols-12 lg:gap-10">
-          <div className="lg:col-span-6">
-            <h1 className="ds-display text-[2rem] text-ink sm:text-[2.625rem] lg:text-[2.625rem]">
-              Вчасне попередження про перегрів колеса, гальм і підшипника <span className="text-accent-text">в русі.</span>
-            </h1>
-
-            <p className="mt-3.5 max-w-[54ch] text-[15px] leading-relaxed text-ink-secondary sm:text-base">
-              <strong className="font-bold text-ink">WheelGuard</strong> — система безперервного контролю гальм, ступиць і підшипників тягачів та напівпричепів від команди TechBIT (Львів). Попереджає водія й диспетчера до поломки, простою або займання.
-            </p>
-
-            <ul className="ds-list mt-4 space-y-1.5 text-sm text-ink-secondary sm:text-[15px]">
-              <li>
-                <b className="text-ink">Без хибних тривог на спусках</b> — власний алгоритм відрізняє звичайне гальмування від реальної несправності
-              </li>
-              <li>
-                <b className="text-ink">Без батарейок у колесах</b> — живлення від бортової мережі 24 В, без перешкод на шиномонтажі
-              </li>
-              <li>
-                <b className="text-ink">Змінні причепи без кабелів</b> — автоматичне підхоплення оснащеного напівпричепа після зчеплення
-              </li>
-              <li>
-                <b className="text-ink">Екран 3.5″ у кабіні + диспетчер</b> — точна позиція колеса водію та 1 SIM з геолокацією на весь автопоїзд
-              </li>
-            </ul>
-
-            {/* Calm discovery buttons first — phone/messengers stay available after product overview */}
-            <div className="mt-5 grid gap-2.5 sm:flex sm:flex-wrap">
-              <Link href="/yak-pratsiuie/" className="pressable btn btn-primary w-full sm:w-auto">
-                <span>Як працює система</span>
-                <ArrowRightIcon size={16} />
-              </Link>
-              <Link href="/porivniannia/" className="pressable btn btn-secondary w-full sm:w-auto">
-                <span>Порівняти з TPMS</span>
-              </Link>
-            </div>
-            <p className="mt-2.5 text-xs text-ink-muted">
-              Ціна за запитом під ваш автопарк ·{' '}
-              <a href="#cta" className="font-semibold text-ink underline hover:text-accent-text">
-                Перейти до команди і контактів ↓
-              </a>
-            </p>
-          </div>
-
-          <div className="lg:col-span-6">
-            <RenderShowcase
-              variant="truck360"
-              locale="uk"
-              priority
-              figureLabel="Рисунок 1."
-              caption="Огляд встановлення WheelGuard на автопоїзді: контроль коліс тягача й напівпричепа та екран у кабіні."
-            />
-          </div>
-        </div>
-      </section>
+      {/* ================= HERO: HEADLINE + BLACK STAGE WITH THE RENDERS ================= */}
+      <BlackStage
+        title={['Перегрів колеса', 'помітно']}
+        hot="до пожежі"
+        lead={
+          <>
+            <strong className="font-bold text-ink">WheelGuard</strong> — система безперервного контролю гальм, ступиць і підшипників тягачів та напівпричепів. Без хибних тривог на спусках.
+          </>
+        }
+        actions={
+          <>
+            <Link href="/yak-pratsiuie/" className="pressable btn btn-primary">
+              <span>Як працює система</span>
+              <ArrowRightIcon size={16} />
+            </Link>
+            <Link href="/porivniannia/" className="pressable btn btn-secondary">
+              Порівняти з TPMS
+            </Link>
+          </>
+        }
+        note="~60% пожеж вантажівок починаються біля коліс і гальм (TT Club, 2026)"
+        locale="uk"
+        shots={STAGE_SHOTS.uk}
+      />
 
       {/* ================= 1 COMPACT LOSS METRICS ================= */}
       <section aria-labelledby="risk-heading" className={`${WRAP} py-8`}>
@@ -148,20 +103,7 @@ export default function HomePage() {
             </Link>
           </div>
 
-          <dl className="mt-4 grid grid-cols-2 border border-hair bg-white lg:grid-cols-4">
-            {KEY_METRICS.map((item, idx) => (
-              <div
-                key={item.label}
-                className={`p-4 ${item.heat ? 'bg-accent-tint' : ''} ${idx % 2 === 1 ? 'border-l border-hair' : ''} ${idx >= 2 ? 'border-t border-hair lg:border-l lg:border-t-0' : ''}`}
-              >
-                <dt className="text-xs leading-snug text-ink-secondary">{item.label}</dt>
-                <dd className={`mt-1.5 font-mono text-xl font-bold tabular-nums sm:text-2xl ${item.heat ? 'text-accent-text' : 'text-ink'}`}>
-                  {item.value}
-                </dd>
-                <p className="mt-1 text-[11px] text-ink-muted">{item.source}</p>
-              </div>
-            ))}
-          </dl>
+          <LossMetrics items={KEY_METRICS} />
         </div>
       </section>
 

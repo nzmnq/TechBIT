@@ -1,0 +1,33 @@
+.word {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.window {
+  display: inline-block;
+  height: 1.25em;
+  line-height: 1.25;
+  overflow: hidden;
+  vertical-align: top;
+}
+
+/* Text is one digit per line; the final digit sits on the second line. */
+.reel {
+  display: block;
+  white-space: pre;
+  transform: translateY(calc((var(--steps) + 1) * -1.25em));
+}
+
+.reel[data-spin="true"] {
+  animation: spin calc(1100ms + var(--i) * 170ms) cubic-bezier(0.16, 0.84, 0.3, 1.02) both;
+  will-change: transform;
+}
+
+@keyframes spin {
+  from {
+    transform: translateY(calc((var(--steps) + 1) * -1.25em));
+  }
+  to {
+    transform: translateY(-1.25em);
+  }
+}

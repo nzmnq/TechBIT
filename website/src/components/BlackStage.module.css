@@ -1,0 +1,543 @@
+/* Base: a plain feed for tablets and short windows; phones turn it into a swipe row. */
+.track {
+  background-color: var(--color-obsidian);
+  color: #ffffff;
+}
+
+.head {
+  display: grid;
+  gap: 1.125rem;
+  padding: 1.75rem 1rem 1.625rem;
+  background-color: var(--color-surface-subtle);
+  color: var(--color-ink);
+}
+
+.title {
+  font-family: var(--font-unbounded), var(--font-roboto-flex), Arial, sans-serif;
+  font-size: clamp(1.25rem, 6.1vw, 3.25rem);
+  font-weight: 800;
+  line-height: 1.14;
+  letter-spacing: -0.025em;
+  text-transform: uppercase;
+}
+
+.title span {
+  display: block;
+}
+
+.title em {
+  font-style: normal;
+  color: var(--color-accent-text);
+}
+
+.lead {
+  max-width: 34em;
+  font-size: 1.0625rem;
+  line-height: 1.45;
+  color: var(--color-ink-secondary);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+  margin-top: 1.125rem;
+}
+
+.actions > * {
+  flex: 1 1 auto;
+}
+
+.list {
+  display: grid;
+  gap: 2.25rem 0;
+  padding-bottom: 2.5rem;
+}
+
+.window {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 4 / 3;
+}
+
+/* .frame is always the full 16:9 render, so callouts can use image percentages. */
+.frame {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: var(--feed-width, 134%);
+  aspect-ratio: 16 / 9;
+  transform: translate(calc(var(--focus-x, 0.5) * -100%), calc(var(--focus-y, 0.5) * -100%));
+}
+
+.frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.tabs {
+  display: none;
+}
+
+.caption {
+  padding: 1rem 1rem 0;
+}
+
+.name {
+  font-size: 1.1875rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.pick {
+  display: none;
+}
+
+.text {
+  margin-top: 0.375rem;
+  max-width: 40em;
+  font-size: 1.0625rem;
+  line-height: 1.45;
+  color: rgb(255 255 255 / 0.8);
+}
+
+.note {
+  padding: 0 1rem 2rem;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  color: rgb(255 255 255 / 0.66);
+}
+
+.disclaimer {
+  padding: 0.75rem 1rem 0;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: rgb(255 255 255 / 0.72);
+}
+
+/* Callout: dot, line, square label. */
+.point {
+  --line: 1.75rem;
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.point::before,
+.point::after {
+  content: "";
+  position: absolute;
+  background-color: #ffffff;
+}
+
+.point::before {
+  z-index: 1;
+  width: 11px;
+  height: 11px;
+  margin: -5.5px;
+  border: 2px solid var(--color-obsidian);
+  border-radius: 50%;
+}
+
+.point::after {
+  left: -1px;
+  width: 2px;
+  height: var(--line);
+}
+
+.point[data-side="up"]::after {
+  bottom: 0;
+}
+
+.tag {
+  position: absolute;
+  left: 0;
+  padding: 0.375rem 0.625rem;
+  transform: translateX(var(--tag-shift, -50%));
+  border: 1px solid rgb(255 255 255 / 0.55);
+  background-color: var(--color-obsidian);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.point[data-side="up"] .tag {
+  bottom: var(--line);
+}
+
+.point[data-side="down"] .tag {
+  top: var(--line);
+}
+
+/* Framing per shot: which point of the render sits in the middle of the window. */
+.shot[data-shot="rig"] { --focus-x: 0.628; --focus-y: 0.56; --feed-width: 132%; }
+.shot[data-shot="module"] { --focus-x: 0.6; --focus-y: 0.44; --feed-width: 150%; }
+.shot[data-shot="wheel"] { --focus-x: 0.5; --focus-y: 0.44; --feed-width: 150%; }
+.shot[data-shot="cab"] { --focus-x: 0.628; --focus-y: 0.42; --feed-width: 165%; }
+.shot[data-shot="trailer"] { --focus-x: 0.45; --focus-y: 0.5; --feed-width: 134%; }
+.shot[data-shot="rig"] .window { aspect-ratio: 375 / 280; }
+.shot[data-shot="rig"] { --tag-shift: -78%; }
+
+@media (max-width: 639.98px) {
+  /* Large words, one per line. */
+  .title {
+    font-size: 9.7vw;
+    line-height: 1.08;
+    text-wrap: wrap;
+  }
+
+  .title span {
+    display: inline;
+  }
+
+  .title em {
+    display: block;
+  }
+
+  .actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+  }
+
+  .actions > * {
+    padding-inline: 0.375rem;
+    font-size: 0.875rem;
+    white-space: nowrap;
+  }
+
+  .actions svg {
+    display: none;
+  }
+
+  .list {
+    display: flex;
+    gap: 0;
+    padding-bottom: 1.25rem;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    scroll-behavior: smooth;
+    scrollbar-width: none;
+  }
+
+  .list::-webkit-scrollbar {
+    display: none;
+  }
+
+  .shot {
+    flex: 0 0 100%;
+    min-width: 0;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+  }
+
+  .shot .window,
+  .shot[data-shot="rig"] .window {
+    aspect-ratio: 375 / 280;
+  }
+
+  .scene {
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Above the picture, so the first screen shows there is more to swipe to. */
+  .tabs {
+    display: grid;
+    order: -1;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 0.375rem;
+    padding: 0.25rem 1rem 0;
+  }
+
+  .tabs button {
+    min-height: 2.75rem;
+    border-bottom: 2px solid rgb(255 255 255 / 0.3);
+    font-family: var(--font-mono);
+    font-size: 0.875rem;
+    font-weight: 700;
+    color: rgb(255 255 255 / 0.7);
+    transition: color 200ms ease-out, border-color 200ms ease-out;
+  }
+
+  .tabs button[aria-current] {
+    border-color: var(--color-accent-on-dark);
+    color: #ffffff;
+  }
+
+  .tabs button:focus-visible {
+    outline-color: #ffffff;
+  }
+
+  .note {
+    padding-bottom: 1.5rem;
+    font-size: 0.75rem;
+  }
+}
+
+@media (min-width: 640px) {
+  .head {
+    padding-inline: 1.5rem;
+  }
+
+  .actions > * {
+    flex-grow: 0;
+  }
+
+  .list {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .shot:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .shot:first-child .window {
+    aspect-ratio: 16 / 9;
+    --feed-width: 118%;
+  }
+
+  .caption,
+  .disclaimer,
+  .note {
+    padding-inline: 1.5rem;
+  }
+}
+
+/* Pinned stage: needs room for the headline and the list at the same time. */
+@media (min-width: 1200px) and (min-height: 640px) {
+  .track {
+    --masthead: 66px;
+    --strip: 2.25rem;
+    height: calc(100svh - var(--masthead) + 190vh);
+  }
+
+  .stage {
+    position: sticky;
+    top: var(--masthead);
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    height: calc(100svh - var(--masthead));
+  }
+
+  .head {
+    grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr);
+    gap: 3rem;
+    align-items: center;
+    padding: clamp(1.25rem, 3.6vh, 2.5rem) clamp(1.5rem, 3vw, 3rem);
+  }
+
+  .title {
+    font-size: min(3.55vw, 7.6vh);
+  }
+
+  .title span {
+    white-space: nowrap;
+  }
+
+  .scene {
+    position: relative;
+    overflow: hidden;
+    container-type: size;
+  }
+
+  .list {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.25rem;
+    padding: 0 0 var(--strip) clamp(1.5rem, 3vw, 3rem);
+    height: 100%;
+  }
+
+  .shot,
+  .shot:first-child {
+    display: block;
+  }
+
+  .shot .window,
+  .shot:first-child .window {
+    position: absolute;
+    inset: 0 0 var(--strip);
+    aspect-ratio: auto;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 700ms ease, visibility 0s 700ms;
+  }
+
+  .shot[data-active="true"] .window {
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 700ms ease, visibility 0s;
+  }
+
+  /* Whole object in view, centred in the space right of the list. */
+  .shot .frame {
+    left: 61cqw;
+    width: min(236cqh, 88cqw);
+  }
+
+  /* Sits a little high to leave room for the callout. */
+  .shot[data-shot="rig"] .frame {
+    --focus-y: 0.6;
+    width: min(205cqh, 86cqw);
+  }
+
+  /* Renders that run out of the picture: anchored to the right edge, faded into the list. */
+  .shot[data-shot="module"] .frame,
+  .shot[data-shot="wheel"] .frame,
+  .shot[data-shot="trailer"] .frame {
+    right: 0;
+    left: auto;
+    width: max(76cqw, 178cqh);
+    transform: translateY(calc(var(--focus-y) * -100%));
+  }
+
+  .shot[data-shot="module"] img,
+  .shot[data-shot="wheel"] img,
+  .shot[data-shot="trailer"] img {
+    mask-image: linear-gradient(90deg, transparent, #000 22%);
+  }
+
+  /* Large enough that its cut top and bottom edges stay outside the stage. */
+  .shot[data-shot="wheel"] .frame {
+    --focus-y: 0.47;
+    width: max(84cqw, 192cqh);
+  }
+
+  .shot[data-shot="cab"] .frame {
+    width: min(270cqh, 88cqw);
+  }
+
+  .shot .caption {
+    position: relative;
+    z-index: 1;
+    width: 18.5rem;
+    padding: 0;
+  }
+
+  .plain {
+    display: none;
+  }
+
+  .pick {
+    display: flex;
+    gap: 0.75rem;
+    width: 100%;
+    min-height: 2.75rem;
+    align-items: center;
+    text-align: start;
+    color: rgb(255 255 255 / 0.66);
+    cursor: pointer;
+    transition: color 200ms ease-out;
+  }
+
+  .pick:hover,
+  .shot[data-active="true"] .pick {
+    color: #ffffff;
+  }
+
+  .pick:focus-visible {
+    outline-color: #ffffff;
+  }
+
+  .name {
+    font-size: 1.0625rem;
+  }
+
+  .num {
+    font-family: var(--font-mono);
+  }
+
+  .shot[data-active="true"] .num {
+    color: var(--color-accent-on-dark);
+  }
+
+  .text {
+    display: none;
+    margin: 0 0 0.5rem 2.1rem;
+    font-size: 0.9375rem;
+  }
+
+  .shot[data-active="true"] .text {
+    display: block;
+  }
+
+  .note {
+    position: absolute;
+    top: 1rem;
+    right: clamp(1.5rem, 3vw, 3rem);
+    padding: 0;
+    transition: opacity 400ms ease;
+  }
+
+  /* A strip under the picture, never over it. */
+  .disclaimer {
+    position: absolute;
+    inset: auto 0 0;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    height: var(--strip);
+    padding: 0 clamp(1.5rem, 3vw, 3rem);
+    border-top: 1px solid rgb(255 255 255 / 0.18);
+    visibility: hidden;
+  }
+
+  .shot[data-active="true"] .disclaimer {
+    visibility: visible;
+  }
+
+  .note[data-hidden="true"] {
+    opacity: 0;
+  }
+
+  .point {
+    --line: 2.5rem;
+    opacity: 0;
+    transition: opacity 150ms ease-out;
+  }
+
+  .shot[data-active="true"] .point {
+    opacity: 1;
+    transition: opacity 300ms ease-out 400ms;
+  }
+
+  .tag {
+    font-size: 0.9375rem;
+  }
+}
+
+/* Laptop-height windows: smaller truck, so its callout clears the fold; no corner note. */
+@media (min-width: 1200px) and (min-height: 640px) and (max-height: 820px) {
+  .shot[data-shot="rig"] .frame {
+    width: min(180cqh, 86cqw);
+  }
+
+  .point {
+    --line: 1.5rem;
+  }
+
+  .note {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .list {
+    scroll-behavior: auto;
+  }
+
+  .shot .window,
+  .shot[data-active="true"] .window,
+  .point,
+  .shot[data-active="true"] .point,
+  .note {
+    transition: none;
+  }
+}
