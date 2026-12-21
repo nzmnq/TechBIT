@@ -455,18 +455,19 @@ export function WheelGuardSchematic({ locale }: { locale: Locale }) {
             >
               <p className="mb-2 text-xs font-bold uppercase tracking-[0.1em] text-ink">{trailer}</p>
               <div className="space-y-2.5">
-                {renderAxle('tr1L', 'tr1R', trailer, 1)}
+                {/* Trailer axle 1 is the optional lift axle. */}
                 <div className={AXLE_GRID} aria-hidden="true">
                   <span className="h-12 border-[1.5px] border-dashed border-ink/35 bg-white/60" />
                   <div className="relative flex h-12 items-center justify-center">
                     <span className="absolute inset-x-0 top-1/2 border-t-2 border-dashed border-ink/40" />
                     <span className="relative bg-white px-1.5 text-xs font-semibold text-ink-muted">
-                      {t(TEXT.axle)} 2
+                      {t(TEXT.axle)} 1
                     </span>
                   </div>
                   <span className="h-12 border-[1.5px] border-dashed border-ink/35 bg-white/60" />
                 </div>
                 <p className="text-center text-xs text-ink-muted">{t(TEXT.lift)}</p>
+                {renderAxle('tr1L', 'tr1R', trailer, 2)}
                 {renderAxle('tr2L', 'tr2R', trailer, 3)}
               </div>
             </div>
