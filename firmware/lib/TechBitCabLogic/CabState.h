@@ -357,7 +357,22 @@ private:
     IngestRecordBin     pendingRecs_[kPendingRecordCap];
     size_t              pendingHead_;
     size_t              pendingCount_;
+
+    // Deduplication table for concurrent foreign unbound alarm forwarding
+    struct UnboundDedupeSlot {
+        uint32_t senderId24;
+        uint16_t alarmId;
+        uint8_t  severity;
+    };
+    static constexpr size_t kUnboundDedupeCap = 4U;
+    UnboundDedupeSlot   unboundDedupe_[kUnboundDedupeCap];
+    size_t              unboundDedupeNext_;
 };
+
+// Safety gate for cab_screen_v2 HTTPS OTA: only permits update when parked,
+// calm (no active YELLOW/RED alarm), healthy VBUS (>= 4.7 V), not in demo mode,
+// and offered firmware semver is strictly newer than currentFw.
+bool canStartOtaNow(const CabSnapshot& snap, const char* currentFw, const OtaOffer& offer);
 
 } // namespace cab
 } // namespace techbit

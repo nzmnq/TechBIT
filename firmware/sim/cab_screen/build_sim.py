@@ -61,7 +61,7 @@ def main() -> int:
     ]
     inc_flags = [f"-I{rel(d)}" for d in inc_dirs]
     defs = ["-DLV_CONF_INCLUDE_SIMPLE", "-DLV_LVGL_H_INCLUDE_SIMPLE"]
-    link_libs = ["-lgdi32", "-luser32"] if is_win else []
+    link_libs = ["-lgdi32", "-luser32", "-lwinhttp"] if is_win else []
 
     if not is_win:
         try:

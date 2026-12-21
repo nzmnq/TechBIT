@@ -1449,6 +1449,482 @@ void test_v1_vibration_only_mode_ignores_temperature_and_detects_bearing_fault(v
     TEST_ASSERT_TRUE(caughtRight);
 }
 
+void test_e2e_encrypted_v3_pipeline_main_module_to_cab_screen_and_ingest_json(void) {
+    uint8_t fleetKey[crypto::kKeyLen] = {};
+    uint8_t wrongKey[crypto::kKeyLen] = {};
+    TEST_ASSERT_TRUE(crypto::parseHexKey16("4A7C19E2B03F58D16E249A8C7B10F3D5", fleetKey));
+    TEST_ASSERT_TRUE(crypto::parseHexKey16("4A7C19E2B03F58D16E249A8C7B10F3D6", wrongKey));
+
+    // 1. Trailer main_module_v2 runs RuleEngine on 3-axle trailer (sensors on axles 1 and 3)
+    const uint32_t kTractorId = 0x100001U;
+    const uint32_t kTrailerId = 0x200042U;
+    rules::RuleEngine trailerRules;
+    trailerRules.init();
+    trailerRules.setAssetIds("", "TL_042");
+    trailerRules.config().vehicleClass    = rules::VEHICLE_TRUCK;
+    trailerRules.config().yellowConfirmMs = 10000U;
+    trailerRules.config().redConfirmMs    = 5000U;
+    const uint32_t ax1Id = (kTrailerId & 0xFFFFFEU) | 0U;
+    const uint32_t ax2Id = (kTrailerId & 0xFFFFFEU) | 1U;
+    trailerRules.assignNodeSlot(ax1Id, rules::SLOT_TRAILER_A1, rules::SIDE_BOTH);
+    trailerRules.assignNodeSlot(ax2Id, rules::SLOT_TRAILER_A3, rules::SIDE_BOTH);
+
+    // 2. Cab screen paired with tractor + trailer, moving at 78.5 km/h with valid 3D GNSS
+    cab::CabState cabState;
+    cabState.init(0xA1B2C3U, 12U, "3.1.0");
+    cabState.setFleetKeyStatus(true, "C0DE");
+    cabState.setPairedTractor(kTractorId, "TR_001");
+    cabState.setPairedTrailer(kTrailerId, "TL_042");
+    cabState.onVbusSample(5.04f, true, 1000U);
+
+    cab::GnssTelemetry gnss{};
+    gnss.quality     = 2U;
+    gnss.satellites  = 11U;
+    gnss.latDeg      = 49.8397;
+    gnss.lonDeg      = 24.0297;
+    gnss.speedKmhX10 = 785U; // 78.5 km/h
+    gnss.utcSec      = 1797674400UL;
+    cabState.onGnssUpdate(gnss, 1000U);
+
+    blelr2::ReplayGuardV3 cabRxGuard;
+    blelr2::ReplayGuardV3 modRxGuard;
+    cab::CabPacketBuilder cabTxBuilder;
+    cabTxBuilder.init(0xA1B2C3U, 12U);
+
+    auto buildModuleWire = [&](uint32_t seq, uint16_t alarmId, uint8_t outWire[blelr2::kModuleWireSizeV3]) {
+        blelr2::PacketHeaderV3 hdr{};
+        hdr.senderId24 = kTrailerId;
+        hdr.bootCount  = 7U;
+        hdr.seq        = seq;
+
+        blelr2::ModulePayloadV3 body{};
+        body.role           = blelr2::ROLE_TRAILER;
+        std::snprintf(body.assetId, sizeof(body.assetId), "TL_042");
+        body.driverSeverity = static_cast<uint8_t>(trailerRules.indicator().driverSeverity);
+        body.alarmId        = alarmId;
+        std::snprintf(body.wheelCode, sizeof(body.wheelCode), "%.5s", trailerRules.indicator().wheelCode);
+        body.axleTotalCount = 3U;
+        body.axle1Num       = 1U;
+        body.axle2Num       = 3U;
+        body.vinDeciV       = 276U; // 27.6 V
+        body.moduleFlags    = blelr2::MOD_FLAG_SD_MOUNTED | blelr2::MOD_FLAG_TRUCK_CLASS;
+        body.uptimeSec      = seq * 5U;
+
+        const rules::TrackedAxleNode* nodes = trailerRules.nodes();
+        const rules::TrackedAxleNode* a1 = nullptr;
+        const rules::TrackedAxleNode* a2 = nullptr;
+        for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+            if (!nodes[i].used) continue;
+            if (nodes[i].telemetry.nodeId == ax1Id) a1 = &nodes[i];
+            if (nodes[i].telemetry.nodeId == ax2Id) a2 = &nodes[i];
+        }
+        auto packW = [](const rules::TrackedAxleNode* ax, bool right, blelr2::WheelCompactV2& w) {
+            if (!ax) return;
+            const auto& t = ax->telemetry;
+            const float tc  = right ? t.tempRightC : t.tempLeftC;
+            const float rms = right ? t.vibRmsRight : t.vibRmsLeft;
+            w.tempDeciC  = static_cast<int16_t>(tc * 10.0f);
+            w.vibRmsX100 = static_cast<uint16_t>(rms * 100.0f);
+            w.kurtX10    = 30U;
+            w.hfPct      = 22U;
+            w.domFreqHz  = 200U;
+            uint8_t wf   = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_MOVING;
+            if ((ax->yellowLatched || ax->redLatched) && (ax->rightIsHotSide == right)) {
+                wf |= blelr2::WHL_FLAG_ALARM_HOT;
+            }
+            w.wheelFlags = wf;
+        };
+        packW(a1, false, body.wheels[0]);
+        packW(a1, true,  body.wheels[1]);
+        packW(a2, false, body.wheels[2]);
+        packW(a2, true,  body.wheels[3]);
+        body.reasonCode = static_cast<uint8_t>(
+            blelr2::encodeReasonCode(a2 ? a2->lastReason : "NORMAL"));
+        TEST_ASSERT_TRUE(blelr2::sealModulePacketV3(hdr, body, fleetKey, outWire));
+    };
+
+    // Phase A: Healthy trailer driving -> sealed ModulePacketV3 -> decrypted on cab_screen_v2
+    uint32_t t = 1000U;
+    can2::AxleTelemetry healthy1{ax1Id, 42.0f, 43.0f, 1.1f, 1.1f, 3.0f, 3.0f, 2.7f, 2.7f, 200, 200, 3, 1};
+    can2::AxleTelemetry healthy3{ax2Id, 44.0f, 45.0f, 1.2f, 1.1f, 3.1f, 3.0f, 2.7f, 2.7f, 210, 200, 3, 1};
+    trailerRules.onAxleTelemetry(healthy1, true, t);
+    trailerRules.onAxleTelemetry(healthy3, true, t);
+    trailerRules.update(t);
+
+    uint8_t modWire1[blelr2::kModuleWireSizeV3] = {};
+    buildModuleWire(1U, 0U, modWire1);
+
+    uint8_t advBuf[128] = {};
+    const size_t advLen = blelr2::buildExtAdvRaw(modWire1, sizeof(modWire1), advBuf, sizeof(advBuf));
+    const uint8_t* mfgPtr = nullptr;
+    size_t mfgLen = 0U;
+    TEST_ASSERT_TRUE(blelr2::extractExtAdvMfgPayload(advBuf, advLen, mfgPtr, mfgLen));
+
+    blelr2::PacketHeaderV3 rxHdr{};
+    blelr2::ModulePayloadV3 rxBody{};
+    // Wrong key & bit-flip must reject
+    TEST_ASSERT_FALSE(blelr2::openModulePacketV3(mfgPtr, mfgLen, wrongKey, rxHdr, rxBody));
+    TEST_ASSERT_TRUE(blelr2::openModulePacketV3(mfgPtr, mfgLen, fleetKey, rxHdr, rxBody));
+    TEST_ASSERT_TRUE(cabRxGuard.accept(rxHdr.type, rxHdr.senderId24, rxHdr.bootCount, rxHdr.seq));
+    TEST_ASSERT_FALSE(cabRxGuard.accept(rxHdr.type, rxHdr.senderId24, rxHdr.bootCount, rxHdr.seq)); // Replay!
+
+    cabState.onModulePacket(rxHdr, rxBody, -66, t);
+    cabState.update(t);
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, cabState.snapshot().highestSeverity);
+
+    // Drain initial periodic state record
+    cab::IngestRecordBin initRec{};
+    TEST_ASSERT_TRUE(cabState.popPendingRecord(initRec));
+    TEST_ASSERT_EQUAL_UINT8(cab::REC_STATE, initRec.type);
+    TEST_ASSERT_EQUAL_UINT8(3U, initRec.fwMajor);
+    TEST_ASSERT_EQUAL_UINT8(1U, initRec.fwMinor);
+    TEST_ASSERT_EQUAL_UINT8(0U, initRec.fwPatch);
+
+    // Phase B: Brake caliper locks on P3-L (104.5 C) -> RuleEngine reaches SEV_RED
+    bool redTriggered = false;
+    for (int i = 0; i < 6; ++i) {
+        t += 1000U;
+        can2::AxleTelemetry hot3{ax2Id, 104.5f, 45.2f, 7.2f, 1.1f, 21.0f, 3.1f, 3.1f, 2.7f, 1100, 210, 3, static_cast<uint8_t>(i + 2)};
+        trailerRules.onAxleTelemetry(healthy1, true, t);
+        trailerRules.onAxleTelemetry(hot3, true, t);
+        auto evt = trailerRules.update(t);
+        if (evt.triggered && evt.severity == rules::SEV_RED) {
+            redTriggered = true;
+            TEST_ASSERT_EQUAL_STRING("P3-L", evt.wheelCode);
+        }
+    }
+    TEST_ASSERT_TRUE(redTriggered);
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, trailerRules.indicator().driverSeverity);
+
+    // Seal & transmit RED ModulePacketV3 -> open on cab_screen_v2
+    uint8_t modWire2[blelr2::kModuleWireSizeV3] = {};
+    buildModuleWire(2U, 42U, modWire2);
+    TEST_ASSERT_TRUE(blelr2::openModulePacketV3(modWire2, sizeof(modWire2), fleetKey, rxHdr, rxBody));
+    TEST_ASSERT_TRUE(cabRxGuard.accept(rxHdr.type, rxHdr.senderId24, rxHdr.bootCount, rxHdr.seq));
+
+    cabState.onGnssUpdate(gnss, t);
+    cabState.onModulePacket(rxHdr, rxBody, -68, t);
+    TEST_ASSERT_TRUE(cabState.consumeImmediateCabTxRequest());
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_RED_FULL, cabState.snapshot().screen);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_RED_CONTINUOUS, cabState.snapshot().buzzerPattern);
+
+    // Verify REC_ALARM carries LIVE hot 104.5 C & canonical Spec 9.3 sev=3 on P3-L (NOT stale pre-alarm temp!)
+    cab::IngestRecordBin alarmRec{};
+    TEST_ASSERT_TRUE(cabState.popPendingRecord(alarmRec));
+    TEST_ASSERT_EQUAL_UINT8(cab::REC_ALARM, alarmRec.type);
+    TEST_ASSERT_EQUAL_UINT16(42U, alarmRec.alarmId);
+    TEST_ASSERT_EQUAL_STRING("P3-L", alarmRec.alarmWheelCode);
+
+    char batchJson[1536] = {};
+    const size_t jLen = cab::formatIngestBatchJson("CAB_A1B2C3", "3.1.0", &alarmRec, 1U, batchJson, sizeof(batchJson));
+    TEST_ASSERT_GREATER_THAN_UINT(120U, jLen);
+    TEST_ASSERT_NOT_NULL(std::strstr(batchJson, "\"type\":\"alarm\""));
+    TEST_ASSERT_NOT_NULL(std::strstr(batchJson, "\"alarmId\":42"));
+    TEST_ASSERT_NOT_NULL(std::strstr(batchJson, "\"wheel\":\"P3-L\""));
+    TEST_ASSERT_NOT_NULL(std::strstr(batchJson, "\"reason\":\"TEMP_CRITICAL_BRAKE\""));
+    TEST_ASSERT_NOT_NULL(std::strstr(batchJson, "\"w\":\"P3-L\",\"c\":104.5,\"vib\":2,\"sev\":3"));
+    TEST_ASSERT_NOT_NULL(std::strstr(batchJson, "\"w\":\"P3-R\",\"c\":45.2,\"vib\":0,\"sev\":0"));
+
+    // Phase C: Cab broadcasts signed+encrypted CabPacketV3 (UTC + speed + ACK=42) back to trailer module
+    const blelr2::CabPayloadV3 cabPayload = cabState.buildCabPayload(t);
+    uint8_t cabWire[blelr2::kCabWireSizeV3] = {};
+    TEST_ASSERT_TRUE(cabTxBuilder.buildAndSeal(cabPayload, fleetKey, cabWire));
+
+    blelr2::PacketHeaderV3 rxCabHdr{};
+    blelr2::CabPayloadV3 rxCabBody{};
+    TEST_ASSERT_TRUE(blelr2::openCabPacketV3(cabWire, sizeof(cabWire), fleetKey, rxCabHdr, rxCabBody));
+    TEST_ASSERT_TRUE(modRxGuard.accept(rxCabHdr.type, rxCabHdr.senderId24, rxCabHdr.bootCount, rxCabHdr.seq));
+    TEST_ASSERT_EQUAL_UINT32(1797674400UL, rxCabBody.utcSec);
+    TEST_ASSERT_EQUAL_UINT16(785U, rxCabBody.speedKmhX10);
+    TEST_ASSERT_EQUAL_UINT32(kTrailerId, rxCabBody.trailerId24);
+    TEST_ASSERT_EQUAL_UINT16(42U, rxCabBody.ackTrailerAlarmId);
+
+    // Tampered CabPacketV3 ciphertext rejected
+    cabWire[24] ^= 0x80U;
+    TEST_ASSERT_FALSE(blelr2::openCabPacketV3(cabWire, sizeof(cabWire), fleetKey, rxCabHdr, rxCabBody));
+}
+
+void test_cab_unbound_foreign_alarm_isolated_and_deduped(void) {
+    cab::CabState st;
+    st.init(0xA1B2C3U, 4U, "3.1.0");
+    st.setPairedTractor(0x100001U, "TR_001");
+    st.setPairedTrailer(0x200042U, "TL_042");
+
+    // Neighboring truck's unbound trailer (0x200099) broadcasts RED alarmId=5 three times at 1 Hz
+    blelr2::PacketHeaderV3 hdrForeign{};
+    hdrForeign.senderId24 = 0x200099U;
+    hdrForeign.bootCount  = 1U;
+    blelr2::ModulePayloadV3 bodyForeign{};
+    bodyForeign.role           = blelr2::ROLE_TRAILER;
+    std::snprintf(bodyForeign.assetId, sizeof(bodyForeign.assetId), "TL_099");
+    bodyForeign.driverSeverity = rules::SEV_RED;
+    bodyForeign.alarmId        = 5U;
+    bodyForeign.reasonCode     = blelr2::REASON_TEMP_CRITICAL_BRAKE;
+    std::snprintf(bodyForeign.wheelCode, sizeof(bodyForeign.wheelCode), "P1-L");
+
+    // Two concurrent neighboring trucks (0x200099 and 0x200098) alternating 1 Hz alarms
+    // must each be forwarded once (multi-slot dedupe prevents alternating flood!)
+    blelr2::PacketHeaderV3 hdrForeign2{};
+    hdrForeign2.senderId24 = 0x200098U;
+    hdrForeign2.bootCount  = 1U;
+    blelr2::ModulePayloadV3 bodyForeign2 = bodyForeign;
+    std::snprintf(bodyForeign2.assetId, sizeof(bodyForeign2.assetId), "TL_098");
+    bodyForeign2.alarmId = 9U;
+
+    for (uint32_t i = 0; i < 3U; ++i) {
+        hdrForeign.seq  = i + 1U;
+        hdrForeign2.seq = i + 1U;
+        st.onModulePacket(hdrForeign, bodyForeign, -75, 1000U + i * 1000U);
+        st.onModulePacket(hdrForeign2, bodyForeign2, -78, 1200U + i * 1000U);
+    }
+
+    // Driver screen & buzzer must stay 100% calm!
+    const auto snap = st.snapshot();
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_MAIN, snap.screen);
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, snap.highestSeverity);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_OFF, snap.buzzerPattern);
+
+    // Exactly TWO unbound alarm records queued (1 per foreign truck, not 6!)
+    int unboundCount = 0;
+    cab::IngestRecordBin rec{};
+    while (st.popPendingRecord(rec)) {
+        if (rec.type == cab::REC_ALARM && (rec.flags & cab::REC_FLAG_UNBOUND)) {
+            ++unboundCount;
+            TEST_ASSERT_EQUAL_STRING("P1-L", rec.alarmWheelCode);
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(2, unboundCount);
+
+    // New foreign alarmId=6 IS forwarded once
+    hdrForeign.seq = 4U;
+    bodyForeign.alarmId = 6U;
+    st.onModulePacket(hdrForeign, bodyForeign, -75, 5000U);
+    TEST_ASSERT_TRUE(st.popPendingRecord(rec));
+    TEST_ASSERT_EQUAL_UINT16(6U, rec.alarmId);
+    TEST_ASSERT_TRUE((rec.flags & cab::REC_FLAG_UNBOUND) != 0U);
+}
+
+void test_cab_canonical_wheel_sev_and_sensor_open_encoding(void) {
+    cab::CabState st;
+    st.init(0xA1B2C3U, 9U, "3.1.0");
+    st.setPairedTractor(0x100001U, "TR_001");
+    st.setPairedTrailer(0x200042U, "TL_042");
+
+    // Tractor never heard -> WHL_NO_DATA (must be omitted from wheels[] in ingest record!)
+    // Trailer heard with P1-L OK, P1-R SENSOR_OPEN, P3-L WARN (YELLOW), P3-R OK
+    blelr2::PacketHeaderV3 hdrTl{};
+    hdrTl.senderId24 = 0x200042U;
+    hdrTl.bootCount  = 1U;
+    hdrTl.seq        = 1U;
+    blelr2::ModulePayloadV3 bodyTl{};
+    bodyTl.role           = blelr2::ROLE_TRAILER;
+    std::snprintf(bodyTl.assetId, sizeof(bodyTl.assetId), "TL_042");
+    bodyTl.axleTotalCount = 3U;
+    bodyTl.axle1Num       = 1U;
+    bodyTl.axle2Num       = 3U;
+    bodyTl.driverSeverity = rules::SEV_YELLOW;
+    bodyTl.alarmId        = 11U;
+    bodyTl.reasonCode     = blelr2::REASON_TEMP_DELTA_HIGH;
+    std::snprintf(bodyTl.wheelCode, sizeof(bodyTl.wheelCode), "P3-L");
+    bodyTl.wheels[0] = {420, 90, 30, 15, 180, blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_MOVING};
+    bodyTl.wheels[1] = {250, 95, 30, 15, 180, blelr2::WHL_FLAG_TEMP_OPEN | blelr2::WHL_FLAG_MOVING};
+    bodyTl.wheels[2] = {745, 380, 58, 52, 920, blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_MOVING | blelr2::WHL_FLAG_ALARM_HOT};
+    bodyTl.wheels[3] = {445, 100, 30, 16, 190, blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_MOVING};
+
+    st.onModulePacket(hdrTl, bodyTl, -70, 2000U);
+    cab::IngestRecordBin rec{};
+    TEST_ASSERT_TRUE(st.popPendingRecord(rec));
+    TEST_ASSERT_EQUAL_UINT8(cab::REC_ALARM, rec.type);
+
+    // Exactly 4 sensed trailer wheels present (unheard tractor wheels omitted cleanly!)
+    int count = 0;
+    for (int i = 0; i < 8; ++i) {
+        if (rec.wheels[i].slotMeta == 0xFFU) continue;
+        ++count;
+        char code[8] = {};
+        cab::formatSlotMetaCode(rec.wheels[i].slotMeta, code);
+        if (std::strcmp(code, "P1-L") == 0) {
+            TEST_ASSERT_EQUAL_UINT8(0U, rec.wheels[i].sev); // Canonical GREEN = 0
+        } else if (std::strcmp(code, "P1-R") == 0) {
+            TEST_ASSERT_EQUAL_UINT8(2U, rec.wheels[i].sev); // Open sensor -> canonical WARN = 2
+            TEST_ASSERT_EQUAL_INT16(0, rec.wheels[i].tempDeciC); // No bogus 25.0 C dummy leaked
+            TEST_ASSERT_TRUE((rec.wheels[i].flags & blelr2::WHL_FLAG_TEMP_OPEN) != 0U);
+        } else if (std::strcmp(code, "P3-L") == 0) {
+            TEST_ASSERT_EQUAL_UINT8(2U, rec.wheels[i].sev); // Canonical YELLOW = 2
+            TEST_ASSERT_EQUAL_INT16(745, rec.wheels[i].tempDeciC);
+        } else if (std::strcmp(code, "P3-R") == 0) {
+            TEST_ASSERT_EQUAL_UINT8(0U, rec.wheels[i].sev); // Canonical GREEN = 0
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(4, count);
+
+    // Advance 20 s without packets -> STALE -> canonical sev = 1 on periodic state record
+    st.update(65000U); // Triggers 60 s state record while still STALE (age = 63 s < 120 s LOST)
+    TEST_ASSERT_TRUE(st.popPendingRecord(rec));
+    TEST_ASSERT_EQUAL_UINT8(cab::REC_STATE, rec.type);
+    TEST_ASSERT_EQUAL_UINT8(1U, rec.wheels[0].sev); // Canonical STALE = 1
+}
+
+void test_ota_offer_parser_semver_url_resolver_and_safety_gates(void) {
+    const char* validResp =
+        "{\"ack\":[\"17-4211\"],\"cfg\":2,\"fw\":{\"ver\":\"3.2.0\","
+        "\"url\":\"https://api.techbit.ua/api/ota/download/3.2.0\","
+        "\"sha256\":\"0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef\","
+        "\"size\":918432}}";
+    cab::OtaOffer offer{};
+    TEST_ASSERT_TRUE(cab::parseIngestOtaOffer(validResp, offer));
+    TEST_ASSERT_TRUE(offer.valid);
+    TEST_ASSERT_EQUAL_STRING("3.2.0", offer.ver);
+    TEST_ASSERT_EQUAL_STRING("https://api.techbit.ua/api/ota/download/3.2.0", offer.url);
+    TEST_ASSERT_EQUAL_UINT32(918432U, offer.sizeBytes);
+    TEST_ASSERT_EQUAL_STRING("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", offer.sha256Hex);
+
+    // Null, undersized (< 64 KB), oversized (> 3 MB), trailing-garbage, & malformed offers rejected
+    cab::OtaOffer bad{};
+    TEST_ASSERT_FALSE(cab::parseIngestOtaOffer("{\"ack\":[\"1-1\"],\"cfg\":1,\"fw\":null}", bad));
+    TEST_ASSERT_FALSE(cab::parseIngestOtaOffer(
+        "{\"fw\":{\"ver\":\"3.2.0\",\"url\":\"/api/ota/download/3.2.0\",\"sha256\":\"short\",\"size\":900000}}", bad));
+    TEST_ASSERT_FALSE(cab::parseIngestOtaOffer(
+        "{\"fw\":{\"ver\":\"3.2.0\",\"url\":\"/api/ota/download/3.2.0\","
+        "\"sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"size\":1024}}", bad));
+    TEST_ASSERT_FALSE(cab::parseIngestOtaOffer(
+        "{\"fw\":{\"ver\":\"3.2.0\",\"url\":\"/api/ota/download/3.2.0\","
+        "\"sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"size\":918432abc}}", bad));
+    TEST_ASSERT_FALSE(cab::parseIngestOtaOffer(
+        "{\"fw\":{\"ver\":\"3.2.0\",\"url\":\"/api/ota/download/3.2.0\","
+        "\"sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"size\":4000000}}", bad));
+    TEST_ASSERT_FALSE(cab::parseIngestOtaOffer(
+        "{\"fw\":{\"ver\":\"3.2.0\",\"url\":\"https://api.techbit.ua/bad url\","
+        "\"sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"size\":900000}}", bad));
+
+    // Semver checks
+    TEST_ASSERT_TRUE(cab::isNewerSemver("3.1.0", "3.2.0"));
+    TEST_ASSERT_TRUE(cab::isNewerSemver("3.9.0", "3.10.0"));
+    TEST_ASSERT_TRUE(cab::isNewerSemver("v3.1.0", "3.1.1"));
+    TEST_ASSERT_FALSE(cab::isNewerSemver("3.1.0", "3.1.0"));
+    TEST_ASSERT_FALSE(cab::isNewerSemver("3.2.0", "3.1.9"));
+
+    // URL resolution, HTTPS downgrade block, same-origin enforcement, and direct control-char rejection
+    char resolved[256] = {};
+    TEST_ASSERT_TRUE(cab::resolveOtaUrl(
+        "https://api.techbit.ua/api/ingest", "/api/ota/download/3.2.0", resolved, sizeof(resolved)));
+    TEST_ASSERT_EQUAL_STRING("https://api.techbit.ua/api/ota/download/3.2.0", resolved);
+    TEST_ASSERT_TRUE(cab::resolveOtaUrl(
+        "https://api.techbit.ua/api/ingest", "https://api.techbit.ua/api/ota/download/3.2.0", resolved, sizeof(resolved)));
+    TEST_ASSERT_FALSE(cab::resolveOtaUrl(
+        "https://api.techbit.ua/api/ingest", "https://evil.example/api/ota/download/3.2.0", resolved, sizeof(resolved)));
+    TEST_ASSERT_FALSE(cab::resolveOtaUrl(
+        "https://api.techbit.ua/api/ingest", "http://api.techbit.ua/api/ota/download/3.2.0", resolved, sizeof(resolved)));
+    TEST_ASSERT_FALSE(cab::resolveOtaUrl(
+        "https://api.techbit.ua/api/ingest", "/api/ota/download/3.2.0\r\nX-Inject: 1", resolved, sizeof(resolved)));
+    TEST_ASSERT_TRUE(cab::resolveOtaUrl(
+        "http://127.0.0.1:8787/api/ingest", "/api/ota/download/3.2.0", resolved, sizeof(resolved)));
+    TEST_ASSERT_EQUAL_STRING("http://127.0.0.1:8787/api/ota/download/3.2.0", resolved);
+
+    // Safety gates: MUST block when GNSS has NO fix and parkedScreenOff is false (e.g. tunnel / cold boot on highway!)
+    cab::CabSnapshot snap{};
+    snap.demoMode             = false;
+    snap.highestSeverity      = rules::SEV_GREEN;
+    snap.vbusVolts            = 5.02f;
+    snap.lowVbusWarn          = false;
+    snap.modemOffLowVbus      = false;
+    snap.gnss.quality         = 0U;
+    snap.gnss.speedKmhX10     = blelr2::kSpeedUnknown;
+    snap.effectiveSpeedKmhX10 = 0U;
+    snap.parkedScreenOff      = false;
+    TEST_ASSERT_FALSE(cab::canStartOtaNow(snap, "3.1.0", offer));
+
+    // Indoor workshop (>5 min still -> parkedScreenOff=true, wheels not moving) -> ALLOWED even without GNSS!
+    snap.parkedScreenOff = true;
+    TEST_ASSERT_TRUE(cab::canStartOtaNow(snap, "3.1.0", offer));
+    snap.parkedScreenOff = false;
+
+    // Live GNSS fix + stopped (< 3 km/h) + calm + healthy VBUS -> ALLOWED
+    snap.gnss.quality     = 2U;
+    snap.gnss.speedKmhX10 = 0U;
+    TEST_ASSERT_TRUE(cab::canStartOtaNow(snap, "3.1.0", offer));
+
+    // Blocked when moving by GNSS
+    snap.gnss.speedKmhX10 = 450U; // 45 km/h
+    TEST_ASSERT_FALSE(cab::canStartOtaNow(snap, "3.1.0", offer));
+
+    // Blocked when wheel reports moving even if GNSS speed is 0
+    snap.gnss.speedKmhX10     = 0U;
+    snap.wheels[0].exists     = true;
+    snap.wheels[0].hasSensor  = true;
+    snap.wheels[0].moving     = true;
+    TEST_ASSERT_FALSE(cab::canStartOtaNow(snap, "3.1.0", offer));
+    snap.wheels[0].moving     = false;
+
+    // Blocked during YELLOW/RED alarm even while parked
+    snap.highestSeverity = rules::SEV_YELLOW;
+    TEST_ASSERT_FALSE(cab::canStartOtaNow(snap, "3.1.0", offer));
+    snap.highestSeverity = rules::SEV_GREEN;
+
+    // Blocked on sagging VBUS or demo mode or same version
+    snap.vbusVolts = 4.55f;
+    TEST_ASSERT_FALSE(cab::canStartOtaNow(snap, "3.1.0", offer));
+    snap.vbusVolts = 5.02f;
+    snap.demoMode  = true;
+    TEST_ASSERT_FALSE(cab::canStartOtaNow(snap, "3.1.0", offer));
+    snap.demoMode  = false;
+    TEST_ASSERT_FALSE(cab::canStartOtaNow(snap, "3.2.0", offer));
+}
+
+void test_rule_engine_silent_pilot_mode_records_events_while_keeping_cab_green(void) {
+    rules::RuleEngine engine;
+    engine.init();
+    engine.setAssetIds("TR_001", "TL_042");
+    engine.assignNodeSlot(0x110011U, rules::SLOT_TRACTOR_A1);
+    engine.assignNodeSlot(0x998877U, rules::SLOT_TRAILER_A2);
+
+    TEST_ASSERT_TRUE(rules::applyJsonConfigUpdate(
+        "{\"silent_pilot_mode\":true,\"yellow_confirm_sec\":10}", engine.config()));
+    TEST_ASSERT_TRUE(engine.config().silentPilotMode);
+
+    uint32_t t = 5000U;
+    bool recordedYellow = false;
+    bool recordedRed    = false;
+
+    // Sustained overheat -> Black Box / SD MUST receive YELLOW and RED events,
+    // while driver cabin indicator stays strictly calm GREEN with buzzer OFF!
+    for (int i = 0; i < 14; ++i) {
+        t += 1000U;
+        can2::AxleTelemetry tr{0x110011U, 34.0f, 34.0f, 1.0f, 1.0f, 3.0f, 3.0f, 2.6f, 2.6f, 240, 240, 3, 0};
+        can2::AxleTelemetry p2{0x998877U, 58.0f, 34.0f, 3.1f, 1.0f, 9.0f, 3.0f, 2.9f, 2.7f, 1100, 240, 3, 0};
+        engine.onAxleTelemetry(tr, false, t);
+        engine.onAxleTelemetry(p2, true, t);
+        auto evt = engine.update(t);
+        if (evt.triggered && evt.severity == rules::SEV_YELLOW) {
+            recordedYellow = true;
+            TEST_ASSERT_EQUAL_STRING("P2-L", evt.wheelCode);
+        }
+        TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, engine.indicator().driverSeverity);
+        TEST_ASSERT_FALSE(engine.indicator().buzzerOn);
+        TEST_ASSERT_EQUAL_STRING("OK", engine.indicator().wheelCode);
+    }
+    TEST_ASSERT_TRUE(recordedYellow);
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_YELLOW, engine.indicator().detectedSeverity);
+    TEST_ASSERT_EQUAL_STRING("P2-L", engine.indicator().detectedWheelCode);
+
+    for (int i = 0; i < 7; ++i) {
+        t += 1000U;
+        can2::AxleTelemetry p2{0x998877U, 105.0f, 34.0f, 6.5f, 1.0f, 18.0f, 3.0f, 3.0f, 2.7f, 1200, 240, 3, 0};
+        engine.onAxleTelemetry(p2, true, t);
+        auto evt = engine.update(t);
+        if (evt.triggered && evt.severity == rules::SEV_RED) {
+            recordedRed = true;
+            TEST_ASSERT_EQUAL_STRING("P2-L", evt.wheelCode);
+            TEST_ASSERT_EQUAL_STRING("TEMP_CRITICAL_BRAKE", evt.reason);
+        }
+        TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, engine.indicator().driverSeverity);
+        TEST_ASSERT_FALSE(engine.indicator().buzzerOn);
+    }
+    TEST_ASSERT_TRUE(recordedRed);
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, engine.indicator().detectedSeverity);
+    TEST_ASSERT_EQUAL_STRING("P2-L", engine.indicator().detectedWheelCode);
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_c3_edge_dsp_256pt_fft_1000hz_sine);
@@ -1485,5 +1961,10 @@ int main(int argc, char** argv) {
     RUN_TEST(test_cab_queue_codec_binary_json_and_corrupt_rejection);
     RUN_TEST(test_cab_knob_wheel_traversal_skips_unsensed_middle_axle);
     RUN_TEST(test_v1_vibration_only_mode_ignores_temperature_and_detects_bearing_fault);
+    RUN_TEST(test_e2e_encrypted_v3_pipeline_main_module_to_cab_screen_and_ingest_json);
+    RUN_TEST(test_cab_unbound_foreign_alarm_isolated_and_deduped);
+    RUN_TEST(test_cab_canonical_wheel_sev_and_sensor_open_encoding);
+    RUN_TEST(test_ota_offer_parser_semver_url_resolver_and_safety_gates);
+    RUN_TEST(test_rule_engine_silent_pilot_mode_records_events_while_keeping_cab_green);
     return UNITY_END();
 }

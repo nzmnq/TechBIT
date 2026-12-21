@@ -13,6 +13,20 @@ struct UplinkConfig {
     char apn[48];
 };
 
+enum OtaDownloadResult : uint8_t {
+    OTA_OK          = 0,
+    OTA_ERR_NET     = 1,
+    OTA_ERR_URL     = 2,
+    OTA_ERR_HTTP    = 3,
+    OTA_ERR_SIZE    = 4,
+    OTA_ERR_MAGIC   = 5,
+    OTA_ERR_FLASH   = 6,
+    OTA_ERR_SHA256  = 7,
+    OTA_ERR_ABORTED = 8
+};
+
+const char* otaResultName(OtaDownloadResult r);
+
 // Abstract uplink interface (Spec 9.1) so migrating from SIMCom AT-HTTPS to PPP
 // requires zero changes in the rest of the firmware.
 class IUplink {
@@ -27,9 +41,15 @@ public:
     // Periodic service call from dedicated `modem` FreeRTOS task (may block inside modem task only)
     virtual void step(uint32_t nowMs, bool allowPower) = 0;
 
-    // Posts a JSON ingest batch and returns true ONLY on HTTP 200 with confirmed ack body
+    // Posts a JSON ingest batch and returns true ONLY on HTTP 200 with confirmed response body
     virtual bool postIngestJson(const char* jsonBody, size_t bodyLen,
                                 char* respOut, size_t respCap) = 0;
+
+    // Streams an OTA firmware binary over HTTPS directly into the inactive ESP32 OTA slot,
+    // verifying ESP32 0xE9 magic, exact byte length, and constant-time SHA-256 before finalizing.
+    virtual OtaDownloadResult downloadAndFlashOta(const char* devId,
+                                                  const cab::OtaOffer& offer,
+                                                  bool (*abortCheckFn)() = nullptr) = 0;
 
     virtual cab::GnssTelemetry latestGnss() const = 0;
     virtual cab::ModemStatusInfo status() const = 0;
@@ -48,6 +68,9 @@ public:
     void step(uint32_t nowMs, bool allowPower) override;
     bool postIngestJson(const char* jsonBody, size_t bodyLen,
                         char* respOut, size_t respCap) override;
+    OtaDownloadResult downloadAndFlashOta(const char* devId,
+                                          const cab::OtaOffer& offer,
+                                          bool (*abortCheckFn)() = nullptr) override;
 
     cab::GnssTelemetry latestGnss() const override { return gnss_; }
     cab::ModemStatusInfo status() const override { return status_; }
@@ -64,6 +87,7 @@ private:
 
     bool sendAt(const char* cmd, const char* expect, uint32_t timeoutMs,
                 char* respBuf = nullptr, size_t respCap = 0U);
+    bool readHttpBodyChunk(size_t offset, size_t len, uint8_t* outBuf, size_t& outRead);
     void pulsePwrKey(uint32_t ms);
     void pulseReset(uint32_t ms);
     bool isStatusPinActive() const;

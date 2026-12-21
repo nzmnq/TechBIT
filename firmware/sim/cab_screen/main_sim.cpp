@@ -1,11 +1,14 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
+#include <queue>
 #include <string>
 
 #include "CabState.h"
 #include "CabUi.h"
 #include "DemoScript.h"
+#include "QueueCodec.h"
 #include "lvgl.h"
 
 #if defined(TECHBIT_SIM_SDL2)
@@ -13,6 +16,7 @@
 #elif defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <winhttp.h>
 #endif
 
 namespace {
@@ -180,6 +184,252 @@ int runDumpAll(const char* outDir, techbit::cab::CabState& state, techbit::ui::C
     return 0;
 }
 
+// Headless smoke export: runs realistic CabState scenarios through the exact production
+// QueueCodec::formatIngestBatchJson and prints one Spec 9.3 JSON batch per line to stdout.
+// Used for automated cross-language validation against tools/cab_ingest/validator.py & server.py.
+int runEmitSmokeJson(const char* devId) {
+    const char* useDevId = (devId && devId[0] != '\0') ? devId : "CAB_A1B2C3";
+    techbit::cab::CabState st;
+    techbit::cab::DemoScript demo;
+
+    static constexpr techbit::cab::DemoScenarioId kScenarios[] = {
+        techbit::cab::DEMO_NORMAL,
+        techbit::cab::DEMO_YELLOW,
+        techbit::cab::DEMO_RED,
+        techbit::cab::DEMO_TRAILER_LOST,
+        techbit::cab::DEMO_REHOOK,
+    };
+
+    uint32_t bootSeed = 100U;
+    for (const auto sc : kScenarios) {
+        const uint32_t t0 = 500000U + bootSeed * 1000U;
+        demo.applyScenario(sc, st, t0);
+        if (sc == techbit::cab::DEMO_REHOOK) {
+            // Confirm rehook ("Так") so REC_TRAILER_CHANGED is emitted too
+            st.onKnobPress(t0 + 500U);
+            st.update(t0 + 1000U);
+        }
+
+        techbit::cab::IngestRecordBin recs[8];
+        size_t n = 0U;
+        while (n < 8U && st.popPendingRecord(recs[n])) {
+            recs[n].bootCount = bootSeed; // Unique record IDs across scenarios
+            techbit::cab::finalizeIngestRecord(recs[n]);
+            ++n;
+        }
+        ++bootSeed;
+        if (n == 0U) continue;
+
+        char jsonBuf[4096] = {};
+        const size_t len = techbit::cab::formatIngestBatchJson(
+            useDevId, "3.1.0", recs, n, jsonBuf, sizeof(jsonBuf));
+        if (len == 0U) {
+            std::fprintf(stderr, "formatIngestBatchJson overflow on scenario %u\n", static_cast<unsigned>(sc));
+            return 1;
+        }
+        std::printf("%s\n", jsonBuf);
+    }
+    return 0;
+}
+
+#if defined(_WIN32) && !defined(TECHBIT_SIM_SDL2)
+// Opt-in non-blocking WinHTTP bridge (active ONLY when --ingest-url is passed on CLI).
+// Lets the desktop cab_screen_v2 simulator stream real QueueCodec JSON live into tools/cab_ingest.
+class SimIngestBridge {
+public:
+    SimIngestBridge()
+        : active_(false), stop_(false), port_(80), https_(false),
+          thread_(nullptr), hSession_(nullptr), batchBoot_(0U) {
+        InitializeCriticalSection(&cs_);
+    }
+    ~SimIngestBridge() {
+        stop();
+        DeleteCriticalSection(&cs_);
+    }
+
+    bool start(const char* url, const char* devKey, const char* devId) {
+        if (!url || url[0] == '\0') return false;
+        std::wstring wUrl(url, url + std::strlen(url));
+        URL_COMPONENTS uc{};
+        uc.dwStructSize = sizeof(uc);
+        wchar_t hostBuf[128] = {};
+        wchar_t pathBuf[256] = {};
+        uc.lpszHostName     = hostBuf;
+        uc.dwHostNameLength = 128;
+        uc.lpszUrlPath      = pathBuf;
+        uc.dwUrlPathLength  = 256;
+        if (!WinHttpCrackUrl(wUrl.c_str(), static_cast<DWORD>(wUrl.size()), 0, &uc)) {
+            std::fprintf(stderr, "[SIM->INGEST] Invalid --ingest-url: %s\n", url);
+            return false;
+        }
+        host_   = hostBuf;
+        path_   = pathBuf[0] ? pathBuf : L"/api/ingest";
+        port_   = uc.nPort;
+        https_  = (uc.nScheme == INTERNET_SCHEME_HTTPS);
+        devKey_ = devKey ? devKey : "";
+        devId_  = (devId && devId[0] != '\0') ? devId : "CAB_A1B2C3";
+        stop_   = false;
+        thread_ = CreateThread(nullptr, 0, workerProc, this, 0, nullptr);
+        if (!thread_) {
+            active_ = false;
+            return false;
+        }
+        active_ = true;
+        std::printf("[SIM->INGEST] Live bridge enabled -> %s (dev=%s)\n", url, devId_.c_str());
+        return true;
+    }
+
+    void stop() {
+        if (!active_) return;
+        HINTERNET sessionToClose = nullptr;
+        EnterCriticalSection(&cs_);
+        stop_ = true;
+        sessionToClose = hSession_;
+        hSession_ = nullptr;
+        LeaveCriticalSection(&cs_);
+        // Closing the WinHTTP session immediately cancels any in-flight blocking HTTP call
+        if (sessionToClose) {
+            WinHttpCloseHandle(sessionToClose);
+        }
+        if (thread_) {
+            WaitForSingleObject(thread_, INFINITE);
+            CloseHandle(thread_);
+            thread_ = nullptr;
+        }
+        active_ = false;
+    }
+
+    bool isActive() const { return active_; }
+
+    void drainFromState(techbit::cab::CabState& st) {
+        if (!active_) return;
+        techbit::cab::IngestRecordBin recs[5];
+        size_t n = 0U;
+        while (n < 5U && st.popPendingRecord(recs[n])) {
+            ++n;
+        }
+        if (n == 0U) return;
+        // Assign monotonic boot ID + current UTC clock so repeated GUI scenario clicks
+        // are never deduplicated and appear live on dispatcher real-time charts.
+        const uint32_t nowUtc = static_cast<uint32_t>(std::time(nullptr));
+        const uint32_t bid = (batchBoot_ == 0U) ? (nowUtc % 100000U + 1000U) : (batchBoot_ + 1U);
+        batchBoot_ = bid;
+        for (size_t i = 0U; i < n; ++i) {
+            recs[i].bootCount = bid;
+            if (nowUtc >= 1700000000UL) {
+                recs[i].utcSec = nowUtc;
+            }
+            techbit::cab::finalizeIngestRecord(recs[i]);
+        }
+        char jsonBuf[3072] = {};
+        const size_t len = techbit::cab::formatIngestBatchJson(
+            devId_.c_str(), "3.1.0", recs, n, jsonBuf, sizeof(jsonBuf));
+        if (len == 0U) return;
+
+        EnterCriticalSection(&cs_);
+        if (queue_.size() < 32U) {
+            queue_.emplace(jsonBuf, len);
+        }
+        LeaveCriticalSection(&cs_);
+    }
+
+private:
+    static DWORD WINAPI workerProc(LPVOID param) {
+        auto* self = static_cast<SimIngestBridge*>(param);
+        HINTERNET hSession = WinHttpOpen(L"TechBIT-CabSim/3.1",
+                                         WINHTTP_ACCESS_TYPE_NO_PROXY,
+                                         WINHTTP_NO_PROXY_NAME,
+                                         WINHTTP_NO_PROXY_BYPASS, 0);
+        if (!hSession) return 0;
+        WinHttpSetTimeouts(hSession, 1500, 1500, 1500, 2000);
+        EnterCriticalSection(&self->cs_);
+        self->hSession_ = hSession;
+        LeaveCriticalSection(&self->cs_);
+
+        for (;;) {
+            std::string body;
+            bool shouldStop = false;
+            HINTERNET activeSession = nullptr;
+            EnterCriticalSection(&self->cs_);
+            shouldStop = self->stop_;
+            activeSession = self->hSession_;
+            if (!shouldStop && !self->queue_.empty()) {
+                body = std::move(self->queue_.front());
+                self->queue_.pop();
+            }
+            LeaveCriticalSection(&self->cs_);
+
+            if (shouldStop || !activeSession) break;
+            if (body.empty()) {
+                Sleep(50);
+                continue;
+            }
+            self->postOne(activeSession, body);
+        }
+        HINTERNET sessionToClose = nullptr;
+        EnterCriticalSection(&self->cs_);
+        sessionToClose = self->hSession_;
+        self->hSession_ = nullptr;
+        LeaveCriticalSection(&self->cs_);
+        if (sessionToClose) {
+            WinHttpCloseHandle(sessionToClose);
+        }
+        return 0;
+    }
+
+    void postOne(HINTERNET hSession, const std::string& body) {
+        HINTERNET hConn = WinHttpConnect(hSession, host_.c_str(), port_, 0);
+        if (!hConn) return;
+        const DWORD flags = https_ ? WINHTTP_FLAG_SECURE : 0;
+        HINTERNET hReq = WinHttpOpenRequest(hConn, L"POST", path_.c_str(), nullptr,
+                                            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+        if (hReq) {
+            std::wstring hdrs = L"Content-Type: application/json\r\n";
+            if (!devKey_.empty()) {
+                std::wstring wk(devKey_.begin(), devKey_.end());
+                hdrs += L"X-Device-Key: " + wk + L"\r\n";
+            }
+            BOOL ok = WinHttpSendRequest(hReq, hdrs.c_str(), static_cast<DWORD>(hdrs.size()),
+                                         const_cast<char*>(body.data()),
+                                         static_cast<DWORD>(body.size()),
+                                         static_cast<DWORD>(body.size()), 0);
+            if (ok && WinHttpReceiveResponse(hReq, nullptr)) {
+                DWORD status = 0;
+                DWORD sz = sizeof(status);
+                WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                    WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz, WINHTTP_NO_HEADER_INDEX);
+                char resp[256] = {};
+                DWORD avail = 0, read = 0;
+                if (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
+                    const DWORD toRead = (avail < sizeof(resp) - 1U) ? avail : static_cast<DWORD>(sizeof(resp) - 1U);
+                    WinHttpReadData(hReq, resp, toRead, &read);
+                    resp[read] = '\0';
+                }
+                std::printf("[SIM->INGEST] HTTP %lu %s\n", static_cast<unsigned long>(status), resp);
+            } else {
+                std::printf("[SIM->INGEST] POST failed (err=%lu)\n", static_cast<unsigned long>(GetLastError()));
+            }
+            WinHttpCloseHandle(hReq);
+        }
+        WinHttpCloseHandle(hConn);
+    }
+
+    CRITICAL_SECTION        cs_;
+    std::queue<std::string> queue_;
+    std::wstring            host_;
+    std::wstring            path_;
+    std::string             devKey_;
+    std::string             devId_;
+    bool                    active_;
+    bool                    stop_;
+    INTERNET_PORT           port_;
+    bool                    https_;
+    HANDLE                  thread_;
+    HINTERNET               hSession_;
+    uint32_t                batchBoot_;
+};
+#endif
+
 #if defined(_WIN32) && !defined(TECHBIT_SIM_SDL2)
 static constexpr uint32_t kSimBaseMs = 400000U;
 techbit::cab::CabState*  g_winState = nullptr;
@@ -281,9 +531,30 @@ int main(int argc, char** argv) {
     techbit::ui::CabUi ui;
     ui.init(lv_screen_active());
 
-    if (argc >= 3 && std::strcmp(argv[1], "--dump-all") == 0) {
-        return runDumpAll(argv[2], state, ui);
+    const char* ingestUrl = nullptr;
+    const char* devKey    = nullptr;
+    const char* devId     = "CAB_A1B2C3";
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--dump-all") == 0 && i + 1 < argc) {
+            return runDumpAll(argv[i + 1], state, ui);
+        }
+        if (std::strcmp(argv[i], "--emit-smoke-json") == 0) {
+            for (int j = 1; j < argc; ++j) {
+                if (std::strcmp(argv[j], "--dev-id") == 0 && j + 1 < argc) devId = argv[j + 1];
+            }
+            return runEmitSmokeJson(devId);
+        }
+        if (std::strcmp(argv[i], "--ingest-url") == 0 && i + 1 < argc) {
+            ingestUrl = argv[++i];
+        } else if (std::strcmp(argv[i], "--dev-key") == 0 && i + 1 < argc) {
+            devKey = argv[++i];
+        } else if (std::strcmp(argv[i], "--dev-id") == 0 && i + 1 < argc) {
+            devId = argv[++i];
+        }
     }
+    (void)ingestUrl;
+    (void)devKey;
+    (void)devId;
 
     const uint32_t kInitMs = 400000U;
     g_simMs = kInitMs;
@@ -367,6 +638,11 @@ int main(int argc, char** argv) {
     g_winNowMs    = kSimBaseMs;
     const DWORD winStartTick = GetTickCount();
 
+    SimIngestBridge bridge;
+    if (ingestUrl && ingestUrl[0] != '\0') {
+        bridge.start(ingestUrl, devKey, devId);
+    }
+
     WNDCLASSA wc{};
     wc.lpfnWndProc   = wndProc;
     wc.hInstance     = GetModuleHandleA(nullptr);
@@ -407,6 +683,8 @@ int main(int argc, char** argv) {
 
         if (g_winDemoLoop) demo.stepLoop(state, g_winNowMs);
         else demo.keepScenarioAlive(g_winScenario, state, g_winNowMs);
+
+        bridge.drainFromState(state);
 
         techbit::cab::HeardModuleInfo trL[16], tlL[16];
         const size_t trN = state.pairing().listHeardByRole(techbit::blelr2::ROLE_TRACTOR, trL, 16, g_winNowMs);

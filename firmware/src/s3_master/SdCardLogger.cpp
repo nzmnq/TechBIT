@@ -218,9 +218,11 @@ void SdCardLogger::logTelemetrySnapshot(const char* utcIso,
         }
     }
 
+    // Log underlying detected severity/wheelCode so Days 1-30 Silent Pilot SD CSVs preserve
+    // all algorithm detections even while the cab display & LEDs remain calm GREEN.
     const char* tsStr  = (utcIso && utcIso[0] != '\0') ? utcIso : "1970-01-01T00:00:00Z";
-    const char* sevStr = severityLabel(ind.driverSeverity);
-    const char* wcStr  = (ind.wheelCode[0] != '\0') ? ind.wheelCode : "OK";
+    const char* sevStr = severityLabel(ind.detectedSeverity);
+    const char* wcStr  = (ind.detectedWheelCode[0] != '\0') ? ind.detectedWheelCode : "OK";
 
     char row[320];
     for (uint8_t i = 0; i < maxNodes; ++i) {
