@@ -31,7 +31,7 @@ function Footer() {
             Telegram
           </a>
           <a
-            href="mailto:nedovizt26@gmail.com"
+            href="mailto:techbit.corp@gmail.com"
             className="social-btn"
             title="Написати на пошту TechBIT"
           >

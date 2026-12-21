@@ -22,21 +22,21 @@ function AboutPage({ onNavigate }) {
     {
       name: 'Назарій Доскочинський',
       role: 'Керівник напряму електроніки та виробництва',
-      email: 'nazar.doskochynskyi@gmail.com',
+      email: 'techbit.corp@gmail.com',
       responsibility:
         'Відповідає за надійність електронних вузлів, захист обладнання від перепадів напруги та контроль якості кожної партії перед відправкою клієнтам.'
     },
     {
       name: 'Тарас Недовіз',
       role: 'Розробник програмного забезпечення та алгоритмів',
-      email: 'nedovizt26@gmail.com',
+      email: 'techbit.corp@gmail.com',
       responsibility:
         'Розробив алгоритми аналізу вібрації та машинного навчання, які безпомилково відрізняють нерівності дороги від реального дефекту колодки чи підшипника.'
     },
     {
       name: 'Матвій Івков',
       role: 'Інженер з монтажу, механіки та випробувань',
-      email: 'matviyivk3@gmail.com',
+      email: 'techbit.corp@gmail.com',
       responsibility:
         'Відповідає за герметичні корпуси IP67, універсальні кріплення під різні типи осей і консультації СТО та водіїв щодо встановлення.'
     }
@@ -182,8 +182,8 @@ function AboutPage({ onNavigate }) {
           >
             Telegram
           </a>
-          <a href="mailto:nedovizt26@gmail.com" className="btn btn-secondary">
-            Email: nedovizt26@gmail.com
+          <a href="mailto:techbit.corp@gmail.com" className="btn btn-secondary">
+            Email: techbit.corp@gmail.com
           </a>
         </div>
       </section>
