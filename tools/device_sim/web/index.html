@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WheelGuard: пісочниця</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="stage">
+  <header class="top">
+    <strong>WheelGuard</strong>
+    <nav>
+      <button data-view="road" class="on">Дорога</button>
+      <button data-view="path">Шлях сигналу</button>
+      <button data-view="edit">Монтаж</button>
+    </nav>
+    <span class="note">Симуляція, не вимірювання</span>
+    <button id="fw" class="link" aria-expanded="false" aria-controls="fwbox"></button>
+    <button id="restart" class="link">Новий рейс</button>
+  </header>
+  <section id="fwbox" class="fwbox" hidden></section>
+
+  <section class="view" id="v-road">
+    <div class="rig" id="rig">
+      <img src="rig.webp" alt="Прозора фура з причепом, видно колеса, модулі й кабіну">
+      <svg viewBox="0 0 1600 900" aria-hidden="true" id="over"></svg>
+    </div>
+    <section class="insp" id="insp" aria-label="Вибране колесо">
+      <div class="hd"><h1 id="wname"></h1><div class="lr" role="group" aria-label="Бік"><button data-side="0">Ліве</button><button data-side="1">Праве</button></div></div>
+      <p class="big" id="wtemp"></p>
+      <div class="seg" id="fault" role="group" aria-label="Що зламати">
+        <button data-f="ok">Справне</button><button data-f="stuck">Клин</button><button data-f="bearing">Підшипник</button><button data-f="cut">Обрив</button>
+      </div>
+      <div id="fctl"></div>
+      <label class="sl" id="posrow"><span class="row"><span>Де стоїть датчик</span><span id="posv"></span></span><input type="range" id="pos" min="0" max="100"></label>
+    </section>
+  </section>
+
+  <section class="view path" id="v-path" hidden>
+    <div class="hd"><h1 id="pname"></h1><div class="lr" role="group" aria-label="Бік"><button data-side="0">Ліве</button><button data-side="1">Праве</button></div>
+      <select id="paxle" aria-label="Вісь"><option value="0">Тягач, вісь 1</option><option value="2">Тягач, вісь 2</option><option value="4">Причіп, вісь 1</option><option value="8">Причіп, вісь 3</option></select></div>
+    <ol class="chain" id="chain"></ol>
+    <div class="detail" id="detail"></div>
+  </section>
+
+  <section class="view edit" id="v-edit" hidden>
+    <h1>Прогнати цю ж поїздку інакше</h1>
+    <p class="big">Та сама дорога і ті самі поломки в ті самі хвилини. Змінюється лише те, що нижче.</p>
+    <div class="ctl">
+      <label class="sl"><span class="row"><span>Поріг «Увага», різниця на осі</span><span class="m" id="ewarnv"></span></span><input type="range" id="ewarn" min="8" max="35" value="18"></label>
+      <label class="sl"><span class="row"><span>Де стоїть датчик</span><span id="eposv"></span></span><input type="range" id="epos" min="0" max="100" value="45"></label>
+      <label class="sl"><span class="row"><span>Конденсатор підсилювача</span></span><select id="ecf"><option value="220">220 пФ, удвічі чутливіше</option><option value="470" selected>470 пФ, як на платі</option><option value="1000">1 нФ, удвічі грубіше</option></select></label>
+      <button class="go" id="ego">Прогнати</button>
+    </div>
+    <p class="verdict" id="everdict" role="status"></p>
+    <div class="legend" id="elegend"></div>
+    <div class="plot" id="eplot"></div>
+    <table id="etable"></table>
+  </section>
+</main>
+
+<aside class="dock">
+  <section>
+    <div class="row"><h2>Водій бачить</h2><button id="sound" class="link" aria-pressed="false">Звук вимкнено</button></div>
+    <canvas id="cab" class="cab" width="480" height="320" role="img" aria-label="Екран кабіни"></canvas>
+    <div class="knob">
+      <button data-knob="-1" aria-label="Ручка ліворуч"><svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button>
+      <button data-press="press" title="Тримай, щоб відкрити меню">Натиснути ручку</button>
+      <button data-knob="1" aria-label="Ручка праворуч"><svg viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></button>
+      <button data-press="button" title="Тримай для самоперевірки">Кнопка</button>
+    </div>
+  </section>
+  <section><h2 id="whyh"></h2><p id="whyp"></p><div id="whybar"></div></section>
+  <section><h2>Диспетчер отримав</h2><div id="disp"></div><a class="link" id="displink" target="_blank" rel="noopener">Відкрити диспетчерську</a></section>
+  <section class="br"><h2>Зламати решту</h2><div id="breaks"></div></section>
+</aside>
+
+<footer class="road">
+  <svg id="roadsvg" aria-hidden="true"></svg>
+  <div id="pins"></div>
+  <div class="tr">
+    <button id="pause" aria-label="Пауза"><svg viewBox="0 0 16 16"><path d="M3 2h4v12H3zM9 2h4v12H9z"/></svg></button>
+    <span class="clk m" id="clk">0:00</span>
+    <span class="sp" role="group" aria-label="Швидкість часу"><button data-speed="1">×1</button><button data-speed="10">×10</button><button data-speed="60">×60</button></span>
+    <span class="lag" id="lag"></span>
+    <span class="drv"><button id="drive"></button><button id="engine"></button></span>
+    <span class="add"><span>Попереду</span><button data-road="descent">Спуск</button><button data-road="cobble">Бруківка</button><button data-road="jam">Затор</button></span>
+  </div>
+</footer>
+<div class="dead" id="dead" hidden>Симулятор зупинився. Запусти <span class="m">run.sh</span> ще раз, сторінка підхопиться сама.</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
