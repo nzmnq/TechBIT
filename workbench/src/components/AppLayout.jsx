@@ -23,6 +23,9 @@ export default function AppLayout() {
     serialMeta,
     toggleSerialPort,
     disconnectAllSerial,
+    loggerMeta,
+    toggleLogger,
+    disconnectLogger,
     postCommand,
   } = useWorkbench();
 
@@ -34,11 +37,18 @@ export default function AppLayout() {
 
   const portState = !sseConnected
     ? 'warn'
-    : anySerialConnected || sourceMode === 'serial' || sourceMode === 'wifi' || sourceMode === 'ip_poll'
+    : anySerialConnected ||
+        loggerMeta.connected ||
+        sourceMode === 'serial' ||
+        sourceMode === 'logger' ||
+        sourceMode === 'wifi' ||
+        sourceMode === 'ip_poll'
       ? 'connected'
-      : sourceMode === 'simulator'
-        ? 'sim'
-        : 'none';
+      : loggerMeta.connecting
+        ? 'warn'
+        : sourceMode === 'simulator'
+          ? 'sim'
+          : 'none';
 
   const activeUsbLabel = serialMeta[1].connected
     ? serialMeta[1].label || 'USB'
@@ -46,21 +56,32 @@ export default function AppLayout() {
 
   const portLabel = !sseConnected
     ? 'Перепідключення…'
-    : anySerialConnected
-      ? `${activeUsbLabel}${usbCount > 1 ? ` (${usbCount})` : ''} · 115200`
-      : SOURCE_LABELS[sourceMode] || 'Порт не підключено';
+    : loggerMeta.connecting
+      ? 'Підключення до логера…'
+      : loggerMeta.connected
+        ? 'Логер · 127.0.0.1'
+        : anySerialConnected
+          ? `${activeUsbLabel}${usbCount > 1 ? ` (${usbCount})` : ''} · 115200`
+          : SOURCE_LABELS[sourceMode] || 'Порт не підключено';
 
   const isIncidents = pathname === '/incidents' || pathname === '/blackbox';
   const isTest = pathname === '/test' || pathname === '/dataset';
   const isSettings = pathname === '/settings' || pathname === '/cli';
 
   const handleDisconnect = async () => {
+    let disconnectedLogger = false;
+    if (loggerMeta.connected || loggerMeta.connecting) {
+      await disconnectLogger();
+      disconnectedLogger = true;
+    }
     if (anySerialConnected) {
       await disconnectAllSerial();
     } else if (sourceMode === 'simulator') {
       await postCommand({ action: 'simulator', enabled: false });
     } else if (sourceMode === 'ip_poll') {
       await postCommand({ action: 'ip_poll', url: null });
+    } else if (sourceMode === 'logger' && !disconnectedLogger) {
+      await postCommand({ action: 'logger_disconnect' });
     }
   };
 
@@ -111,17 +132,39 @@ export default function AppLayout() {
             <span className="port-text">{portLabel}</span>
           </span>
 
-          {anySerialConnected || sourceMode === 'simulator' || sourceMode === 'ip_poll' ? (
+          {anySerialConnected ||
+          loggerMeta.connected ||
+          loggerMeta.connecting ||
+          sourceMode === 'logger' ||
+          sourceMode === 'simulator' ||
+          sourceMode === 'ip_poll' ? (
             <button className="btn btn-sm" type="button" onClick={handleDisconnect}>
               <UnplugIcon />
-              <span>{sourceMode === 'simulator' && !anySerialConnected ? 'Стоп симулятор' : 'Відключити'}</span>
+              <span>
+                {sourceMode === 'simulator' && !anySerialConnected && !loggerMeta.connected
+                  ? 'Стоп симулятор'
+                  : 'Відключити'}
+              </span>
             </button>
-          ) : serialSupported ? (
-            <button className="btn btn-sm btn-primary" type="button" onClick={() => toggleSerialPort(1)}>
-              <PlugIcon />
-              <span>Підключити порт</span>
-            </button>
-          ) : null}
+          ) : (
+            <>
+              <button
+                className="btn btn-sm"
+                type="button"
+                title="Підключитися до drive_logger (ws://127.0.0.1:8765/ws) без конфлікту за USB-порт"
+                onClick={toggleLogger}
+              >
+                <PlugIcon />
+                <span>Логер</span>
+              </button>
+              {serialSupported && (
+                <button className="btn btn-sm btn-primary" type="button" onClick={() => toggleSerialPort(1)}>
+                  <PlugIcon />
+                  <span>Підключити порт</span>
+                </button>
+              )}
+            </>
+          )}
 
           <button
             className="btn btn-sm btn-quiet btn-icon"

@@ -527,6 +527,191 @@ async function runAll() {
     assert.strictEqual(eng.config.rigProfile, 'mvp_front');
   });
 
+  await test('12. Stage 2 health telemetry, Stage 3 logger source, paired single-sensor techbit_axle & techbit_main_v2', async () => {
+    const { server } = createServer({ disableTimers: true, persistDatasets: false });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+
+    try {
+      // 1) Paired single-sensor techbit_axle (C3_9FA080 on T1-L online, C3_9F6FE8 on T1-R offline)
+      //    with full DSP peak/crest/tonality/bandLow + distinct per-node rx/lost counters
+      let res = await fetch(`${base}/api/telemetry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'techbit_axle',
+          id: 'C3_9FA080',
+          slot: 1,
+          side: 'L',
+          online: true,
+          tL: 34.5,
+          tR: 34.5,
+          vL: 0.72,
+          vR: 0.72,
+          pkL: 3.6,
+          crL: 5.0,
+          tonL: 2.4,
+          lowL: 0.38,
+          fL: 190,
+          kL: 3.1,
+          hfL: 0.61,
+          rx: 320,
+          lost: 1,
+          _source: 'logger',
+        }),
+      });
+      assert.strictEqual(res.status, 200);
+
+      res = await fetch(`${base}/api/telemetry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'techbit_axle',
+          id: 'C3_9F6FE8',
+          slot: 1,
+          side: 'R',
+          online: false,
+          tL: 35.0,
+          vL: 0.99,
+          rx: 10,
+          lost: 4,
+          _source: 'logger',
+        }),
+      });
+      assert.strictEqual(res.status, 200);
+
+      // 2) Subsequent techbit_s3_master WITH populated nodes[] (mirroring L onto R like real s3_master)
+      //    MUST NOT resurrect offline T1-R or overwrite real peak/crest from techbit_axle!
+      res = await fetch(`${base}/api/telemetry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'techbit_s3_master',
+          n: 1,
+          boot: 22,
+          deviceId: 'S3_5BCA80',
+          fw: '2.4.0-mvp',
+          vehicleClass: 'crossover',
+          tractorId: 'SANTA_FE_MVP',
+          sdMounted: true,
+          sdEvents: 4,
+          canRx: 640,
+          nodes: [
+            { id: 'C3_9FA080', slot: 1, online: true, trailer: false, tL: 34.5, tR: 34.5, vL: 0.72, vR: 0.72 },
+            { id: 'C3_9F6FE8', slot: 1, online: false, trailer: false, tL: 35.0, tR: 35.0, vL: 0.99, vR: 0.99 },
+          ],
+          health: {
+            can: { rx: 640, dropped: 1, busOff: 0, rxMissed: 2, rxOverrun: 0 },
+            maxLoopMs: 14,
+            freeHeap: 215040,
+            sd: 'OK',
+            nodes: { C3_9FA080: { rx: 320, lost: 1, resync: 1, offlineSec: 3 } },
+          },
+          _source: 'logger',
+        }),
+      });
+      assert.strictEqual(res.status, 200);
+
+      // 3) techbit_time accepted cleanly (HTTP 200)
+      res = await fetch(`${base}/api/telemetry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'techbit_time', utc: 1796565600, iso: '2026-12-06T12:00:00Z', _source: 'logger' }),
+      });
+      assert.strictEqual(res.status, 200);
+
+      let st = await (await fetch(`${base}/api/state`)).json();
+      assert.strictEqual(st.source.mode, 'logger');
+      assert.strictEqual(st.s3Master.timeSet, true);
+      assert.strictEqual(st.s3Master.health.can.dropped, 1);
+      assert.strictEqual(st.s3Master.health.can.rxMissed, 2);
+      assert.strictEqual(st.s3Master.health.maxLoopMs, 14);
+      assert.strictEqual(st.s3Master.health.freeHeap, 215040);
+      assert.strictEqual(st.s3Master.health.sd, 'OK');
+      assert.strictEqual(st.s3Master.health.nodes.C3_9FA080.offlineSec, 3);
+      // Paired single-sensor integrity: T1-L online with real crest/peak, T1-R stays offline, counters aggregated (not clobbered!)
+      assert.strictEqual(st.axles[0].left.online, true);
+      assert.strictEqual(st.axles[0].right.online, false);
+      assert.strictEqual(st.axles[0].left.peakMmS, 3.6);
+      assert.strictEqual(st.axles[0].left.crest, 5.0);
+      assert.strictEqual(st.axles[0].left.tonality, 2.4);
+      assert.strictEqual(st.axles[0].left.bandLow, 0.38);
+      assert.strictEqual(st.axles[0].left.nodeId, 'C3_9FA080');
+      assert.strictEqual(st.axles[0].right.nodeId, 'C3_9F6FE8');
+      assert.strictEqual(st.axles[0].rxCount, 330);
+      assert.strictEqual(st.axles[0].lostCount, 5);
+
+      // 4) Unrecognized packet (e.g. ANOMALY_BURST JSON) returns 400 WITHOUT discarding queued ESP commands
+      await fetch(`${base}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'raw', cmd: 'status' }),
+      });
+      const badResp = await fetch(`${base}/api/telemetry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ packet_type: 'ANOMALY_BURST', severity: 'YELLOW', _source: 'logger' }),
+      });
+      assert.strictEqual(badResp.status, 400);
+      assert.deepStrictEqual((await badResp.json()).commands, []);
+
+      // Next valid packet still receives the queued 'status' command!
+      const okAck = await (await fetch(`${base}/api/telemetry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'techbit_time', utc: 1796565601, _source: 'logger' }),
+      })).json();
+      assert.ok(okAck.commands.includes('status'));
+
+      // 5) skipQueue prevents duplicate command queueing when client already sent directly
+      await fetch(`${base}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'config', config: { logMode: 'features' }, skipQueue: true }),
+      });
+      const afterSkip = await (await fetch(`${base}/api/telemetry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'techbit_time', utc: 1796565602, _source: 'logger' }),
+      })).json();
+      assert.deepStrictEqual(afterSkip.commands, []);
+
+      // 6) techbit_main_v2 ingests 4 wheels + sd flag cleanly
+      res = await fetch(`${base}/api/telemetry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'techbit_main_v2',
+          deviceId: 'M2_112233',
+          fw: '2.4.0-mvp',
+          role: 'trailer',
+          asset: 'TL_042',
+          sd: true,
+          axles: [
+            { slot: 3, tL: 42.0, tR: 43.0, vL: 1.1, vR: 1.2, kL: 3.0, kR: 3.1, hfL: 0.25, hfR: 0.26 },
+          ],
+          _source: 'logger',
+        }),
+      });
+      assert.strictEqual(res.status, 200);
+      st = await (await fetch(`${base}/api/state`)).json();
+      assert.strictEqual(st.axles[2].left.online, true);
+      assert.strictEqual(st.axles[2].right.online, true);
+      assert.strictEqual(st.s3Master.sdMounted, true);
+
+      // 7) logger_disconnect returns source.mode to waiting
+      await fetch(`${base}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'logger_disconnect' }),
+      });
+      st = await (await fetch(`${base}/api/state`)).json();
+      assert.strictEqual(st.source.mode, 'waiting');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
   console.log(`\nSummary: ${passed} passed, ${process.exitCode ? 'FAILURES PRESENT' : '0 failed'}\n`);
 }
 

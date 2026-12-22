@@ -875,16 +875,15 @@ function createServer(options = {}) {
 
   function ingestTelemetryObject(obj, sourceKind, senderLabel = null, slotOverride = null) {
     const now = Date.now();
-    if (sourceKind !== 'simulator' && sourceMeta.mode === 'simulator') {
-      sourceMeta.mode = sourceKind;
-      sourceMeta.simStartedAt = null;
-      addLog('SYSTEM', `Живий пакет (${sourceKind}) автоматично вимкнув симулятор.`);
-    } else if (sourceKind !== 'simulator' || sourceMeta.mode === 'simulator') {
-      sourceMeta.mode = sourceKind;
-    }
-
     const ok = engine.ingestPacket(obj, now, slotOverride);
     if (ok) {
+      if (sourceKind !== 'simulator' && sourceMeta.mode === 'simulator') {
+        sourceMeta.mode = sourceKind;
+        sourceMeta.simStartedAt = null;
+        addLog('SYSTEM', `Живий пакет (${sourceKind}) автоматично вимкнув симулятор.`);
+      } else if (sourceKind !== 'simulator' || sourceMeta.mode === 'simulator') {
+        sourceMeta.mode = sourceKind;
+      }
       sourceMeta.lastPacketAt = now;
       sourceMeta.packetCount += 1;
       sourceMeta.packetsWindow += 1;
@@ -1124,16 +1123,23 @@ function createServer(options = {}) {
     if (req.method === 'POST' && pathname === '/api/telemetry') {
       try {
         const body = await readJsonBody(req);
-        const source = body._source === 'serial' ? 'serial' : 'wifi';
+        const source =
+          body._source === 'serial'
+            ? 'serial'
+            : body._source === 'logger'
+              ? 'logger'
+              : 'wifi';
         const slotOverride = body._slotOverride || null;
         const ok = ingestTelemetryObject(body, source, req.socket.remoteAddress, slotOverride);
         const now = Date.now();
-        engine.update(now);
-        captureDatasetFrame(now);
-        broadcastState(boundPort);
+        if (ok) {
+          engine.update(now);
+          captureDatasetFrame(now);
+          broadcastState(boundPort);
+        }
         return sendJson(res, ok ? 200 : 400, {
           ok,
-          commands: popEspCommands(),
+          commands: ok ? popEspCommands() : [],
         });
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: err.message });
@@ -1168,20 +1174,27 @@ function createServer(options = {}) {
           const prevTractor = engine.tractorId;
           const prevTrailer = engine.trailerId;
           engine.updateConfig(body.config);
+          let loggedSpecific = false;
           if (body.config.vehicleClass && body.config.vehicleClass !== prevVeh) {
-            queueEspCommand(`vehicle ${engine.config.vehicleClass}`);
+            if (!body.skipQueue) queueEspCommand(`vehicle ${engine.config.vehicleClass}`);
             addLog('ML', `Клас авто -> ${engine.config.vehicleClass === 'crossover' ? 'Кросовер (Hyundai Santa Fe)' : 'Фура 40 т'}`);
-          } else if (body.config.logMode && body.config.logMode !== prevLogMode) {
-            queueEspCommand(logModeToEspCommand(engine.config.logMode));
+            loggedSpecific = true;
+          }
+          if (body.config.logMode && body.config.logMode !== prevLogMode) {
+            if (!body.skipQueue) queueEspCommand(logModeToEspCommand(engine.config.logMode));
             addLog('LOGMODE', `Режим логів -> ${logModeLabelUk(engine.config.logMode)}`);
-          } else if (body.config.rigProfile && body.config.rigProfile !== prevProfile) {
+            loggedSpecific = true;
+          }
+          if (body.config.rigProfile && body.config.rigProfile !== prevProfile) {
             engine.resetAlerts();
             addLog('PROFILE', `Профіль стенду: ${engine.getProfileMeta().shortLabel}`);
-          } else {
+            loggedSpecific = true;
+          }
+          if (!loggedSpecific) {
             addLog('CFG', `Оновлено конфігурацію v${engine.config.configVersion}`);
           }
-          if (engine.tractorId !== prevTractor) queueEspCommand(`tractor ${engine.tractorId}`);
-          if (engine.trailerId !== prevTrailer) queueEspCommand(`trailer ${engine.trailerId}`);
+          if (!body.skipQueue && engine.tractorId !== prevTractor) queueEspCommand(`tractor ${engine.tractorId}`);
+          if (!body.skipQueue && engine.trailerId !== prevTrailer) queueEspCommand(`trailer ${engine.trailerId}`);
         } else if (action === 'assign_node' && body.nodeId && body.slot) {
           const slotNum = Number(body.slot);
           if (engine.assignSlot(body.nodeId, slotNum)) {
@@ -1222,6 +1235,11 @@ function createServer(options = {}) {
           } else {
             sourceMeta.espPollUrl = null;
             sourceMeta.mode = 'waiting';
+          }
+        } else if (action === 'logger_disconnect') {
+          if (sourceMeta.mode === 'logger') {
+            sourceMeta.mode = 'waiting';
+            addLog('LOGGER', 'Відключено від локального логера (127.0.0.1).');
           }
         } else if (action === 'raw' && body.cmd) {
           queueEspCommand(body.cmd);
