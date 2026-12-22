@@ -30,9 +30,9 @@ size_t simProbe(char* out, size_t cap) {
           static_cast<unsigned>(g_activeAlarmId), static_cast<unsigned>(g_cabAckAlarmId), static_cast<int>(ind.driverSeverity),
           ind.wheelCode, static_cast<int>(ind.detectedSeverity), static_cast<unsigned>(g_winCount), c.silentPilotMode);
     j.add("\"cfg\":{\"dtWarn\":%.1f,\"dtCrit\":%.1f,\"tWarn\":%.1f,\"tCrit\":%.1f,\"vWarn\":%.2f,\"vCrit\":%.2f,\"ratio\":%.2f,"
-          "\"kurt\":%.2f,\"hf\":%.2f,\"zWarn\":%.1f,\"zCrit\":%.1f,\"yMs\":%u,\"blMin\":%u},\"axles\":[",
+          "\"kurt\":%.2f,\"hf\":%.2f,\"zWarn\":%.1f,\"zCrit\":%.1f,\"brgRatio\":%.2f,\"yMs\":%u,\"blMin\":%u},\"axles\":[",
           c.axleTempDeltaWarnC, c.axleTempDeltaCritC, c.tempWarnC, c.tempCritC, c.vibWarnRmsMmS, c.vibCritRmsMmS, c.vibDeltaRatioWarn,
-          c.kurtosisWarn, c.hfEnergyWarn, c.zScoreWarn, c.zScoreCrit, static_cast<unsigned>(c.yellowConfirmMs),
+          c.kurtosisWarn, c.hfEnergyWarn, c.zScoreWarn, c.zScoreCrit, kVibRatioBearingMin, static_cast<unsigned>(c.yellowConfirmMs),
           static_cast<unsigned>(c.baselineMinSamples));
     bool first = true;
     for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {

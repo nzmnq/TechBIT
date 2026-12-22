@@ -22,12 +22,16 @@
 
   <section class="view" id="v-road">
     <div class="rig" id="rig">
-      <img src="rig.webp" alt="Прозора фура з причепом, видно колеса, модулі й кабіну">
-      <svg viewBox="0 0 1600 900" aria-hidden="true" id="over"></svg>
+      <canvas id="truck" tabindex="0" role="img" aria-label="Фура з причепом. Стрілки повертають її, плюс і мінус наближають"></canvas>
+      <svg aria-hidden="true" id="over"></svg>
+      <div id="tags" role="group" aria-label="Колеса"></div>
+      <p class="turn" id="turn" hidden>Тягни, щоб крутити. Коліщатко наближає.</p>
+      <p class="turn" id="no3d" hidden>Цей браузер не малює 3D: увімкни WebGL. Колеса можна вибрати й тут.</p>
     </div>
     <section class="insp" id="insp" aria-label="Вибране колесо">
       <div class="hd"><h1 id="wname"></h1><div class="lr" role="group" aria-label="Бік"><button data-side="0">Ліве</button><button data-side="1">Праве</button></div></div>
       <p class="big" id="wtemp"></p>
+      <div class="vib" id="vib"><div class="row"><span>Вібрація</span><span id="vibv"></span></div><canvas id="wave" role="img" aria-label="Сигнал датчика стуку"></canvas><small id="wavev"></small></div>
       <div class="seg" id="fault" role="group" aria-label="Що зламати">
         <button data-f="ok">Справне</button><button data-f="stuck">Клин</button><button data-f="bearing">Підшипник</button><button data-f="cut">Обрив</button>
       </div>
@@ -62,13 +66,14 @@
 <aside class="dock">
   <section>
     <div class="row"><h2>Водій бачить</h2><button id="sound" class="link" aria-pressed="false">Звук вимкнено</button></div>
-    <canvas id="cab" class="cab" width="480" height="320" role="img" aria-label="Екран кабіни"></canvas>
-    <div class="knob">
-      <button data-knob="-1" aria-label="Ручка ліворуч"><svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button>
-      <button data-press="press" title="Тримай, щоб відкрити меню">Натиснути ручку</button>
-      <button data-knob="1" aria-label="Ручка праворуч"><svg viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></button>
-      <button data-press="button" title="Тримай для самоперевірки">Кнопка</button>
+    <div class="cab"><canvas id="cab" width="480" height="320" role="img" aria-label="Екран кабіни"></canvas><div id="dim"></div></div>
+    <div class="ctrl">
+      <button data-knob="-1" aria-label="Ручка на клац ліворуч"><svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button>
+      <button id="dial" aria-label="Ручка: натиснути, стрілки крутять"><svg viewBox="0 0 64 64"><circle class="rim" cx="32" cy="32" r="29"/><circle class="arc" cx="32" cy="32" r="29" pathLength="100"/><circle class="cap" cx="32" cy="32" r="23"/><path id="mark" d="M32 12v8"/></svg></button>
+      <button data-knob="1" aria-label="Ручка на клац праворуч"><svg viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></button>
+      <button id="side"><span>Кнопка</span></button>
     </div>
+    <p id="tip" role="status"></p>
   </section>
   <section><h2 id="whyh"></h2><p id="whyp"></p><div id="whybar"></div></section>
   <section><h2>Диспетчер отримав</h2><div id="disp"></div><a class="link" id="displink" target="_blank" rel="noopener">Відкрити диспетчерську</a></section>
@@ -82,8 +87,8 @@
     <button id="pause" aria-label="Пауза"><svg viewBox="0 0 16 16"><path d="M3 2h4v12H3zM9 2h4v12H9z"/></svg></button>
     <span class="clk m" id="clk">0:00</span>
     <span class="sp" role="group" aria-label="Швидкість часу"><button data-speed="1">×1</button><button data-speed="10">×10</button><button data-speed="60">×60</button></span>
-    <span class="lag" id="lag"></span>
     <span class="drv"><button id="drive"></button><button id="engine"></button></span>
+    <span class="lag" id="lag"></span>
     <span class="add"><span>Попереду</span><button data-road="descent">Спуск</button><button data-road="cobble">Бруківка</button><button data-road="jam">Затор</button></span>
   </div>
 </footer>

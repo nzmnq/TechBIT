@@ -93,7 +93,8 @@ private:
     struct Afe { float x1 = 0, y1 = 0; } afe_[4];
     std::vector<float> gBuf_[4], mvBuf_[4]; // current synthesised block, 32 kHz
     uint64_t synthBlock_ = ~0ULL;
-    int scopeFill_[2] = {0, 0};
+    int scopeFill_[2] = {0, 0}; // frames of the window the firmware is reading now
+    WheelScope filling_[4];
 };
 
 struct HttpReply { int status = 0; std::string body; };
@@ -160,10 +161,13 @@ public:
 
     void knob(int clicks);
     void press(int pin, uint32_t ms); // 40 = knob, 41 = side button
+    void hold(int pin, bool down);    // a finger on it for as long as the person likes
+    bool touched() const { return held_[0] || held_[1]; }
     void pressKnob(uint32_t ms) { press(40, ms); }
     void pressButton(uint32_t ms) { press(41, ms); }
 
     void onBoot() override;
+    void onPowerOff() override;
     int gpioRead(int pin) override;
     void gpioWrite(int pin, int v) override;
     uint32_t adcMilliVolts(int pin) override;
@@ -176,6 +180,8 @@ public:
 private:
     int enc_ = 3; // A<<1 | B, contacts open at rest
     int down_[64] = {};
+    bool held_[2] = {}; // knob, side button
+    uint64_t heldAt_[2] = {};
     uint8_t cmd_ = 0;
     std::vector<uint8_t> args_;
     int x0_ = 0, x1_ = 0, y0_ = 0, y1_ = 0, cx_ = 0, cy_ = 0, half_ = -1;

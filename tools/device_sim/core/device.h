@@ -41,6 +41,7 @@ public:
 
     // Hardware seen by the firmware; boards override what they have
     virtual void onBoot() {}
+    virtual void onPowerOff() {}
     virtual void gpioWrite(int, int) {}
     virtual int gpioRead(int) { return 1; }
     virtual uint32_t adcMilliVolts(int) { return 0; }

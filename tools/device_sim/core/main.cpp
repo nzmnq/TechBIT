@@ -434,7 +434,7 @@ std::string World::state() {
              fmt(",\"boots\":%d,\"zero\":%.3f,\"win\":%llu,\"fw\":", m->boots, m->samples ? static_cast<double>(m->zeroSamples) / static_cast<double>(m->samples) : 0.0,
                  static_cast<unsigned long long>(m->windows)) + m->probe() + "},";
     o += "\"cab\":{\"on\":" + std::string(cab->running() ? "1" : "0") + ",\"vbus\":" + num(cab->vbus()) + ",\"plugged\":" + (cab->plugged ? "1" : "0") +
-         ",\"ohm\":" + num(cab->cableOhm, 3) + ",\"bl\":" + num(cab->backlight) + fmt(",\"buz\":%d,\"buzUs\":%llu,\"mdm\":%d,\"reg\":%d,\"fix\":%d,\"posts\":%llu,\"fails\":%llu,\"fw\":",
+         ",\"ohm\":" + num(cab->cableOhm, 3) + ",\"bl\":" + num(cab->displayOn ? cab->backlight : 0.0f) + fmt(",\"buz\":%d,\"buzUs\":%llu,\"mdm\":%d,\"reg\":%d,\"fix\":%d,\"posts\":%llu,\"fails\":%llu,\"fw\":",
          cab->buzzer, static_cast<unsigned long long>(cab->buzzerOnUs), cab->modem.powered(), cab->modem.registered(), cab->modem.fix(),
          static_cast<unsigned long long>(cab->modem.posts), static_cast<unsigned long long>(cab->modem.failures)) + cab->probe() + "}}";
 
@@ -554,6 +554,7 @@ bool World::command(const std::string& line) {
         else if (b == "knob") cab->knob(static_cast<int>(f));
         else if (b == "press") cab->pressKnob(static_cast<uint32_t>(f));
         else if (b == "button") cab->pressButton(static_cast<uint32_t>(f));
+        else if ((b == "hold" || b == "release") && (c == "knob" || c == "button")) cab->hold(c == "knob" ? 40 : 41, b == "hold");
         else return false;
     } else if (a == "cli") {
         for (Device* d : devices())
@@ -640,14 +641,18 @@ int main(int argc, char** argv) {
     ::fcntl(0, F_SETFL, ::fcntl(0, F_GETFL) | O_NONBLOCK);
     using Clock = std::chrono::steady_clock;
     double speed = 1, reached = 0;
-    bool paused = false;
+    bool paused = false, slowed = false;
     std::string in;
     auto last = Clock::now(), nextOut = last;
     double target = w.t(), simAtOut = 0;
     uint32_t screenSeq = ~0U;
+    // Nobody can work a screen that lives ten times faster than their hand. While someone turns the knob or
+    // holds a button, time runs as in life, even in a pause; a few seconds later everything goes on as before.
+    auto handsUntil = last, nextScreen = last;
     for (;;) {
         pollfd pfd{0, POLLIN, 0};
-        ::poll(&pfd, 1, paused ? 50 : 5);
+        const bool hands = w.cab->touched() || Clock::now() < handsUntil;
+        ::poll(&pfd, 1, paused && !hands ? 50 : 5);
         char b[4096];
         for (ssize_t n; (n = ::read(0, b, sizeof(b))) >= 0;) {
             if (n == 0) std::_Exit(0); // the server went away
@@ -656,20 +661,32 @@ int main(int argc, char** argv) {
         for (size_t nl; (nl = in.find('\n')) != std::string::npos;) {
             const std::string line = in.substr(0, nl);
             in.erase(0, nl + 1);
-            if (line.rfind("speed ", 0) == 0) speed = std::clamp(std::atof(line.c_str() + 6), 0.1, 200.0);
-            else if (line.rfind("pause ", 0) == 0) paused = line[6] == '1';
-            else if (w.command(line)) w.event("user", "cmd", line);
-            else w.event("user", "error", line);
+            if (line.rfind("speed ", 0) == 0) { speed = std::clamp(std::atof(line.c_str() + 6), 0.1, 200.0); handsUntil = Clock::now(); }
+            else if (line.rfind("pause ", 0) == 0) { paused = line[6] == '1'; handsUntil = Clock::now(); }
+            else if (w.command(line)) {
+                w.event("user", "cmd", line);
+                for (const char* k : {"cab knob", "cab press", "cab button", "cab hold", "cab release"})
+                    if (line.rfind(k, 0) == 0) handsUntil = Clock::now() + std::chrono::seconds(8);
+            } else w.event("user", "error", line);
         }
         const auto now = Clock::now();
         const double dt = std::min(0.2, std::chrono::duration<double>(now - last).count());
         last = now;
-        if (!paused) {
-            target += dt * speed;
+        const bool slow = (hands || w.cab->touched() || now < handsUntil) && (paused || speed > 1);
+        const double pace = slow ? 1 : speed;
+        if (slow != slowed) { target = w.t(); slowed = slow; }
+        if (!paused || slow) {
+            target += dt * pace;
             const auto budget = now + std::chrono::milliseconds(60);
             while (w.t() < target && Clock::now() < budget)
                 w.sched.runUntil(w.sched.global() + std::min<uint64_t>(20000, static_cast<uint64_t>((target - w.t()) * 1e6) + 1));
-            target = std::min(target, w.t() + 0.05 * speed); // the computer is slower than asked: do not pile up debt
+            target = std::min(target, w.t() + 0.05 * pace); // the computer is slower than asked: do not pile up debt
+        }
+        if (now >= nextScreen && w.cab->frameSeq != screenSeq) { // up to 25 pictures a second, or the knob feels sticky
+            nextScreen = now + std::chrono::milliseconds(40);
+            screenSeq = w.cab->frameSeq;
+            emit('S', w.cab->fb.data(), w.cab->fb.size() * 2);
+            std::fflush(stdout);
         }
         if (now >= nextOut) {
             nextOut = now + std::chrono::milliseconds(100);
@@ -678,12 +695,8 @@ int main(int argc, char** argv) {
             if (w.roadChanged) { emit('R', w.roadJson()); w.roadChanged = false; }
             std::string s = w.state();
             s.back() = ',';
-            s += fmt("\"speed\":%.1f,\"reached\":%.1f,\"paused\":%d}", speed, reached, paused);
+            s += fmt("\"speed\":%.1f,\"reached\":%.1f,\"paused\":%d,\"slow\":%d}", speed, reached, paused, slow);
             emit('J', s);
-            if (w.cab->frameSeq != screenSeq) {
-                screenSeq = w.cab->frameSeq;
-                emit('S', w.cab->fb.data(), w.cab->fb.size() * 2);
-            }
             std::fflush(stdout);
         }
     }

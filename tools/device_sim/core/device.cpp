@@ -210,6 +210,7 @@ void Device::powerOff() {
     open_.clear();
     dlclose(handle_);
     handle_ = nullptr;
+    onPowerOff();
 }
 
 std::string Device::probe() {
