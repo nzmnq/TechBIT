@@ -80,10 +80,10 @@ void RuleEngine::resetBaselines() {
 }
 
 void RuleEngine::setAssetIds(const char* tractorId, const char* trailerId) {
-    if (tractorId && tractorId[0] != '\0') {
+    if (tractorId && tractorId != tractorId_ && tractorId[0] != '\0') {
         std::snprintf(tractorId_, sizeof(tractorId_), "%s", tractorId);
     }
-    if (trailerId) {
+    if (trailerId && trailerId != trailerId_) {
         std::snprintf(trailerId_, sizeof(trailerId_), "%s", trailerId);
     }
 }
@@ -112,6 +112,89 @@ bool RuleEngine::assignNodeSlot(uint32_t nodeId, WheelSlot slot, WheelSide side)
     if (idx < 0) return false;
     nodes_[idx].slot = slot;
     nodes_[idx].side = (slot == SLOT_UNASSIGNED) ? SIDE_BOTH : side;
+    return true;
+}
+
+bool RuleEngine::mapNodeSlotExclusive(uint32_t nodeId, WheelSlot slot, WheelSide side) {
+    if (nodeId == 0U) return false;
+    // Verify the node already exists or a free table entry is available BEFORE evicting occupants
+    bool canFit = false;
+    for (int i = 0; i < kMaxTrackedNodes; ++i) {
+        if (!nodes_[i].used || nodes_[i].telemetry.nodeId == nodeId) {
+            canFit = true;
+            break;
+        }
+    }
+    if (!canFit) return false;
+
+    if (slot != SLOT_UNASSIGNED) {
+        for (int i = 0; i < kMaxTrackedNodes; ++i) {
+            if (!nodes_[i].used || nodes_[i].telemetry.nodeId == nodeId || nodes_[i].slot != slot) {
+                continue;
+            }
+            if (side == SIDE_BOTH || nodes_[i].side == SIDE_BOTH || nodes_[i].side == side) {
+                nodes_[i].slot = SLOT_UNASSIGNED;
+                nodes_[i].side = SIDE_BOTH;
+            }
+        }
+    }
+    return assignNodeSlot(nodeId, slot, side);
+}
+
+bool parseBleMapCommand(const char* cmd, uint32_t& nodeIdOut, WheelSlot& slotOut, WheelSide& sideOut) {
+    nodeIdOut = 0U;
+    slotOut   = SLOT_UNASSIGNED;
+    sideOut   = SIDE_BOTH;
+    if (!cmd || std::strncmp(cmd, "MAP:", 4) != 0) return false;
+
+    const char* p = cmd + 4;
+    if (std::strncmp(p, "C3_", 3) == 0 || std::strncmp(p, "c3_", 3) == 0) {
+        p += 3;
+    }
+
+    uint32_t nid = 0U;
+    int hexDigits = 0;
+    while (*p != '\0' && *p != '=') {
+        uint32_t v = 0U;
+        if (*p >= '0' && *p <= '9') v = static_cast<uint32_t>(*p - '0');
+        else if (*p >= 'a' && *p <= 'f') v = static_cast<uint32_t>(*p - 'a' + 10);
+        else if (*p >= 'A' && *p <= 'F') v = static_cast<uint32_t>(*p - 'A' + 10);
+        else return false;
+        if (++hexDigits > 6) return false;
+        nid = (nid << 4) | v;
+        ++p;
+    }
+    if (hexDigits == 0 || nid == 0U || *p != '=') return false;
+    ++p;
+
+    if (*p < '1' || *p > '5') return false;
+    const WheelSlot slot = static_cast<WheelSlot>(*p - '0');
+    ++p;
+
+    while (*p == ':' || *p == ' ' || *p == '\t') ++p;
+
+    WheelSide side = SIDE_BOTH;
+    if (*p != '\0' && *p != '\r' && *p != '\n') {
+        if (*p == 'L' || *p == 'l') {
+            side = SIDE_LEFT;
+            ++p;
+        } else if (*p == 'R' || *p == 'r') {
+            side = SIDE_RIGHT;
+            ++p;
+        } else if (*p == 'B' || *p == 'b') {
+            side = SIDE_BOTH;
+            ++p;
+        } else {
+            return false;
+        }
+    }
+
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    if (*p != '\0') return false;
+
+    nodeIdOut = nid;
+    slotOut   = slot;
+    sideOut   = side;
     return true;
 }
 
@@ -166,27 +249,8 @@ void RuleEngine::onAxleTelemetry(const can2::AxleTelemetry& t, bool fromTrailer,
     n.fromTrailer = fromTrailer;
     n.online      = true;
     n.lastRxMs    = nowMs;
-
-    if (n.slot == SLOT_UNASSIGNED) {
-        if (!fromTrailer) {
-            // First tractor slot nobody else holds. The old "table index 0 -> T1" rule handed out a
-            // second T1 as soon as another node already had T1 from a saved or manual mapping.
-            bool a1Taken = false;
-            for (int i = 0; i < kMaxTrackedNodes; ++i) {
-                if (i != idx && nodes_[i].used && nodes_[i].slot == SLOT_TRACTOR_A1) {
-                    a1Taken = true;
-                    break;
-                }
-            }
-            n.slot = a1Taken ? SLOT_TRACTOR_A2 : SLOT_TRACTOR_A1;
-        } else {
-            uint8_t trailerIdx = 0;
-            for (int i = 0; i < idx; ++i) {
-                if (nodes_[i].used && nodes_[i].fromTrailer) ++trailerIdx;
-            }
-            n.slot = static_cast<WheelSlot>(SLOT_TRAILER_A1 + std::min<uint8_t>(trailerIdx, 2U));
-        }
-    }
+    // Unmapped nodes stay SLOT_UNASSIGNED ("UNMAPPED") until explicitly bound via `map`,
+    // Bluetooth `MAP:`, NVS restore, or `assignModuleAxleSlots()` on main_module_v2.
 }
 
 void RuleEngine::onNodeHeartbeat(const can2::NodeHeartbeat& hb, bool fromTrailer, uint32_t nowMs) {

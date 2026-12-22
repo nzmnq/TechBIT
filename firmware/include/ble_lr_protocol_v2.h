@@ -426,6 +426,93 @@ inline bool openModulePacketV3(const uint8_t* wire,
         reinterpret_cast<uint8_t*>(&bodyOut));
 }
 
+// Helper for cab_unit_v2 (round GC9A01 TFT): populates two TrackedAxleNode structs
+// directly from an authenticated Protocol v3 ModulePayloadV3 (zero local alarm recomputation).
+inline void populateTrackedAxlesFromBleV3(uint32_t moduleId24,
+                                          uint32_t seq,
+                                          const ModulePayloadV3& pkt,
+                                          uint32_t nowMs,
+                                          rules::TrackedAxleNode& axle1Out,
+                                          rules::TrackedAxleNode& axle2Out) {
+    const bool isTrailer = (pkt.role == ROLE_TRAILER);
+    auto axleNumToSlot = [isTrailer](uint8_t axNum) -> rules::WheelSlot {
+        if (!isTrailer) {
+            return (axNum == 2U) ? rules::SLOT_TRACTOR_A2 : rules::SLOT_TRACTOR_A1;
+        }
+        if (axNum == 2U) return rules::SLOT_TRAILER_A2;
+        if (axNum == 3U) return rules::SLOT_TRAILER_A3;
+        return rules::SLOT_TRAILER_A1;
+    };
+
+    const bool anyExplicitRed =
+        ((pkt.wheels[0].wheelFlags | pkt.wheels[1].wheelFlags |
+          pkt.wheels[2].wheelFlags | pkt.wheels[3].wheelFlags) & WHL_FLAG_ALARM_RED) != 0U;
+
+    auto fillOne = [&](rules::TrackedAxleNode& nd,
+                       rules::WheelSlot slot,
+                       const WheelCompactV2& wl,
+                       const WheelCompactV2& wr,
+                       uint32_t idOffset) {
+        nd = rules::TrackedAxleNode{};
+        nd.used        = true;
+        nd.online      = true;
+        nd.fromTrailer = isTrailer;
+        nd.lastRxMs    = nowMs;
+        nd.uptimeSec   = pkt.uptimeSec;
+        nd.slot        = slot;
+        nd.side        = rules::SIDE_BOTH;
+
+        can2::AxleTelemetry& t = nd.telemetry;
+        t.nodeId         = ((moduleId24 & 0xFFFFFFU) ^ idOffset);
+        t.tempLeftC      = static_cast<float>(wl.tempDeciC) * 0.1f;
+        t.tempRightC     = static_cast<float>(wr.tempDeciC) * 0.1f;
+        t.vibRmsLeft     = static_cast<float>(wl.vibRmsX100) * 0.01f;
+        t.vibRmsRight    = static_cast<float>(wr.vibRmsX100) * 0.01f;
+        t.domFreqLeftHz  = wl.domFreqHz;
+        t.domFreqRightHz = wr.domFreqHz;
+        t.kurtosisLeft   = static_cast<float>(wl.kurtX10) * 0.1f;
+        t.kurtosisRight  = static_cast<float>(wr.kurtX10) * 0.1f;
+        t.hfEnergyLeft   = static_cast<float>(wl.hfPct) * 0.01f;
+        t.hfEnergyRight  = static_cast<float>(wr.hfPct) * 0.01f;
+        t.seq            = static_cast<uint8_t>(seq & 0xFFU);
+
+        uint8_t flags = 0U;
+        if (wl.wheelFlags & WHL_FLAG_TEMP_OK)   flags |= can2::FLAG_LEFT_OK;
+        if (wr.wheelFlags & WHL_FLAG_TEMP_OK)   flags |= can2::FLAG_RIGHT_OK;
+        if (wl.wheelFlags & WHL_FLAG_TEMP_OPEN) flags |= can2::FLAG_LEFT_OPEN;
+        if (wr.wheelFlags & WHL_FLAG_TEMP_OPEN) flags |= can2::FLAG_RIGHT_OPEN;
+        if (wl.wheelFlags & WHL_FLAG_VIB_CLIP)  flags |= can2::FLAG_LEFT_CLIP;
+        if (wr.wheelFlags & WHL_FLAG_VIB_CLIP)  flags |= can2::FLAG_RIGHT_CLIP;
+        t.statusFlags = flags;
+
+        nd.baseLeft.moving  = (wl.wheelFlags & WHL_FLAG_MOVING) != 0U;
+        nd.baseRight.moving = (wr.wheelFlags & WHL_FLAG_MOVING) != 0U;
+        nd.baseLeft.silent  = (wl.wheelFlags & WHL_FLAG_SILENT) != 0U;
+        nd.baseRight.silent = (wr.wheelFlags & WHL_FLAG_SILENT) != 0U;
+        nd.baseLeft.ready   = (wl.wheelFlags & WHL_FLAG_BASE_READY) != 0U;
+        nd.baseRight.ready  = (wr.wheelFlags & WHL_FLAG_BASE_READY) != 0U;
+
+        const bool lHot = (wl.wheelFlags & WHL_FLAG_ALARM_HOT) != 0U;
+        const bool rHot = (wr.wheelFlags & WHL_FLAG_ALARM_HOT) != 0U;
+        const bool lRed = (wl.wheelFlags & WHL_FLAG_ALARM_RED) != 0U;
+        const bool rRed = (wr.wheelFlags & WHL_FLAG_ALARM_RED) != 0U;
+        const bool axleRed = (pkt.driverSeverity == rules::SEV_RED) &&
+                             (anyExplicitRed ? (lRed || rRed) : (lHot || rHot));
+        nd.redLatched     = axleRed;
+        nd.yellowLatched  = (lHot || rHot || lRed || rRed) && (pkt.driverSeverity >= rules::SEV_YELLOW);
+        nd.rightIsHotSide = axleRed ? (anyExplicitRed ? rRed : rHot) : rHot;
+        std::snprintf(nd.lastReason, sizeof(nd.lastReason), "%s", decodeReasonCode(pkt.reasonCode));
+    };
+
+    const uint8_t ax1Num = (pkt.axle1Num >= 1U && pkt.axle1Num <= 4U) ? pkt.axle1Num : 1U;
+    fillOne(axle1Out, axleNumToSlot(ax1Num), pkt.wheels[0], pkt.wheels[1], 0U);
+    if (pkt.axle2Num >= 1U && pkt.axle2Num <= 4U) {
+        fillOne(axle2Out, axleNumToSlot(pkt.axle2Num), pkt.wheels[2], pkt.wheels[3], 1U);
+    } else {
+        axle2Out = rules::TrackedAxleNode{};
+    }
+}
+
 // Wraps any wire payload (v2 or v3) into BLE Extended Advertising Manufacturer Specific Data (AD 0xFF).
 inline size_t buildExtAdvRaw(const uint8_t* wire, size_t wireLen, uint8_t* outBuf, size_t outCap) {
     if (!wire || !outBuf || wireLen == 0U) return 0U;

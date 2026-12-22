@@ -701,9 +701,11 @@ void CabUi::updateStatusBar(const cab::CabSnapshot& snap) {
     }
 
     // Problem icons visible ONLY when something is wrong (spec 8.1)
+    const bool gnssFresh = (snap.gnss.quality >= 1U) &&
+                           (snap.snapshotMs == 0U || cab::gnssIsRecent(snap.snapshotMs, snap.gnss.lastUpdateMs));
     setVisible(pillNoKey_, !snap.fleetKeySet && !snap.demoMode);
     setVisible(pillVbus_, snap.lowVbusWarn);
-    setVisible(pillGnss_, snap.gnss.quality == 0U);
+    setVisible(pillGnss_, !gnssFresh);
     setVisible(pillLte_, !snap.modem.registered && !snap.demoMode);
 
     auto styleDot = [&](lv_obj_t* dot, cab::ModuleLinkState link, uint32_t modId) {
@@ -947,7 +949,7 @@ void CabUi::updateRightPanel(const cab::CabSnapshot& snap) {
         const bool yUnitLost =
             (snap.alarmIsTrailer ? snap.trailer.link : snap.tractor.link) == cab::MOD_LINK_LOST;
         if (yUnitLost) {
-            lv_label_set_text(lblYellowReason_, "Немає зв'язку · Натисни ручку");
+            lv_label_set_text(lblYellowReason_, tr(STR_YELLOW_LOST_HINT));
         } else {
             lv_label_set_text(lblYellowReason_, trReason(snap.alarmReasonCode));
         }
@@ -956,7 +958,7 @@ void CabUi::updateRightPanel(const cab::CabSnapshot& snap) {
         if (snap.alarmTempValid) {
             std::snprintf(met, sizeof(met), "%.0f°C  ·  Δ %.0f°", snap.alarmTempC, snap.alarmDeltaC);
         } else {
-            std::snprintf(met, sizeof(met), "Датчик температури!");
+            std::snprintf(met, sizeof(met), "%s", tr(STR_TEMP_SENSOR_FAULT));
         }
         lv_label_set_text(lblYellowMetrics_, met);
     } else if (showPrompt) {
@@ -1029,7 +1031,9 @@ void CabUi::updateRightPanel(const cab::CabSnapshot& snap) {
         }
 
         char foot[64];
-        if (snap.gnss.quality >= 1U && snap.gnss.speedKmhX10 != blelr2::kSpeedUnknown) {
+        const bool gnssFresh = (snap.gnss.quality >= 1U) &&
+                               (snap.snapshotMs == 0U || cab::gnssIsRecent(snap.snapshotMs, snap.gnss.lastUpdateMs));
+        if (gnssFresh && snap.gnss.speedKmhX10 != blelr2::kSpeedUnknown) {
             std::snprintf(foot, sizeof(foot), "%.0f км/год · Ручка — колесо",
                           static_cast<double>(snap.gnss.speedKmhX10) * 0.1);
         } else {
@@ -1053,12 +1057,12 @@ void CabUi::updateRedScreen(const cab::CabSnapshot& snap, uint32_t nowMs) {
     char met[80];
     if (!snap.alarmTempValid) {
         std::snprintf(met, sizeof(met), "%s",
-                      alarmUnitLost ? "Датчик! · Немає зв'язку" : "Датчик температури!");
+                      tr(alarmUnitLost ? STR_TEMP_SENSOR_AND_LOST : STR_TEMP_SENSOR_FAULT));
     } else if (alarmUnitLost) {
-        std::snprintf(met, sizeof(met), "%.0f°C  ·  Δ +%.0f°C  ·  Немає зв'язку",
+        std::snprintf(met, sizeof(met), tr(STR_RED_METRICS_LOST_FMT),
                       snap.alarmTempC, snap.alarmDeltaC);
     } else {
-        std::snprintf(met, sizeof(met), "%.0f°C  ·  різниця +%.0f°C", snap.alarmTempC, snap.alarmDeltaC);
+        std::snprintf(met, sizeof(met), tr(STR_RED_METRICS_FMT), snap.alarmTempC, snap.alarmDeltaC);
     }
     lv_label_set_text(lblRedMetrics_, met);
 

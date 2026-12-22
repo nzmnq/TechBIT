@@ -46,6 +46,23 @@ inline RuleConfig makeDefaultRuleConfig(bool isMainModuleV2) {
     return cfg;
 }
 
+// Matches server ingest validation (`tools/cab_ingest/validator.py`: ^[A-Za-z0-9_.-]{0,16}$).
+// Rejects empty strings, over-length IDs, whitespace, quotes, JSON metacharacters, and non-ASCII.
+inline bool isValidAssetId(const char* s, size_t maxLen = 7U) {
+    if (!s || maxLen == 0U) return false;
+    size_t len = 0U;
+    for (; s[len] != '\0'; ++len) {
+        if (len >= maxLen) return false;
+        const unsigned char c = static_cast<unsigned char>(s[len]);
+        const bool ok = (c >= 'A' && c <= 'Z') ||
+                        (c >= 'a' && c <= 'z') ||
+                        (c >= '0' && c <= '9') ||
+                        (c == '_') || (c == '.') || (c == '-');
+        if (!ok) return false;
+    }
+    return len >= 1U;
+}
+
 namespace detail {
 
 inline bool extractFloatField(const char* json, const char* key, float& outVal) {

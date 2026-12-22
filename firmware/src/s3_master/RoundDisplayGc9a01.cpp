@@ -724,10 +724,13 @@ void RoundDisplayGc9a01::drawNodeCard(int16_t x,
         rightSrc = nullptr;
     }
 
+    const bool unmapped = (node.slot == rules::SLOT_UNASSIGNED);
     const char* slotStr = slotShortLabel(node.slot);
     const uint32_t id16 = node.telemetry.nodeId & 0xFFFFU;
     char hdrBuf[24];
-    if (partner != nullptr) {
+    if (unmapped) {
+        std::snprintf(hdrBuf, sizeof(hdrBuf), "UNMAP C3_%04X", static_cast<unsigned>(id16));
+    } else if (partner != nullptr) {
         std::snprintf(hdrBuf, sizeof(hdrBuf), "%s  L+R PAIR", slotStr);
     } else {
         const char* sideStr = (node.side == rules::SIDE_LEFT) ? "-L" : ((node.side == rules::SIDE_RIGHT) ? "-R" : "");
@@ -735,8 +738,8 @@ void RoundDisplayGc9a01::drawNodeCard(int16_t x,
     }
 
     // Header row inside card
-    fillCircle(x + 9, y + 9, 3, node.online ? kColGreen : kColRed);
-    drawText(x + 16, y + 6, hdrBuf, kColWhite, 1);
+    fillCircle(x + 9, y + 9, 3, !node.online ? kColRed : (unmapped ? kColAmber : kColGreen));
+    drawText(x + 16, y + 6, hdrBuf, unmapped ? kColAmber : kColWhite, 1);
 
     const char* linkTag = (pageBadge && pageBadge[0] != '\0')
                               ? pageBadge
@@ -1045,10 +1048,14 @@ void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& in
     } else if (ind.activeNodeCount > 0U && nodes != nullptr) {
         uint8_t activeIdx[12];
         uint8_t activeCnt = 0;
+        bool anyUnmapped   = false;
         bool anyWeakSensor = false;
         bool anyTempOpen   = false;
         for (uint8_t i = 0; i < maxNodes && activeCnt < 12U; ++i) {
             if (!nodes[i].used || !nodes[i].online) continue;
+            if (nodes[i].slot == rules::SLOT_UNASSIGNED) {
+                anyUnmapped = true;
+            }
             if (nodes[i].baseLeft.silent ||
                 (!rightChannelIsMirror(nodes[i]) && nodes[i].baseRight.silent)) {
                 anyWeakSensor = true;
@@ -1067,10 +1074,13 @@ void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& in
         const bool anyOffline = (ind.offlineNodeCount > 0U);
         const char* healthBanner = anyOffline
                                        ? "NO SIGNAL (NODE)"
-                                       : (anyWeakSensor
-                                              ? "CHECK WEAK PIEZO"
-                                              : (anyTempOpen ? "NO TEMP SENSOR" : "ALL WHEELS NORMAL"));
-        const uint16_t healthCol = (anyOffline || anyWeakSensor || anyTempOpen) ? kColAmber : kColMuted;
+                                       : (anyUnmapped
+                                              ? "UNMAPPED (RUN MAP)"
+                                              : (anyWeakSensor
+                                                     ? "CHECK WEAK PIEZO"
+                                                     : (anyTempOpen ? "NO TEMP SENSOR" : "ALL WHEELS NORMAL")));
+        const bool healthWarn    = (anyOffline || anyUnmapped || anyWeakSensor || anyTempOpen);
+        const uint16_t healthCol = healthWarn ? kColAmber : kColMuted;
 
         if (activeCnt == 1U) {
             drawNodeCard(38, 66, 164, 56, cfg, nodes[activeIdx[0]],
@@ -1100,7 +1110,7 @@ void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& in
                              findPairPartner(nodes, maxNodes, nodes[activeIdx[first + 1U]]), nullptr, nowMs);
             } else {
                 drawTextCentered(kCenterX, 142, healthBanner,
-                                 (anyOffline || anyWeakSensor || anyTempOpen) ? kColAmber : kColGreen, 1);
+                                 healthWarn ? kColAmber : kColGreen, 1);
             }
         } else {
             drawTextCentered(kCenterX, 92, "CAN READY", kColGreen, 2);

@@ -390,10 +390,21 @@ bool resolveOtaUrl(const char* ingestUrl, const char* offerUrl, char* outUrl, si
     };
 
     const size_t ingestOriginLen = extractOriginLen(ingestUrl);
-    const bool ingestIsHttps = (ingestUrl != nullptr) && (std::strncmp(ingestUrl, "https://", 8) == 0);
+    const bool ingestIsHttps = isHttpsUrl(ingestUrl);
 
-    if (std::strncmp(offerUrl, "https://", 8) == 0 || std::strncmp(offerUrl, "http://", 7) == 0) {
-        const bool offerIsHttps = (std::strncmp(offerUrl, "https://", 8) == 0);
+    auto startsWithHttp = [](const char* s) -> bool {
+        if (!s) return false;
+        static constexpr const char kHttp[] = "http://";
+        for (size_t i = 0U; i < 7U; ++i) {
+            if (std::tolower(static_cast<unsigned char>(s[i])) != static_cast<unsigned char>(kHttp[i])) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    const bool offerIsHttps = isHttpsUrl(offerUrl);
+    if (offerIsHttps || startsWithHttp(offerUrl)) {
         // Security: never allow HTTPS -> HTTP downgrade for firmware OTA binaries!
         if (ingestIsHttps && !offerIsHttps) return false;
         const size_t offerOriginLen = extractOriginLen(offerUrl);
@@ -422,6 +433,108 @@ bool resolveOtaUrl(const char* ingestUrl, const char* offerUrl, char* outUrl, si
         return true;
     }
     return false;
+}
+
+bool isHttpsUrl(const char* url) {
+    if (!url) return false;
+    static constexpr const char kHttps[] = "https://";
+    for (size_t i = 0U; i < 8U; ++i) {
+        const unsigned char c = static_cast<unsigned char>(url[i]);
+        if (c == '\0' || std::tolower(c) != static_cast<unsigned char>(kHttps[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool canSendIngestWithTls(const char* url, bool tlsReady) {
+    if (!url || url[0] == '\0') return false;
+    if (isHttpsUrl(url)) {
+        return tlsReady;
+    }
+    return true;
+}
+
+uint32_t utcDateTimeToEpoch(int y, int m, int d, int hh, int mm, int ss) {
+    if (y < 2020 || y > 2069 || m < 1 || m > 12 || d < 1 ||
+        hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59) {
+        return 0U;
+    }
+    static constexpr int kDaysInMonth[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    const bool leap = ((y % 4 == 0) && (y % 100 != 0)) || (y % 400 == 0);
+    const int maxD = kDaysInMonth[m - 1] + ((m == 2 && leap) ? 1 : 0);
+    if (d > maxD) return 0U;
+
+    // Howard Hinnant civil-from-days inverse algorithm
+    y -= (m <= 2) ? 1 : 0;
+    const int64_t era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = static_cast<unsigned>(y - era * 400);
+    const unsigned doy = (153U * static_cast<unsigned>(m + (m > 2 ? -3 : 9)) + 2U) / 5U +
+                         static_cast<unsigned>(d) - 1U;
+    const unsigned doe = yoe * 365U + yoe / 4U - yoe / 100U + doy;
+    const int64_t days = era * 146097LL + static_cast<int64_t>(doe) - 719468LL;
+    if (days < 0) return 0U;
+    const int64_t sec = days * 86400LL + hh * 3600LL + mm * 60LL + ss;
+    if (sec < 0 || sec > 0xFFFFFFFFLL) return 0U;
+    return static_cast<uint32_t>(sec);
+}
+
+bool parseModemCclkUtc(const char* resp, uint32_t& outUtcSec) {
+    outUtcSec = 0U;
+    if (!resp) return false;
+    const char* p = std::strstr(resp, "+CCLK:");
+    if (!p) return false;
+    p += 6;
+    while (*p == ' ' || *p == '\t') ++p;
+    if (*p != '"') return false;
+    ++p;
+
+    auto parseTwoDigits = [](const char* s, int& out) -> bool {
+        if (!std::isdigit(static_cast<unsigned char>(s[0])) ||
+            !std::isdigit(static_cast<unsigned char>(s[1]))) {
+            return false;
+        }
+        out = (s[0] - '0') * 10 + (s[1] - '0');
+        return true;
+    };
+
+    // Strict "yy/MM/dd,hh:mm:ss" (17 chars) followed by optional "+zz"/"-zz" and closing '"'
+    int yy = 0, mo = 0, dd = 0, hh = 0, mm = 0, ss = 0;
+    if (!parseTwoDigits(p, yy) || p[2] != '/' ||
+        !parseTwoDigits(p + 3, mo) || p[5] != '/' ||
+        !parseTwoDigits(p + 6, dd) || p[8] != ',' ||
+        !parseTwoDigits(p + 9, hh) || p[11] != ':' ||
+        !parseTwoDigits(p + 12, mm) || p[14] != ':' ||
+        !parseTwoDigits(p + 15, ss)) {
+        return false;
+    }
+
+    // Reject unset modem RTC years (e.g. 70/01/01 = 1970 or 80/01/06 = 1980, NOT 2070/2080)
+    if (yy < 24 || yy > 69) return false;
+
+    int64_t tzOffsetSec = 0;
+    const char* tz = p + 17;
+    if (*tz == '+' || *tz == '-') {
+        const int64_t sign = (*tz == '+') ? 1LL : -1LL;
+        int quarters = 0;
+        if (!parseTwoDigits(tz + 1, quarters) || quarters > 56) {
+            return false;
+        }
+        if (tz[3] != '"') return false;
+        tzOffsetSec = sign * static_cast<int64_t>(quarters) * 900LL; // 1 quarter-hour = 15 min = 900 s
+    } else if (*tz != '"') {
+        return false;
+    }
+
+    const uint32_t localEp = utcDateTimeToEpoch(2000 + yy, mo, dd, hh, mm, ss);
+    if (localEp == 0U) return false;
+
+    // 3GPP TS 27.007: +CCLK reports local time = UTC + tzOffset -> UTC = local - tzOffset
+    const int64_t utcEp = static_cast<int64_t>(localEp) - tzOffsetSec;
+    if (utcEp < 1700000000LL || utcEp > 0xFFFFFFFFLL) return false;
+
+    outUtcSec = static_cast<uint32_t>(utcEp);
+    return true;
 }
 
 } // namespace cab

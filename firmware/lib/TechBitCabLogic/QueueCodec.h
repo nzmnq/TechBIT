@@ -128,5 +128,19 @@ bool resolveOtaUrl(const char* ingestUrl, const char* offerUrl, char* outUrl, si
 // Decodes an exact 64-character hex SHA-256 digest into 32 raw bytes.
 bool parseHexSha256(const char* hex64, uint8_t out[32]);
 
+// Case-insensitive check for "https://" URL scheme.
+bool isHttpsUrl(const char* url);
+
+// Returns false when an HTTPS ingest endpoint is configured before a Root CA cert is loaded
+// into the modem TLS context (prevents unverified cellular MITM uploads).
+bool canSendIngestWithTls(const char* url, bool tlsReady);
+
+// Validates civil UTC date/time (2020..2069) and converts to Unix epoch seconds, or 0 on invalid input.
+uint32_t utcDateTimeToEpoch(int year, int month, int day, int hour, int min, int sec);
+
+// Parses 3GPP TS 27.007 `+CCLK: "yy/MM/dd,hh:mm:ss[+/-zz]"` into UTC Unix epoch seconds,
+// subtracting the quarter-hour timezone offset (`zz * 15 min`) and rejecting unset RTC dates (70/80).
+bool parseModemCclkUtc(const char* resp, uint32_t& outUtcSec);
+
 } // namespace cab
 } // namespace techbit

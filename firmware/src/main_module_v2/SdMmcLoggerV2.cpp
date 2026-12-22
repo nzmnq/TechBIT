@@ -47,6 +47,7 @@ void sanitizeToken(const char* src, char* dst, size_t dstCap) {
 
 SdMmcLoggerV2::SdMmcLoggerV2()
     : mounted_(false),
+      driverBegun_(false),
       telemetryPrepared_(false),
       bootId_(0),
       totalMb_(0),
@@ -68,9 +69,10 @@ void SdMmcLoggerV2::groundSignalPins() {
 }
 
 void SdMmcLoggerV2::powerOffCard() {
-    if (mounted_) {
+    if (driverBegun_ || mounted_) {
         SD_MMC.end();
-        mounted_ = false;
+        driverBegun_ = false;
+        mounted_     = false;
     }
     telemetryPrepared_ = false;
     // Drive CLK/CMD/D0 LOW BEFORE cutting SD_PWR_N so card cannot phantom-power through I/O pins
@@ -79,6 +81,12 @@ void SdMmcLoggerV2::powerOffCard() {
     digitalWrite(pins_v2::PIN_SD_PWR_N, HIGH); // 1 = OFF
     totalMb_ = 0;
     usedMb_  = 0;
+}
+
+void SdMmcLoggerV2::handleIoError() {
+    // Always tear down the SDMMC driver + power rail cleanly after an I/O fault so the next
+    // periodic remount() gets a clean 1 s discharge and fresh SD_MMC.begin() instead of hanging.
+    powerOffCard();
 }
 
 bool SdMmcLoggerV2::begin(uint32_t bootId) {
@@ -92,6 +100,9 @@ bool SdMmcLoggerV2::remount() {
 }
 
 bool SdMmcLoggerV2::mountInternal(bool coldDischarge1s) {
+    if (driverBegun_ || mounted_) {
+        powerOffCard();
+    }
     telemetryPrepared_ = false;
 
     // 1. Ensure card is completely off & C68 discharged via R150 (spec Section 19: 1 s after reboot)
@@ -119,6 +130,7 @@ bool SdMmcLoggerV2::mountInternal(bool coldDischarge1s) {
         powerOffCard();
         return false;
     }
+    driverBegun_ = true;
 
     if (SD_MMC.cardType() == CARD_NONE) {
         powerOffCard();
@@ -155,15 +167,18 @@ void SdMmcLoggerV2::logSystemEvent(uint32_t uptimeMs, const char* message) {
     if (!mounted_ || !message) return;
     File f = SD_MMC.open(kSystemLogPath, FILE_APPEND);
     if (!f) {
-        mounted_ = false;
+        handleIoError();
         return;
     }
-    f.printf("%lu,%lu,%s\n",
-             static_cast<unsigned long>(bootId_),
-             static_cast<unsigned long>(uptimeMs),
-             message);
+    const int written = f.printf("%lu,%lu,%s\n",
+                                 static_cast<unsigned long>(bootId_),
+                                 static_cast<unsigned long>(uptimeMs),
+                                 message);
     f.flush();
     f.close();
+    if (written <= 0) {
+        handleIoError();
+    }
 }
 
 void SdMmcLoggerV2::logTelemetrySnapshot(const char* utcIso,
@@ -186,7 +201,7 @@ void SdMmcLoggerV2::logTelemetrySnapshot(const char* utcIso,
     bool writeHeader = false;
     if (!telemetryPrepared_) {
         if (!SD_MMC.exists(dir) && !SD_MMC.mkdir(dir)) {
-            mounted_ = false;
+            handleIoError();
             return;
         }
         writeHeader = !SD_MMC.exists(path);
@@ -194,15 +209,21 @@ void SdMmcLoggerV2::logTelemetrySnapshot(const char* utcIso,
 
     File f = SD_MMC.open(path, FILE_APPEND);
     if (!f) {
-        mounted_ = false;
+        handleIoError();
         return;
     }
     telemetryPrepared_ = true;
 
     if (writeHeader) {
-        f.println("utc_iso,uptime_ms,vin_v,cjc_l_c,cjc_r_c,severity,wheel_code,node_id,slot,from_trailer,"
-                  "temp_l_c,temp_r_c,vib_l_mms,vib_r_mms,freq_l_hz,freq_r_hz,flags,"
-                  "crest_l,crest_r,kurt_l,kurt_r,hf_l,hf_r,z_l,z_r,moving_l,moving_r,silent_l,silent_r,reason");
+        const size_t hdrWritten = f.println(
+            "utc_iso,uptime_ms,vin_v,cjc_l_c,cjc_r_c,severity,wheel_code,node_id,slot,from_trailer,"
+            "temp_l_c,temp_r_c,vib_l_mms,vib_r_mms,freq_l_hz,freq_r_hz,flags,"
+            "crest_l,crest_r,kurt_l,kurt_r,hf_l,hf_r,z_l,z_r,moving_l,moving_r,silent_l,silent_r,reason");
+        if (hdrWritten == 0U) {
+            f.close();
+            handleIoError();
+            return;
+        }
     }
 
     // Log underlying detected severity/wheelCode so Days 1-30 Silent Pilot SD CSVs preserve
@@ -257,7 +278,7 @@ void SdMmcLoggerV2::logTelemetrySnapshot(const char* utcIso,
         if (len > 0) {
             if (f.println(row) == 0U) {
                 f.close();
-                mounted_ = false;
+                handleIoError();
                 return;
             }
             ++loggedRows_;
@@ -275,7 +296,7 @@ bool SdMmcLoggerV2::saveAnomalyBurst(uint32_t seq,
     (void)severity;
     if (!mounted_ || !jsonPayload || jsonPayload[0] == '\0') return false;
     if (!ensureDirectories()) {
-        mounted_ = false;
+        handleIoError();
         return false;
     }
 
@@ -291,18 +312,18 @@ bool SdMmcLoggerV2::saveAnomalyBurst(uint32_t seq,
 
     File f = SD_MMC.open(path, FILE_WRITE);
     if (!f) {
-        mounted_ = false;
+        handleIoError();
         return false;
     }
 
     const size_t n = std::strlen(jsonPayload);
     const size_t w = f.write(reinterpret_cast<const uint8_t*>(jsonPayload), n);
-    f.println();
+    const size_t nl = f.println();
     f.flush();
     f.close();
 
-    if (w != n) {
-        mounted_ = false;
+    if (w != n || nl == 0U) {
+        handleIoError();
         return false;
     }
     ++savedEvents_;

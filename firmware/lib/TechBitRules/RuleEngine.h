@@ -132,6 +132,9 @@ public:
     const RuleConfig& config() const { return cfg_; }
 
     bool assignNodeSlot(uint32_t nodeId, WheelSlot slot, WheelSide side = SIDE_BOTH);
+    // Maps a node to `slot` + `side` while evicting any conflicting occupant on the same slot
+    // (a slot holds either one SIDE_BOTH node, or one SIDE_LEFT plus one SIDE_RIGHT node).
+    bool mapNodeSlotExclusive(uint32_t nodeId, WheelSlot slot, WheelSide side = SIDE_BOTH);
 
     void onAxleTelemetry(const can2::AxleTelemetry& t, bool fromTrailer, uint32_t nowMs);
     void onNodeHeartbeat(const can2::NodeHeartbeat& hb, bool fromTrailer, uint32_t nowMs);
@@ -160,6 +163,11 @@ private:
     uint32_t            lastUpdateMs_;
     uint32_t            nextRedOrder_;
 };
+
+// Parses Web Bluetooth installer command:
+//   MAP:[C3_]<HEX_NODE_ID>=<SLOT_1..5>[[:| ]<L|R|B>]
+// Examples: "MAP:998877=1", "MAP:998877=1L", "MAP:C3_998877=2:R", "MAP:998877=4 L"
+bool parseBleMapCommand(const char* cmd, uint32_t& nodeIdOut, WheelSlot& slotOut, WheelSide& sideOut);
 
 } // namespace rules
 } // namespace techbit

@@ -2829,6 +2829,356 @@ void test_cobblestone_filter_does_not_hide_single_bad_wheel_when_other_axle_shak
     TEST_ASSERT_TRUE(std::strcmp(unpairedC3.nodes()[0].lastReason, "COBBLESTONE_FILTERED") != 0);
 }
 
+// ============================================================================
+// Part 2 Firmware Hardening Tests (Items 9-16)
+// ============================================================================
+
+// Item 9: Stale GPS from a hung modem must NOT be treated as fresh even when
+// modemTask keeps passing the cached GnssTelemetry struct every 100 ms.
+void test_stale_gps_from_hung_modem_is_not_treated_as_fresh(void) {
+    cab::CabState st;
+    st.init(0xA1B2C3U, 9U, "3.1.0");
+    st.setFleetKeyStatus(true, "A1B2");
+    st.setPairedTractor(0x100001U, "TR_001");
+
+    // Modem acquires a valid 3D fix at t = 10000 ms while stopped (0 km/h)
+    cab::GnssTelemetry hungGnss{};
+    hungGnss.quality      = 2U;
+    hungGnss.satellites   = 11U;
+    hungGnss.latDeg       = 49.84;
+    hungGnss.lonDeg       = 24.03;
+    hungGnss.speedKmhX10  = 0U;
+    hungGnss.utcSec       = 1797674400UL;
+    hungGnss.lastUpdateMs = 10000U;
+
+    st.onGnssUpdate(hungGnss, 10000U);
+    st.update(12000U);
+    TEST_ASSERT_EQUAL_UINT8(2U, st.buildCabPayload(12000U).gnssQuality);
+    TEST_ASSERT_EQUAL_UINT16(0U, st.buildCabPayload(12000U).speedKmhX10);
+
+    cab::OtaOffer offer{};
+    offer.valid     = true;
+    offer.sizeBytes = 500000U;
+    std::snprintf(offer.ver, sizeof(offer.ver), "3.2.0");
+    TEST_ASSERT_TRUE(cab::canStartOtaNow(st.snapshot(), "3.1.0", offer));
+
+    // Modem hangs: modemTask keeps polling and pushing the SAME hungGnss (lastUpdateMs=10000)
+    // while real time advances past 25000 ms and the truck starts rolling!
+    blelr2::PacketHeaderV3 hdr{};
+    hdr.senderId24 = 0x100001U;
+    hdr.bootCount  = 1U;
+    hdr.seq        = 1U;
+    blelr2::ModulePayloadV3 body{};
+    body.role           = blelr2::ROLE_TRACTOR;
+    std::snprintf(body.assetId, sizeof(body.assetId), "TR_001");
+    body.driverSeverity = rules::SEV_GREEN;
+    body.axleTotalCount = 2U;
+    body.axle1Num       = 1U;
+    body.axle2Num       = 2U;
+    body.wheels[0].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_MOVING;
+    body.wheels[1].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_MOVING;
+    body.wheels[2].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_MOVING;
+    body.wheels[3].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_MOVING;
+
+    st.onGnssUpdate(hungGnss, 25000U);
+    st.onModulePacket(hdr, body, -60, 25000U);
+    st.update(25000U);
+
+    // lastUpdateMs MUST NOT have been refreshed to 25000!
+    TEST_ASSERT_EQUAL_UINT32(10000U, st.snapshot().gnss.lastUpdateMs);
+    const blelr2::CabPayloadV3 staleCab = st.buildCabPayload(25000U);
+    TEST_ASSERT_EQUAL_UINT8(0U, staleCab.gnssQuality);
+    TEST_ASSERT_EQUAL_UINT16(blelr2::kSpeedUnknown, staleCab.speedKmhX10);
+    // Effective speed falls back to moving tractor proxy (15.0 km/h), NOT stale 0 km/h!
+    TEST_ASSERT_EQUAL_UINT16(150U, st.snapshot().effectiveSpeedKmhX10);
+
+    // Even if wheels aren't moving yet, stale GPS alone MUST block OTA!
+    body.wheels[0].wheelFlags = blelr2::WHL_FLAG_TEMP_OK;
+    body.wheels[1].wheelFlags = blelr2::WHL_FLAG_TEMP_OK;
+    body.wheels[2].wheelFlags = blelr2::WHL_FLAG_TEMP_OK;
+    body.wheels[3].wheelFlags = blelr2::WHL_FLAG_TEMP_OK;
+    hdr.seq = 2U;
+    st.onModulePacket(hdr, body, -60, 26000U);
+    st.onGnssUpdate(hungGnss, 26000U);
+    st.update(26000U);
+    TEST_ASSERT_FALSE(cab::canStartOtaNow(st.snapshot(), "3.1.0", offer));
+
+    // Past 70 s (next periodic state record): REC_FLAG_GNSS_VALID must be 0, stale coordinates
+    // and frozen UTC must be zeroed so server never plots stale pins or stale timestamps!
+    cab::IngestRecordBin rec{};
+    while (st.popPendingRecord(rec)) {} // Drain initial state record
+    st.onGnssUpdate(hungGnss, 75000U);
+    st.update(75000U);
+    TEST_ASSERT_TRUE(st.popPendingRecord(rec));
+    TEST_ASSERT_EQUAL_UINT8(0U, rec.flags & cab::REC_FLAG_GNSS_VALID);
+    TEST_ASSERT_EQUAL_INT32(0, rec.latE6);
+    TEST_ASSERT_EQUAL_INT32(0, rec.lonE6);
+    TEST_ASSERT_EQUAL_UINT32(0U, rec.utcSec);
+    TEST_ASSERT_EQUAL_UINT32(0U, st.buildCabPayload(75000U).utcSec);
+}
+
+// Item 10: Demo mode must never overwrite saved pairing or dirty NVS pairing flags,
+// and exiting demo mode must restore the exact real tractor/trailer/axle layout.
+void test_demo_mode_never_overwrites_or_dirties_saved_pairing(void) {
+    cab::CabState st;
+    st.init(0xA1B2C3U, 12U, "3.1.0");
+    st.setFleetKeyStatus(true, "F1E2");
+    st.setPairedTractor(0xA10F00U, "TR_REAL");
+    st.setPairedTrailer(0xB20100U, "TL_REAL");
+    st.setTrailerAxleLayout(2U, 1U, 2U);
+    st.update(1000U);
+    // Emit one real record before entering demo so we verify recSeq stays monotonic across demo!
+    cab::IngestRecordBin preRec{};
+    TEST_ASSERT_TRUE(st.popPendingRecord(preRec));
+    TEST_ASSERT_EQUAL_UINT32(1U, preRec.recSeq);
+
+    // Enter demo mode: DemoScript overwrites RAM tractor/trailer with demo IDs
+    cab::DemoScript demo;
+    demo.resetLoop(st, 5000U);
+    TEST_ASSERT_TRUE(st.isDemoMode());
+    TEST_ASSERT_EQUAL_UINT32(0x100001U, st.snapshot().tractor.moduleId24);
+    TEST_ASSERT_EQUAL_UINT32(0x200042U, st.snapshot().trailer.moduleId24);
+    TEST_ASSERT_FALSE(st.consumePairingDirty());
+
+    // Step demo and interact with trailer picker menu while in demo mode
+    demo.stepLoop(st, 6000U);
+    st.onButtonShort(6100U); // SCR_MAIN -> SCR_MENU (cursor 0 = Причіп)
+    st.onKnobPress(6200U);   // SCR_MENU -> SCR_MENU_TRAILER
+    st.onKnobPress(6300U);   // Select demo trailer in menu
+    TEST_ASSERT_FALSE(st.consumePairingDirty());
+    TEST_ASSERT_FALSE(st.consumeImmediateCabTxRequest());
+
+    // Exit demo mode: real pairing, axle layout, and fleet key must be restored intact
+    st.setDemoMode(false);
+    TEST_ASSERT_FALSE(st.isDemoMode());
+    TEST_ASSERT_FALSE(st.consumePairingDirty());
+    const cab::CabSnapshot snap = st.snapshot();
+    TEST_ASSERT_EQUAL_UINT32(0xA10F00U, snap.tractor.moduleId24);
+    TEST_ASSERT_EQUAL_STRING("TR_REAL", snap.tractor.assetId);
+    TEST_ASSERT_EQUAL_UINT32(0xB20100U, snap.trailer.moduleId24);
+    TEST_ASSERT_EQUAL_STRING("TL_REAL", snap.trailer.assetId);
+    TEST_ASSERT_EQUAL_UINT8(2U, snap.trailer.axleTotalCount);
+    TEST_ASSERT_EQUAL_UINT8(1U, snap.trailer.axle1Num);
+    TEST_ASSERT_EQUAL_UINT8(2U, snap.trailer.axle2Num);
+    TEST_ASSERT_TRUE(snap.fleetKeySet);
+    TEST_ASSERT_EQUAL_STRING("F1E2", snap.fleetKeyFp);
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, snap.highestSeverity);
+
+    // Verify next production record keeps advancing recSeq (no duplicate IDs!)
+    st.update(65000U);
+    cab::IngestRecordBin postRec{};
+    TEST_ASSERT_TRUE(st.popPendingRecord(postRec));
+    TEST_ASSERT_EQUAL_UINT32(2U, postRec.recSeq);
+}
+
+// Items 12 & 13: HTTPS upload blocked until Root CA loaded, +CCLK timezone offset
+// converted to UTC (rejecting unset RTC 70/80), and `asset` character validation.
+void test_https_tls_gate_cclk_timezone_and_asset_id_validation(void) {
+    // Item 12: TLS gate for ingest URLs
+    TEST_ASSERT_TRUE(cab::isHttpsUrl("https://api.techbit.ua/api/ingest"));
+    TEST_ASSERT_TRUE(cab::isHttpsUrl("HTTPS://API.TECHBIT.UA/api/ingest"));
+    TEST_ASSERT_FALSE(cab::isHttpsUrl("http://127.0.0.1:8787/api/ingest"));
+    TEST_ASSERT_FALSE(cab::canSendIngestWithTls("https://api.techbit.ua/api/ingest", false));
+    TEST_ASSERT_FALSE(cab::canSendIngestWithTls("HTTPS://api.techbit.ua/api/ingest", false));
+    TEST_ASSERT_TRUE(cab::canSendIngestWithTls("https://api.techbit.ua/api/ingest", true));
+    TEST_ASSERT_TRUE(cab::canSendIngestWithTls("http://127.0.0.1:8787/api/ingest", false));
+    TEST_ASSERT_FALSE(cab::canSendIngestWithTls("", true));
+    TEST_ASSERT_FALSE(cab::canSendIngestWithTls(nullptr, true));
+
+    // Item 13A: +CCLK timezone conversion (quarter-hours) -> UTC
+    uint32_t utc = 0U;
+    // Kyiv winter UTC+2 (+08 quarters -> subtract 7200 s)
+    TEST_ASSERT_TRUE(cab::parseModemCclkUtc("\r\n+CCLK: \"26/12/22,18:00:00+08\"\r\nOK\r\n", utc));
+    TEST_ASSERT_EQUAL_UINT32(cab::utcDateTimeToEpoch(2026, 12, 22, 16, 0, 0), utc);
+
+    // Kyiv summer UTC+3 (+12 quarters -> crosses midnight back to previous day!)
+    TEST_ASSERT_TRUE(cab::parseModemCclkUtc("+CCLK: \"26/07/15,01:30:00+12\"", utc));
+    TEST_ASSERT_EQUAL_UINT32(cab::utcDateTimeToEpoch(2026, 7, 14, 22, 30, 0), utc);
+
+    // Negative timezone UTC-5 (-20 quarters -> crosses midnight forward to next day!)
+    TEST_ASSERT_TRUE(cab::parseModemCclkUtc("+CCLK: \"26/12/22,22:00:00-20\"", utc));
+    TEST_ASSERT_EQUAL_UINT32(cab::utcDateTimeToEpoch(2026, 12, 23, 3, 0, 0), utc);
+
+    // Zero offset (+00) and omitted offset
+    TEST_ASSERT_TRUE(cab::parseModemCclkUtc("+CCLK: \"26/12/22,16:00:00+00\"", utc));
+    TEST_ASSERT_EQUAL_UINT32(cab::utcDateTimeToEpoch(2026, 12, 22, 16, 0, 0), utc);
+    TEST_ASSERT_TRUE(cab::parseModemCclkUtc("+CCLK:\"26/12/22,16:00:00\"", utc));
+    TEST_ASSERT_EQUAL_UINT32(cab::utcDateTimeToEpoch(2026, 12, 22, 16, 0, 0), utc);
+
+    // Reject unset SIMCom RTC defaults (70/01/01 = 1970, 80/01/06 = 1980), bad tz, bad dates
+    TEST_ASSERT_FALSE(cab::parseModemCclkUtc("+CCLK: \"70/01/01,00:00:12+00\"", utc));
+    TEST_ASSERT_FALSE(cab::parseModemCclkUtc("+CCLK: \"80/01/06,00:00:00+00\"", utc));
+    TEST_ASSERT_FALSE(cab::parseModemCclkUtc("+CCLK: \"26/12/22,16:00:00+60\"", utc));
+    TEST_ASSERT_FALSE(cab::parseModemCclkUtc("+CCLK: \"26/02/29,12:00:00+00\"", utc)); // 2026 is not leap
+    TEST_ASSERT_FALSE(cab::parseModemCclkUtc("+CCLK: \"26/13/01,12:00:00+00\"", utc));
+    TEST_ASSERT_FALSE(cab::parseModemCclkUtc("+CCLK: \"26/12/22,16:00:00+08x\"", utc));
+
+    // Item 13B: Server-compatible asset ID validation (^[A-Za-z0-9_.-]{1,7}$)
+    TEST_ASSERT_TRUE(rules::isValidAssetId("TR_001", 7U));
+    TEST_ASSERT_TRUE(rules::isValidAssetId("TL-04.2", 7U));
+    TEST_ASSERT_TRUE(rules::isValidAssetId("A", 7U));
+    TEST_ASSERT_FALSE(rules::isValidAssetId("", 7U));
+    TEST_ASSERT_FALSE(rules::isValidAssetId(nullptr, 7U));
+    TEST_ASSERT_FALSE(rules::isValidAssetId("TR_00123", 7U));  // > 7 chars
+    TEST_ASSERT_FALSE(rules::isValidAssetId("TR 01", 7U));     // space
+    TEST_ASSERT_FALSE(rules::isValidAssetId("TR\"01", 7U));    // JSON quote
+    TEST_ASSERT_FALSE(rules::isValidAssetId("TR,01", 7U));     // CSV separator
+    TEST_ASSERT_FALSE(rules::isValidAssetId("TR/01", 7U));     // slash
+    TEST_ASSERT_FALSE(rules::isValidAssetId("\xD0\xA4\x31", 7U)); // UTF-8 Cyrillic
+}
+
+// Item 14: v1 unmapped nodes remain SLOT_UNASSIGNED until explicitly mapped, and
+// Bluetooth MAP: supports optional L/R side with exclusive slot conflict eviction.
+void test_v1_unmapped_nodes_stay_unassigned_and_ble_map_parses_side(void) {
+    rules::RuleEngine engine;
+    engine.init();
+
+    // Telemetry from unseen tractor & trailer nodes WITHOUT assignNodeSlot -> must stay SLOT_UNASSIGNED
+    const uint32_t t0 = 2000U;
+    engine.onAxleTelemetry(singleSensorFrame(0xAA1101U, 34.0f, 1.0f), false, t0);
+    engine.onAxleTelemetry(singleSensorFrame(0xAA1102U, 35.0f, 1.1f), false, t0);
+    engine.onAxleTelemetry(singleSensorFrame(0xBB2201U, 33.0f, 1.0f), true, t0);
+    engine.update(t0);
+
+    const rules::TrackedAxleNode* nodes = engine.nodes();
+    TEST_ASSERT_EQUAL_UINT8(rules::SLOT_UNASSIGNED, nodes[0].slot);
+    TEST_ASSERT_EQUAL_UINT8(rules::SLOT_UNASSIGNED, nodes[1].slot);
+    TEST_ASSERT_EQUAL_UINT8(rules::SLOT_UNASSIGNED, nodes[2].slot);
+
+    // Bluetooth MAP: parser (with optional C3_ prefix, separator, and L/R/B side)
+    uint32_t nid = 0U;
+    rules::WheelSlot slot = rules::SLOT_UNASSIGNED;
+    rules::WheelSide side = rules::SIDE_BOTH;
+
+    TEST_ASSERT_TRUE(rules::parseBleMapCommand("MAP:AA1101=1L", nid, slot, side));
+    TEST_ASSERT_EQUAL_UINT32(0xAA1101U, nid);
+    TEST_ASSERT_EQUAL_UINT8(rules::SLOT_TRACTOR_A1, slot);
+    TEST_ASSERT_EQUAL_UINT8(rules::SIDE_LEFT, side);
+    TEST_ASSERT_TRUE(engine.mapNodeSlotExclusive(nid, slot, side));
+
+    TEST_ASSERT_TRUE(rules::parseBleMapCommand("MAP:C3_AA1102=1:r\r\n", nid, slot, side));
+    TEST_ASSERT_EQUAL_UINT32(0xAA1102U, nid);
+    TEST_ASSERT_EQUAL_UINT8(rules::SLOT_TRACTOR_A1, slot);
+    TEST_ASSERT_EQUAL_UINT8(rules::SIDE_RIGHT, side);
+    TEST_ASSERT_TRUE(engine.mapNodeSlotExclusive(nid, slot, side));
+
+    TEST_ASSERT_TRUE(rules::parseBleMapCommand("MAP:BB2201=4", nid, slot, side));
+    TEST_ASSERT_EQUAL_UINT32(0xBB2201U, nid);
+    TEST_ASSERT_EQUAL_UINT8(rules::SLOT_TRAILER_A2, slot);
+    TEST_ASSERT_EQUAL_UINT8(rules::SIDE_BOTH, side);
+    TEST_ASSERT_TRUE(engine.mapNodeSlotExclusive(nid, slot, side));
+
+    TEST_ASSERT_TRUE(rules::parseBleMapCommand("MAP:BB2201=3 R ", nid, slot, side));
+    TEST_ASSERT_EQUAL_UINT8(rules::SLOT_TRAILER_A1, slot);
+    TEST_ASSERT_EQUAL_UINT8(rules::SIDE_RIGHT, side);
+
+    // Malformed BLE MAP commands must be rejected
+    TEST_ASSERT_FALSE(rules::parseBleMapCommand("MAP:000000=1", nid, slot, side));
+    TEST_ASSERT_FALSE(rules::parseBleMapCommand("MAP:AA1101=6L", nid, slot, side));
+    TEST_ASSERT_FALSE(rules::parseBleMapCommand("MAP:AA1101=0", nid, slot, side));
+    TEST_ASSERT_FALSE(rules::parseBleMapCommand("MAP:AA1101=1X", nid, slot, side));
+    TEST_ASSERT_FALSE(rules::parseBleMapCommand("MAP:ZZZZZZ=1", nid, slot, side));
+    TEST_ASSERT_FALSE(rules::parseBleMapCommand("NOPE:AA1101=1", nid, slot, side));
+
+    // L + R single-sensor nodes on SLOT_TRACTOR_A1 coexist and pair cleanly
+    engine.update(3000U);
+    TEST_ASSERT_EQUAL_UINT8(rules::SLOT_TRACTOR_A1, nodes[0].slot);
+    TEST_ASSERT_EQUAL_UINT8(rules::SIDE_LEFT, nodes[0].side);
+    TEST_ASSERT_TRUE(nodes[0].pairedNow);
+    TEST_ASSERT_EQUAL_UINT8(rules::SLOT_TRACTOR_A1, nodes[1].slot);
+    TEST_ASSERT_EQUAL_UINT8(rules::SIDE_RIGHT, nodes[1].side);
+    TEST_ASSERT_TRUE(nodes[1].pairedNow);
+
+    // Mapping a two-channel SIDE_BOTH node onto SLOT_TRACTOR_A1 evicts both L and R occupants
+    TEST_ASSERT_TRUE(engine.mapNodeSlotExclusive(0xAA1103U, rules::SLOT_TRACTOR_A1, rules::SIDE_BOTH));
+    TEST_ASSERT_EQUAL_UINT8(rules::SLOT_UNASSIGNED, nodes[0].slot);
+    TEST_ASSERT_EQUAL_UINT8(rules::SLOT_UNASSIGNED, nodes[1].slot);
+    TEST_ASSERT_EQUAL_UINT8(rules::SLOT_TRACTOR_A1, nodes[3].slot);
+
+    // Mapping a SIDE_LEFT node onto SLOT_TRACTOR_A1 evicts the SIDE_BOTH occupant
+    TEST_ASSERT_TRUE(engine.mapNodeSlotExclusive(0xAA1101U, rules::SLOT_TRACTOR_A1, rules::SIDE_LEFT));
+    TEST_ASSERT_EQUAL_UINT8(rules::SLOT_TRACTOR_A1, nodes[0].slot);
+    TEST_ASSERT_EQUAL_UINT8(rules::SLOT_UNASSIGNED, nodes[3].slot);
+
+    // Table full (12 nodes): unseen node must fail WITHOUT evicting existing occupant of SLOT_TRACTOR_A1!
+    for (uint32_t k = 0; k < kMaxTrackedNodes; ++k) {
+        engine.onAxleTelemetry(singleSensorFrame(0xCC0001U + k, 34.0f, 1.0f), false, 4000U);
+    }
+    TEST_ASSERT_FALSE(engine.mapNodeSlotExclusive(0xDD9999U, rules::SLOT_TRACTOR_A1, rules::SIDE_BOTH));
+    TEST_ASSERT_EQUAL_UINT8(rules::SLOT_TRACTOR_A1, nodes[0].slot);
+    TEST_ASSERT_EQUAL_UINT8(rules::SIDE_LEFT, nodes[0].side);
+}
+
+// Item 16: cab_unit_v2 Protocol v3 decryption & tracked-axle population (3-axle trailer & single-axle)
+void test_cab_unit_v2_protocol_v3_axle_population(void) {
+    const uint8_t key[crypto::kKeyLen] = {
+        0x10, 0x21, 0x32, 0x43, 0x54, 0x65, 0x76, 0x87,
+        0x98, 0xA9, 0xBA, 0xCB, 0xDC, 0xED, 0xFE, 0x0F
+    };
+
+    blelr2::PacketHeaderV3 txHdr{};
+    txHdr.senderId24 = 0xB20100U;
+    txHdr.bootCount  = 4U;
+    txHdr.seq        = 19U;
+
+    blelr2::ModulePayloadV3 txBody{};
+    txBody.role           = blelr2::ROLE_TRAILER;
+    std::snprintf(txBody.assetId, sizeof(txBody.assetId), "TL_042");
+    txBody.driverSeverity = rules::SEV_RED;
+    txBody.alarmId        = 7U;
+    txBody.reasonCode     = blelr2::REASON_TEMP_CRITICAL_BRAKE;
+    std::snprintf(txBody.wheelCode, sizeof(txBody.wheelCode), "P3-R");
+    txBody.axleTotalCount = 3U;
+    txBody.axle1Num       = 1U;
+    txBody.axle2Num       = 3U;
+    txBody.vinDeciV       = 274U;
+    txBody.moduleFlags    = blelr2::MOD_FLAG_TRUCK_CLASS;
+    txBody.uptimeSec      = 420U;
+
+    // Axle 1 (P1): P1-L has YELLOW (ALARM_HOT), P1-R normal
+    txBody.wheels[0] = {720, 210, 32, 18, 190,
+                        static_cast<uint8_t>(blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_ALARM_HOT)};
+    txBody.wheels[1] = {410, 105, 29, 14, 180, blelr2::WHL_FLAG_TEMP_OK};
+    // Axle 2 (P3): P3-R has RED (ALARM_HOT | ALARM_RED)
+    txBody.wheels[2] = {430, 110, 30, 15, 185, blelr2::WHL_FLAG_TEMP_OK};
+    txBody.wheels[3] = {1085, 680, 64, 52, 950,
+                        static_cast<uint8_t>(blelr2::WHL_FLAG_TEMP_OK |
+                                             blelr2::WHL_FLAG_ALARM_HOT |
+                                             blelr2::WHL_FLAG_ALARM_RED)};
+
+    uint8_t wire[blelr2::kModuleWireSizeV3] = {};
+    TEST_ASSERT_TRUE(blelr2::sealModulePacketV3(txHdr, txBody, key, wire));
+
+    blelr2::PacketHeaderV3 rxHdr{};
+    blelr2::ModulePayloadV3 rxBody{};
+    TEST_ASSERT_TRUE(blelr2::openModulePacketV3(wire, sizeof(wire), key, rxHdr, rxBody));
+
+    rules::TrackedAxleNode ax1{}, ax2{};
+    blelr2::populateTrackedAxlesFromBleV3(rxHdr.senderId24, rxHdr.seq, rxBody, 15000U, ax1, ax2);
+
+    TEST_ASSERT_TRUE(ax1.used);
+    TEST_ASSERT_TRUE(ax1.online);
+    TEST_ASSERT_TRUE(ax1.fromTrailer);
+    TEST_ASSERT_EQUAL_UINT8(rules::SLOT_TRAILER_A1, ax1.slot);
+    TEST_ASSERT_FALSE(ax1.redLatched);
+    TEST_ASSERT_TRUE(ax1.yellowLatched);
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 72.0f, ax1.telemetry.tempLeftC);
+
+    TEST_ASSERT_TRUE(ax2.used);
+    TEST_ASSERT_TRUE(ax2.online);
+    TEST_ASSERT_EQUAL_UINT8(rules::SLOT_TRAILER_A3, ax2.slot);
+    TEST_ASSERT_TRUE(ax2.redLatched);
+    TEST_ASSERT_TRUE(ax2.yellowLatched);
+    TEST_ASSERT_TRUE(ax2.rightIsHotSide);
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 108.5f, ax2.telemetry.tempRightC);
+
+    // Single-axle module (axle2Num == 0) must clear ax2.used
+    rxBody.axle2Num = 0U;
+    blelr2::populateTrackedAxlesFromBleV3(rxHdr.senderId24, rxHdr.seq, rxBody, 16000U, ax1, ax2);
+    TEST_ASSERT_TRUE(ax1.used);
+    TEST_ASSERT_FALSE(ax2.used);
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_c3_edge_dsp_256pt_fft_1000hz_sine);
@@ -2882,5 +3232,10 @@ int main(int argc, char** argv) {
     RUN_TEST(test_buzzer_rhythm_yellow_module_lost_and_reminder_fire_strictly_once);
     RUN_TEST(test_main_module_v2_defaults_to_truck_thresholds);
     RUN_TEST(test_cobblestone_filter_does_not_hide_single_bad_wheel_when_other_axle_shakes);
+    RUN_TEST(test_stale_gps_from_hung_modem_is_not_treated_as_fresh);
+    RUN_TEST(test_demo_mode_never_overwrites_or_dirties_saved_pairing);
+    RUN_TEST(test_https_tls_gate_cclk_timezone_and_asset_id_validation);
+    RUN_TEST(test_v1_unmapped_nodes_stay_unassigned_and_ble_map_parses_side);
+    RUN_TEST(test_cab_unit_v2_protocol_v3_axle_population);
     return UNITY_END();
 }
