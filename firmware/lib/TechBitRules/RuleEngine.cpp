@@ -10,8 +10,10 @@ namespace rules {
 namespace {
 
 // A single-sensor module reports its sensor on the left channel and marks the right one as a copy
+// via FLAG_RIGHT_MIRROR. A broken right thermocouple on a 2-channel axle sets FLAG_RIGHT_OPEN
+// without FLAG_RIGHT_MIRROR so bearing and L-vs-R vibration rules remain active.
 bool rightChannelIsCopy(uint8_t flags) {
-    return (flags & can2::FLAG_RIGHT_OPEN) != 0U && (flags & can2::FLAG_RIGHT_OK) == 0U;
+    return (flags & can2::FLAG_RIGHT_MIRROR) != 0U;
 }
 
 bool tempChannelOpen(uint8_t flags, bool rightSide) {
@@ -41,7 +43,7 @@ void restartWindow(WheelBaseline& b) {
 
 } // namespace
 
-RuleEngine::RuleEngine() : lastUpdateMs_(0) {
+RuleEngine::RuleEngine() : lastUpdateMs_(0), nextRedOrder_(0) {
     init();
 }
 
@@ -58,18 +60,22 @@ void RuleEngine::init() {
     std::snprintf(indicator_.wheelCode, sizeof(indicator_.wheelCode), "OK");
     std::snprintf(indicator_.detectedWheelCode, sizeof(indicator_.detectedWheelCode), "OK");
     lastUpdateMs_ = 0;
+    nextRedOrder_ = 0;
 }
 
 void RuleEngine::resetBaselines() {
     for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
         std::memset(&nodes_[i].baseLeft, 0, sizeof(WheelBaseline));
         std::memset(&nodes_[i].baseRight, 0, sizeof(WheelBaseline));
-        nodes_[i].yellowAccumMs    = 0;
-        nodes_[i].redAccumMs       = 0;
-        nodes_[i].yellowLatched    = false;
-        nodes_[i].redLatched       = false;
-        nodes_[i].shadowTriggered  = false;
-        nodes_[i].activityWindowMs = 0U;
+        nodes_[i].yellowAccumMs       = 0;
+        nodes_[i].redAccumMs          = 0;
+        nodes_[i].yellowLatched       = false;
+        nodes_[i].redLatched          = false;
+        nodes_[i].thermalAlarmLatched = false;
+        nodes_[i].thermalDeltaLatched = false;
+        nodes_[i].redLatchOrder       = 0U;
+        nodes_[i].shadowTriggered     = false;
+        nodes_[i].activityWindowMs    = 0U;
     }
 }
 
@@ -140,9 +146,10 @@ can2::AxleTelemetry RuleEngine::axleView(int primaryIdx, int partnerIdx) const {
         v.tonalityRight  = r.tonalityLeft;
         v.bandLowRight   = r.bandLowLeft;
         // Merge partner's left-channel sensor flags into the combined axle's right-channel flags
-        // so disconnected SHT40 / clipping on the right module is accurately known to thermal rules.
+        // and clear FLAG_RIGHT_MIRROR because the right wheel is now measured by the partner.
         uint8_t flags = static_cast<uint8_t>(
-            v.statusFlags & ~(can2::FLAG_RIGHT_OK | can2::FLAG_RIGHT_OPEN | can2::FLAG_RIGHT_CLIP));
+            v.statusFlags & ~(can2::FLAG_RIGHT_OK | can2::FLAG_RIGHT_OPEN |
+                              can2::FLAG_RIGHT_CLIP | can2::FLAG_RIGHT_MIRROR));
         if (r.statusFlags & can2::FLAG_LEFT_OK)   flags |= can2::FLAG_RIGHT_OK;
         if (r.statusFlags & can2::FLAG_LEFT_OPEN) flags |= can2::FLAG_RIGHT_OPEN;
         if (r.statusFlags & can2::FLAG_LEFT_CLIP) flags |= can2::FLAG_RIGHT_CLIP;
@@ -352,24 +359,31 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
                                    : 1.0f;
 
     // Rough cobblestone detection:
-    // - Multi-axle: >= 2 axles share elevated vibration simultaneously
+    // - Multi-axle: >= 2 axles vibrate SYMMETRICALLY high (an axle with one bad wheel does not count!)
     // - Single-axle MVP (e.g., Hyundai Santa Fe front L/R): both wheels vibrate symmetrically high
     uint8_t roughAxleCount = 0;
     const float roughThresh = (cfg_.vehicleClass == VEHICLE_CROSSOVER)
                                   ? std::min(cfg_.vibWarnRmsMmS, kCrossoverRoughRoadCapMmS)
                                   : cfg_.vibWarnRmsMmS;
+    const float minSideFloor = (cfg_.vehicleClass == VEHICLE_CROSSOVER)
+                                   ? kCrossoverSideVibFloorMmS
+                                   : kTruckSideVibFloorMmS;
     for (uint8_t u = 0; u < unitCount; ++u) {
         const can2::AxleTelemetry t = axleView(unitPrimary[u], unitPartner[u]);
-        const float meanV = 0.5f * (t.vibRmsLeft + t.vibRmsRight);
-        const float minV  = std::max(fleetFloor, std::min(t.vibRmsLeft, t.vibRmsRight));
-        const float maxV  = std::max(t.vibRmsLeft, t.vibRmsRight);
-        if (meanV >= roughThresh) {
+        const bool rightCopy = (unitPartner[u] < 0) &&
+                               (nodes_[unitPrimary[u]].side != SIDE_BOTH || rightChannelIsCopy(t.statusFlags));
+        const float minV = std::max(minSideFloor, std::min(t.vibRmsLeft, t.vibRmsRight));
+        const float maxV = std::max(t.vibRmsLeft, t.vibRmsRight);
+        const bool symmetricRough =
+            rightCopy
+                ? (t.vibRmsLeft >= roughThresh && (t.vibRmsLeft / fleetMeanVib) < kVibRatioCobblestoneMax)
+                : (t.vibRmsLeft >= roughThresh &&
+                   t.vibRmsRight >= roughThresh &&
+                   (maxV / minV) < kVibRatioCobblestoneMax);
+        if (symmetricRough) {
             ++roughAxleCount;
         }
-        if (unitCount == 1U &&
-            t.vibRmsLeft >= roughThresh &&
-            t.vibRmsRight >= roughThresh &&
-            (maxV / minV) < kVibRatioCobblestoneMax) {
+        if (unitCount == 1U && !rightCopy && symmetricRough) {
             roughAxleCount = 2U;
         }
     }
@@ -377,6 +391,7 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
 
     // 2. Evaluate each online axle node
     AlertSeverity highestDriverSev = SEV_GREEN;
+    uint32_t bestRedOrder = 0U;
     char highestWheelCode[8] = "OK";
 
     for (uint8_t u = 0; u < unitCount; ++u) {
@@ -385,11 +400,36 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
         TrackedAxleNode* partner = (partnerIdx >= 0) ? &nodes_[partnerIdx] : nullptr;
 
         const can2::AxleTelemetry t = axleView(unitPrimary[u], partnerIdx);
+
+        // If a single-wheel node previously inherited its axle latch from its now-offline partner
+        // on the opposite side, drop the inherited copy so only the offline faulty wheel holds it.
+        if (partner == nullptr && n.side != SIDE_BOTH && (n.yellowLatched || n.redLatched)) {
+            const bool ownIsRight = (n.side == SIDE_RIGHT);
+            if (n.rightIsHotSide != ownIsRight) {
+                n.yellowAccumMs       = 0U;
+                n.redAccumMs          = 0U;
+                n.yellowLatched       = false;
+                n.redLatched          = false;
+                n.thermalAlarmLatched = false;
+                n.thermalDeltaLatched = false;
+                n.redLatchOrder       = 0U;
+                n.rightIsHotSide      = ownIsRight;
+            }
+        }
+
+        // The right wheel of a pair keeps its state in the partner's own (left-channel) slot, so
+        // what that wheel has learned survives the pair forming or breaking up.
+        WheelBaseline& baseRight = (partner != nullptr) ? partner->baseLeft : n.baseRight;
+
+        // Does each sensor feel the road? Two really measured wheels are needed for any L-vs-R rule.
+        const bool rightMeasured = (partner != nullptr) ||
+                                   (n.side == SIDE_BOTH && !rightChannelIsCopy(t.statusFlags));
+
         // Protect thermal rules from disconnected SHT40/NTC fallback readings (25.0°C with FLAG_*_OPEN),
-        // and bypass all thermal math completely when tempRulesEnabled is false (vibration-only MVP v1).
+        // ignore mirrored single-sensor right channels, and bypass thermal math when tempRulesEnabled is false.
         const bool tempActive    = cfg_.tempRulesEnabled;
         const bool leftTempOpen  = !tempActive || tempChannelOpen(t.statusFlags, false);
-        const bool rightTempOpen = !tempActive || tempChannelOpen(t.statusFlags, true);
+        const bool rightTempOpen = !tempActive || !rightMeasured || tempChannelOpen(t.statusFlags, true);
         float maxTemp = 0.0f;
         float tempDelta = 0.0f;
         if (tempActive) {
@@ -404,14 +444,6 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
                             ? std::fabs(t.tempLeftC - t.tempRightC)
                             : 0.0f;
         }
-
-        // The right wheel of a pair keeps its state in the partner's own (left-channel) slot, so
-        // what that wheel has learned survives the pair forming or breaking up.
-        WheelBaseline& baseRight = (partner != nullptr) ? partner->baseLeft : n.baseRight;
-
-        // Does each sensor feel the road? Two really measured wheels are needed for any L-vs-R rule.
-        const bool rightMeasured = (partner != nullptr) ||
-                                   (n.side == SIDE_BOTH && !rightChannelIsCopy(t.statusFlags));
         updateWheelActivity(n.baseLeft, t.vibRmsLeft);
         updateWheelActivity(baseRight, t.vibRmsRight);
         n.activityWindowMs += dtMs;
@@ -435,22 +467,25 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
         const bool hasRoadReference = rightMeasured && !leftSilent && !rightSilent;
 
         // Identify hot/stressed side cleanly (thermal delta >= kTempHotSideWinDeltaC wins; otherwise vibration/kurtosis).
+        // Lock the selected side while an alarm is latched so frame-to-frame noise never bounces L <-> R.
         // Kurtosis only counts on a wheel that is rolling: on a resting sensor it is the kurtosis of
         // amplifier noise (7..11 parked against 3..5 driving on the recorded drives).
-        if (tempDelta >= kTempHotSideWinDeltaC) {
-            n.rightIsHotSide = (t.tempRightC > t.tempLeftC);
-        } else if (!leftTempOpen && rightTempOpen && t.tempLeftC >= cfg_.tempWarnC) {
-            n.rightIsHotSide = false;
-        } else if (leftTempOpen && !rightTempOpen && t.tempRightC >= cfg_.tempWarnC) {
-            n.rightIsHotSide = true;
-        } else if (leftSilent != rightSilent) {
-            n.rightIsHotSide = leftSilent;
-        } else {
-            const float scoreL = t.vibRmsLeft +
-                ((n.baseLeft.moving && t.kurtosisLeft >= cfg_.kurtosisWarn) ? kKurtosisHotSideBonus : 0.0f);
-            const float scoreR = t.vibRmsRight +
-                ((baseRight.moving && t.kurtosisRight >= cfg_.kurtosisWarn) ? kKurtosisHotSideBonus : 0.0f);
-            n.rightIsHotSide = (scoreR > scoreL);
+        if (!(n.yellowLatched || n.redLatched)) {
+            if (tempDelta >= kTempHotSideWinDeltaC) {
+                n.rightIsHotSide = (t.tempRightC > t.tempLeftC);
+            } else if (!leftTempOpen && rightTempOpen && t.tempLeftC >= cfg_.tempWarnC) {
+                n.rightIsHotSide = false;
+            } else if (leftTempOpen && !rightTempOpen && t.tempRightC >= cfg_.tempWarnC) {
+                n.rightIsHotSide = true;
+            } else if (leftSilent != rightSilent) {
+                n.rightIsHotSide = leftSilent;
+            } else {
+                const float scoreL = t.vibRmsLeft +
+                    ((n.baseLeft.moving && t.kurtosisLeft >= cfg_.kurtosisWarn) ? kKurtosisHotSideBonus : 0.0f);
+                const float scoreR = t.vibRmsRight +
+                    ((baseRight.moving && t.kurtosisRight >= cfg_.kurtosisWarn) ? kKurtosisHotSideBonus : 0.0f);
+                n.rightIsHotSide = (scoreR > scoreL);
+            }
         }
 
         // A single-wheel node without its partner only knows its own wheel: both of its channels
@@ -459,14 +494,17 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
             n.rightIsHotSide = (n.side == SIDE_RIGHT);
         }
 
-        const float minSideFloor = (cfg_.vehicleClass == VEHICLE_CROSSOVER)
-                                       ? kCrossoverSideVibFloorMmS
-                                       : kTruckSideVibFloorMmS;
         const float minSideVib   = std::max(minSideFloor, std::min(t.vibRmsLeft, t.vibRmsRight));
         const float maxSideVib   = std::max(t.vibRmsLeft, t.vibRmsRight);
         // A sensor that does not react to the road would otherwise look like a permanent imbalance
         const float sideRatio    = (leftSilent || rightSilent) ? 1.0f : (maxSideVib / minSideVib);
         const float peerRatio    = maxSideVib / fleetMeanVib;
+        // Cobblestone only suppresses axles whose own wheels shake symmetrically (or match peers on
+        // single-sensor nodes); a single bad wheel standing out is never hidden by rough road.
+        const bool axleRoughSuppressed =
+            roughRoadAllWheels &&
+            (hasRoadReference ? (sideRatio < kVibRatioCobblestoneMax)
+                              : (peerRatio < kVibRatioCobblestoneMax));
 
         const float hotCrest     = n.rightIsHotSide ? t.crestRight : t.crestLeft;
         const float hotKurtosis  = n.rightIsHotSide ? t.kurtosisRight : t.kurtosisLeft;
@@ -498,7 +536,7 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
             hotMoving &&
             hasRoadReference &&
             !transientPothole &&
-            !roughRoadAllWheels &&
+            !axleRoughSuppressed &&
             (hotKurtosis >= cfg_.kurtosisWarn) &&
             (hotHfEnergy >= cfg_.hfEnergyWarn) &&
             (sideRatio >= kVibRatioBearingMin);
@@ -513,7 +551,7 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
             hotMoving &&
             hasRoadReference &&
             !transientPothole &&
-            !roughRoadAllWheels &&
+            !axleRoughSuppressed &&
             (hotZScore >= cfg_.zScoreWarn) &&
             (sideRatio >= kVibRatioZDriftMin);
 
@@ -523,22 +561,25 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
             hotMoving &&
             hasRoadReference &&
             !transientPothole &&
-            !roughRoadAllWheels &&
+            !axleRoughSuppressed &&
             (hotZScore >= cfg_.zScoreCrit) &&
             (sideRatio >= cfg_.vibDeltaRatioWarn) &&
             (hotKurtosis >= cfg_.kurtosisWarn || hotHfEnergy >= cfg_.hfEnergyWarn);
 
         // Hard critical RED condition
-        const bool tempCritCond = tempActive &&
-            ((maxTemp >= cfg_.tempCritC) || (tempDelta >= cfg_.axleTempDeltaCritC));
-        const bool tempWarnCond = tempActive &&
-            ((maxTemp >= cfg_.tempWarnC) || (tempDelta >= cfg_.axleTempDeltaWarnC));
+        const bool absTempCrit  = tempActive && (maxTemp >= cfg_.tempCritC);
+        const bool absTempWarn  = tempActive && (maxTemp >= cfg_.tempWarnC);
+        const bool deltaTempCrit = tempActive && (tempDelta >= cfg_.axleTempDeltaCritC);
+        const bool deltaTempWarn = tempActive && (tempDelta >= cfg_.axleTempDeltaWarnC);
+        const bool tempCritCond = absTempCrit || deltaTempCrit;
+        const bool tempWarnCond = absTempWarn || deltaTempWarn;
 
+        const float redRatio = hasRoadReference ? std::max(sideRatio, peerRatio) : peerRatio;
         const bool redCond =
             tempCritCond ||
             baselineDriftCrit ||
-            (!transientPothole && !roughRoadAllWheels &&
-             maxSideVib >= cfg_.vibCritRmsMmS && peerRatio >= cfg_.vibDeltaRatioWarn);
+            (!transientPothole && !axleRoughSuppressed &&
+             maxSideVib >= cfg_.vibCritRmsMmS && redRatio >= cfg_.vibDeltaRatioWarn);
 
         // Warning YELLOW condition (sustained > 60 s ignores potholes!)
         const bool yellowCond =
@@ -546,7 +587,7 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
             tempWarnCond ||
             mlBearingImpulse ||
             baselineDriftWarn ||
-            (!transientPothole && !roughRoadAllWheels &&
+            (!transientPothole && !axleRoughSuppressed &&
              sideRatio >= cfg_.vibDeltaRatioWarn && maxSideVib >= cfg_.vibWarnRmsMmS);
 
         // Shadow Mode condition (early subtle anomaly: logs to Cloud Black Box silently)
@@ -554,7 +595,7 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
             cfg_.shadowModeEnabled &&
             !yellowCond &&
             !transientPothole &&
-            !roughRoadAllWheels &&
+            !axleRoughSuppressed &&
             // Vibration clauses only for a rolling wheel with a live road-reference partner:
             // resting sensors differ by amplifier noise, and a knock sensor's normal HF floor is ~0.64.
             ((hotMoving && hasRoadReference && sideRatio >= cfg_.shadowVibRatio) ||
@@ -562,23 +603,54 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
              (hotMoving && hasRoadReference && hotBase.ready &&
               hotZScore >= kZScoreShadowSupport && hotHfEnergy >= kShadowHfEnergyMin));
 
+        // Hold an already-latched thermal alarm if the hot wheel's thermocouple opens — or if a
+        // ΔT-based thermal alarm loses either real thermocouple on the axle (ignores mirrored right!).
+        const bool rightRealOpen = rightMeasured && rightTempOpen;
+        const bool hotTempOpen   = n.rightIsHotSide ? rightRealOpen : leftTempOpen;
+        const bool pairTempOpen  = leftTempOpen || rightRealOpen;
+        const bool tcLossHold    = tempActive && n.thermalAlarmLatched &&
+                                   (hotTempOpen || (n.thermalDeltaLatched && pairTempOpen));
+        const bool holdRedOnOpenTc    = n.redLatched && tcLossHold;
+        const bool holdYellowOnOpenTc = n.yellowLatched && tcLossHold;
+
         if (redCond) {
             n.redAccumMs = std::min<uint32_t>(n.redAccumMs + dtMs, cfg_.redConfirmMs + 5000U);
-        } else {
+            if (tempCritCond && n.redLatched) {
+                n.thermalAlarmLatched = true;
+                if (deltaTempCrit && !absTempCrit) n.thermalDeltaLatched = true;
+            }
+        } else if (!holdRedOnOpenTc) {
             const uint32_t dec = dtMs * 2U;
             n.redAccumMs = (n.redAccumMs > dec) ? (n.redAccumMs - dec) : 0U;
-            if (n.redAccumMs == 0U) n.redLatched = false;
+            if (n.redAccumMs == 0U) {
+                n.redLatched    = false;
+                n.redLatchOrder = 0U;
+            }
         }
 
         if (yellowCond) {
             n.yellowAccumMs = std::min<uint32_t>(n.yellowAccumMs + dtMs, cfg_.yellowConfirmMs + 5000U);
+            if ((tempWarnCond || tempCritCond) && n.yellowLatched) {
+                n.thermalAlarmLatched = true;
+                if ((deltaTempWarn && !absTempWarn) || (deltaTempCrit && !absTempCrit)) {
+                    n.thermalDeltaLatched = true;
+                }
+            }
+        } else if (holdYellowOnOpenTc || holdRedOnOpenTc) {
+            // Keep latched thermal warning intact while thermocouple remains open
         } else if (transientPothole) {
             const uint32_t slowDec = dtMs / 2U;
             n.yellowAccumMs = (n.yellowAccumMs > slowDec) ? (n.yellowAccumMs - slowDec) : 0U;
         } else {
             const uint32_t dec = dtMs * 2U;
             n.yellowAccumMs = (n.yellowAccumMs > dec) ? (n.yellowAccumMs - dec) : 0U;
-            if (n.yellowAccumMs == 0U) n.yellowLatched = false;
+            if (n.yellowAccumMs == 0U) {
+                n.yellowLatched = false;
+                if (!n.redLatched) {
+                    n.thermalAlarmLatched = false;
+                    n.thermalDeltaLatched = false;
+                }
+            }
         }
 
         const char* reason = "NORMAL";
@@ -592,14 +664,18 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
             reason = "BASELINE_ZSCORE_DRIFT";
         } else if (yellowCond) {
             reason = "VIB_SPIKE";
-        } else if (roughRoadAllWheels) {
+        } else if ((holdRedOnOpenTc || holdYellowOnOpenTc) && n.lastReason[0] != '\0') {
+            reason = nullptr; // Preserve original thermal alarm reason while held on open thermocouple
+        } else if (axleRoughSuppressed) {
             reason = "COBBLESTONE_FILTERED";
         } else if (transientPothole) {
             reason = "POTHOLE_GUARD";
         } else if (leftSilent || rightSilent) {
             reason = "SENSOR_WEAK_SIGNAL";
         }
-        std::snprintf(n.lastReason, sizeof(n.lastReason), "%s", reason);
+        if (reason != nullptr) {
+            std::snprintf(n.lastReason, sizeof(n.lastReason), "%s", reason);
+        }
 
         // A sensor whose level barely follows the road is reported once as a silent (shadow) event:
         // it is a fault of the system, not a hazard at the wheel, so the driver is not alarmed.
@@ -621,20 +697,37 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
 
         // Edge-triggered Black Box uploads when entering RED, YELLOW, or SHADOW
         if (n.redAccumMs >= cfg_.redConfirmMs && !n.redLatched) {
-            n.redLatched      = true;
-            n.yellowLatched   = true;
-            evt.triggered     = true;
-            evt.severity      = SEV_RED;
-            evt.triggerNodeId = hotNodeId;
-            formatWheelCode(n.slot, n.rightIsHotSide, evt.wheelCode);
-            std::snprintf(evt.reason, sizeof(evt.reason), "%s", reason);
+            n.redLatched    = true;
+            n.yellowLatched = true;
+            n.redLatchOrder = ++nextRedOrder_;
+            if (tempCritCond || tempWarnCond) {
+                n.thermalAlarmLatched = true;
+                if ((deltaTempCrit && !absTempCrit) || (deltaTempWarn && !absTempWarn)) {
+                    n.thermalDeltaLatched = true;
+                }
+            }
+            if (!evt.triggered || evt.severity < SEV_RED) {
+                evt.triggered     = true;
+                evt.severity      = SEV_RED;
+                evt.triggerNodeId = hotNodeId;
+                formatWheelCode(n.slot, n.rightIsHotSide, evt.wheelCode);
+                std::snprintf(evt.reason, sizeof(evt.reason), "%s", n.lastReason);
+            }
         } else if (n.yellowAccumMs >= cfg_.yellowConfirmMs && !n.yellowLatched) {
-            n.yellowLatched   = true;
-            evt.triggered     = true;
-            evt.severity      = SEV_YELLOW;
-            evt.triggerNodeId = hotNodeId;
-            formatWheelCode(n.slot, n.rightIsHotSide, evt.wheelCode);
-            std::snprintf(evt.reason, sizeof(evt.reason), "%s", reason);
+            n.yellowLatched = true;
+            if (tempWarnCond || tempCritCond) {
+                n.thermalAlarmLatched = true;
+                if ((deltaTempWarn && !absTempWarn) || (deltaTempCrit && !absTempCrit)) {
+                    n.thermalDeltaLatched = true;
+                }
+            }
+            if (!evt.triggered || evt.severity < SEV_YELLOW) {
+                evt.triggered     = true;
+                evt.severity      = SEV_YELLOW;
+                evt.triggerNodeId = hotNodeId;
+                formatWheelCode(n.slot, n.rightIsHotSide, evt.wheelCode);
+                std::snprintf(evt.reason, sizeof(evt.reason), "%s", n.lastReason);
+            }
         } else if (shadowCond && !n.shadowTriggered) {
             n.shadowTriggered = true;
             if (!evt.triggered) {
@@ -659,8 +752,11 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
         }
 
         if (n.redLatched) {
-            highestDriverSev = SEV_RED;
-            formatWheelCode(n.slot, n.rightIsHotSide, highestWheelCode);
+            if (highestDriverSev < SEV_RED || n.redLatchOrder >= bestRedOrder) {
+                highestDriverSev = SEV_RED;
+                bestRedOrder     = n.redLatchOrder;
+                formatWheelCode(n.slot, n.rightIsHotSide, highestWheelCode);
+            }
         } else if (n.yellowLatched && highestDriverSev < SEV_YELLOW) {
             highestDriverSev = SEV_YELLOW;
             formatWheelCode(n.slot, n.rightIsHotSide, highestWheelCode);
@@ -668,13 +764,34 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
 
         // The right-hand module of a pair shows the axle's state too (display, status, logs)
         if (partner != nullptr) {
-            partner->yellowAccumMs   = n.yellowAccumMs;
-            partner->redAccumMs      = n.redAccumMs;
-            partner->yellowLatched   = n.yellowLatched;
-            partner->redLatched      = n.redLatched;
-            partner->shadowTriggered = n.shadowTriggered;
-            partner->rightIsHotSide  = n.rightIsHotSide;
+            partner->yellowAccumMs       = n.yellowAccumMs;
+            partner->redAccumMs          = n.redAccumMs;
+            partner->yellowLatched       = n.yellowLatched;
+            partner->redLatched          = n.redLatched;
+            partner->thermalAlarmLatched = n.thermalAlarmLatched;
+            partner->thermalDeltaLatched = n.thermalDeltaLatched;
+            partner->redLatchOrder       = n.redLatchOrder;
+            partner->shadowTriggered     = n.shadowTriggered;
+            partner->rightIsHotSide      = n.rightIsHotSide;
             std::snprintf(partner->lastReason, sizeof(partner->lastReason), "%s", n.lastReason);
+        }
+    }
+
+    // 2b. Retain latched alarms on nodes that went offline (e.g. burning harness / silent C3 node)
+    // until driver acknowledges via acknowledgeHeldAlarms() or the node comes back healthy.
+    for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+        const TrackedAxleNode& n = nodes_[i];
+        if (!n.used || n.online) continue;
+        if (n.side != SIDE_BOTH && ((n.side == SIDE_RIGHT) != n.rightIsHotSide)) continue;
+        if (n.redLatched) {
+            if (highestDriverSev < SEV_RED || n.redLatchOrder >= bestRedOrder) {
+                highestDriverSev = SEV_RED;
+                bestRedOrder     = n.redLatchOrder;
+                formatWheelCode(n.slot, n.rightIsHotSide, highestWheelCode);
+            }
+        } else if (n.yellowLatched && highestDriverSev < SEV_YELLOW) {
+            highestDriverSev = SEV_YELLOW;
+            formatWheelCode(n.slot, n.rightIsHotSide, highestWheelCode);
         }
     }
 
@@ -695,6 +812,89 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
     indicator_.offlineNodeCount = offlineCount;
 
     return evt;
+}
+
+bool RuleEngine::acknowledgeHeldAlarms() {
+    auto clearNodeLatch = [](TrackedAxleNode& nd) {
+        nd.yellowAccumMs       = 0U;
+        nd.redAccumMs          = 0U;
+        nd.yellowLatched       = false;
+        nd.redLatched          = false;
+        nd.thermalAlarmLatched = false;
+        nd.thermalDeltaLatched = false;
+        nd.redLatchOrder       = 0U;
+    };
+
+    bool clearedAny = false;
+    for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+        TrackedAxleNode& n = nodes_[i];
+        if (!n.used || (!n.yellowLatched && !n.redLatched)) continue;
+
+        if (!n.online) {
+            clearNodeLatch(n);
+            clearedAny = true;
+            continue;
+        }
+
+        // Skip the right-side partner of a live L+R pair; it is handled together with its left primary
+        if (n.pairedNow && n.side == SIDE_RIGHT) continue;
+
+        const int partnerIdx = n.pairedNow ? findAxlePartner(i) : -1;
+        const can2::AxleTelemetry t = axleView(i, partnerIdx);
+        const bool rightMeasured = (partnerIdx >= 0) ||
+                                   (n.side == SIDE_BOTH && !rightChannelIsCopy(t.statusFlags));
+        const bool leftOpen      = tempChannelOpen(t.statusFlags, false);
+        const bool rightRealOpen = rightMeasured && tempChannelOpen(t.statusFlags, true);
+        const bool hotTempOpen   = n.rightIsHotSide ? rightRealOpen : leftOpen;
+        const bool pairTempOpen  = leftOpen || rightRealOpen;
+        const bool heldByOpenTc  = cfg_.tempRulesEnabled && n.thermalAlarmLatched &&
+                                   (hotTempOpen || (n.thermalDeltaLatched && pairTempOpen));
+
+        // Do NOT clear an online node whose remaining working thermocouple is still actively hot
+        const bool liveTempStillHot = cfg_.tempRulesEnabled &&
+                                      ((!leftOpen && t.tempLeftC >= cfg_.tempWarnC) ||
+                                       (rightMeasured && !rightRealOpen && t.tempRightC >= cfg_.tempWarnC));
+        if (heldByOpenTc && !liveTempStillHot) {
+            clearNodeLatch(n);
+            if (partnerIdx >= 0) {
+                clearNodeLatch(nodes_[partnerIdx]);
+            }
+            clearedAny = true;
+        }
+    }
+    if (!clearedAny) return false;
+
+    // Refresh indicator immediately from any remaining live latched alarms
+    AlertSeverity highestDriverSev = SEV_GREEN;
+    uint32_t bestRedOrder = 0U;
+    char highestWheelCode[8] = "OK";
+    for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+        const TrackedAxleNode& n = nodes_[i];
+        if (!n.used || !n.online) continue;
+        if (n.pairedNow && n.side == SIDE_RIGHT) continue;
+        if (n.redLatched) {
+            if (highestDriverSev < SEV_RED || n.redLatchOrder >= bestRedOrder) {
+                highestDriverSev = SEV_RED;
+                bestRedOrder     = n.redLatchOrder;
+                formatWheelCode(n.slot, n.rightIsHotSide, highestWheelCode);
+            }
+        } else if (n.yellowLatched && highestDriverSev < SEV_YELLOW) {
+            highestDriverSev = SEV_YELLOW;
+            formatWheelCode(n.slot, n.rightIsHotSide, highestWheelCode);
+        }
+    }
+    indicator_.detectedSeverity = highestDriverSev;
+    std::snprintf(indicator_.detectedWheelCode, sizeof(indicator_.detectedWheelCode), "%s", highestWheelCode);
+    if (cfg_.silentPilotMode) {
+        indicator_.driverSeverity = SEV_GREEN;
+        indicator_.buzzerOn       = false;
+        std::snprintf(indicator_.wheelCode, sizeof(indicator_.wheelCode), "OK");
+    } else {
+        indicator_.driverSeverity = highestDriverSev;
+        indicator_.buzzerOn       = (highestDriverSev == SEV_RED);
+        std::snprintf(indicator_.wheelCode, sizeof(indicator_.wheelCode), "%s", highestWheelCode);
+    }
+    return true;
 }
 
 } // namespace rules

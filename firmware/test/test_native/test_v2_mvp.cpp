@@ -9,6 +9,7 @@
 #include "RuleEngine.h"
 #include "TypeKThermocouple.h"
 #include "VibrationDSP.h"
+#include "BuzzerRhythm.h"
 #include "CabPacket.h"
 #include "CabState.h"
 #include "DemoScript.h"
@@ -284,7 +285,7 @@ static can2::AxleTelemetry singleSensorFrame(uint32_t nodeId, float tempC, float
     t.vibRmsRight = vibRms;
     t.vibPeakLeft = t.vibPeakRight = vibRms * 2.6f;
     t.crestLeft   = t.crestRight   = 2.6f;
-    t.statusFlags = can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OPEN;
+    t.statusFlags = can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OPEN | can2::FLAG_RIGHT_MIRROR;
     return t;
 }
 
@@ -767,7 +768,7 @@ void test_disconnected_temp_sensor_never_triggers_false_delta_temp_on_pair(void)
         t += 1000;
         can2::AxleTelemetry l = singleSensorFrame(0xAA0031U, 48.0f, 1.0f);
         can2::AxleTelemetry r = singleSensorFrame(0xAA0032U, 25.0f, 1.0f);
-        r.statusFlags = can2::FLAG_LEFT_OPEN | can2::FLAG_RIGHT_OPEN; // SHT40 unplugged on right module
+        r.statusFlags = can2::FLAG_LEFT_OPEN | can2::FLAG_RIGHT_OPEN | can2::FLAG_RIGHT_MIRROR; // SHT40 unplugged on right module
         engine.onAxleTelemetry(l, false, t);
         engine.onAxleTelemetry(r, false, t);
         auto evt = engine.update(t);
@@ -781,7 +782,7 @@ void test_disconnected_temp_sensor_never_triggers_false_delta_temp_on_pair(void)
         t += 1000;
         can2::AxleTelemetry l = singleSensorFrame(0xAA0031U, 76.0f, 1.0f);
         can2::AxleTelemetry r = singleSensorFrame(0xAA0032U, 25.0f, 1.0f);
-        r.statusFlags = can2::FLAG_LEFT_OPEN | can2::FLAG_RIGHT_OPEN;
+        r.statusFlags = can2::FLAG_LEFT_OPEN | can2::FLAG_RIGHT_OPEN | can2::FLAG_RIGHT_MIRROR;
         engine.onAxleTelemetry(l, false, t);
         engine.onAxleTelemetry(r, false, t);
         auto evt = engine.update(t);
@@ -2131,6 +2132,703 @@ void test_s3_health_json_serialization_full_12_nodes_and_buffer_safety(void) {
     TEST_ASSERT_EQUAL_STRING("{\"ok\":true}", tiny);
 }
 
+// ---- Pre-road-test safety regressions (items 2-7) ----
+
+void test_rule_engine_holds_alarm_when_thermocouple_opens_or_node_goes_offline(void) {
+    // 1. Active thermal RED must NOT vanish if the thermocouple melts / opens
+    rules::RuleEngine engine;
+    engine.init();
+    engine.config().vehicleClass = rules::VEHICLE_TRUCK;
+    engine.assignNodeSlot(0x550010U, rules::SLOT_TRACTOR_A1, rules::SIDE_BOTH);
+
+    uint32_t t = 1000U;
+    for (int i = 0; i < 7; ++i) {
+        t += 1000U;
+        can2::AxleTelemetry hot{0x550010U, 35.0f, 105.0f, 1.2f, 1.4f, 3.0f, 3.5f, 2.5f, 2.5f, 220, 220,
+                                can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OK, static_cast<uint8_t>(i + 1)};
+        engine.onAxleTelemetry(hot, false, t);
+        engine.update(t);
+    }
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, engine.indicator().driverSeverity);
+    TEST_ASSERT_EQUAL_STRING("T1-R", engine.indicator().wheelCode);
+
+    // Right thermocouple opens (reports 25 C dummy + FLAG_RIGHT_OPEN) -> alarm MUST stay RED!
+    for (int i = 0; i < 20; ++i) {
+        t += 1000U;
+        can2::AxleTelemetry openTc{0x550010U, 35.0f, 25.0f, 1.2f, 1.2f, 3.0f, 3.0f, 2.5f, 2.5f, 220, 220,
+                                   can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OPEN, static_cast<uint8_t>(i + 10)};
+        engine.onAxleTelemetry(openTc, false, t);
+        engine.update(t);
+        TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, engine.indicator().driverSeverity);
+        TEST_ASSERT_EQUAL_STRING("T1-R", engine.indicator().wheelCode);
+        TEST_ASSERT_EQUAL_STRING("TEMP_CRITICAL_BRAKE", engine.nodes()[0].lastReason);
+    }
+
+    // Reconnecting a cooled thermocouple lets the alarm decay naturally
+    for (int i = 0; i < 10; ++i) {
+        t += 1000U;
+        can2::AxleTelemetry cool{0x550010U, 35.0f, 36.0f, 1.2f, 1.2f, 3.0f, 3.0f, 2.5f, 2.5f, 220, 220,
+                                 can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OK, static_cast<uint8_t>(i + 40)};
+        engine.onAxleTelemetry(cool, false, t);
+        engine.update(t);
+    }
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, engine.indicator().driverSeverity);
+
+    // 2. v1 / CAN node going offline during an active alarm MUST retain the alarm until acknowledged
+    rules::RuleEngine v1;
+    v1.init();
+    v1.assignNodeSlot(0xAA1001U, rules::SLOT_TRACTOR_A1, rules::SIDE_LEFT);
+    v1.assignNodeSlot(0xAA1002U, rules::SLOT_TRACTOR_A1, rules::SIDE_RIGHT);
+
+    t = 1000U;
+    for (int i = 0; i < 8; ++i) {
+        t += 1000U;
+        v1.onAxleTelemetry(singleSensorFrame(0xAA1001U, 34.0f, 1.0f), false, t);
+        v1.onAxleTelemetry(singleSensorFrame(0xAA1002U, 102.0f, 1.0f), false, t);
+        v1.update(t);
+    }
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, v1.indicator().driverSeverity);
+    TEST_ASSERT_EQUAL_STRING("T1-R", v1.indicator().wheelCode);
+
+    // Burning right module stops transmitting (> 5 s offline timeout) while healthy left stays online
+    // -> must retain RED on T1-R and must NOT clear live paired RED via acknowledgeHeldAlarms() beforehand
+    TEST_ASSERT_FALSE(v1.acknowledgeHeldAlarms());
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, v1.indicator().driverSeverity);
+
+    for (int i = 0; i < 12; ++i) {
+        t += 1000U;
+        v1.onAxleTelemetry(singleSensorFrame(0xAA1001U, 34.0f, 1.0f), false, t);
+        v1.update(t);
+    }
+    TEST_ASSERT_EQUAL_UINT8(1U, v1.indicator().offlineNodeCount);
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, v1.indicator().driverSeverity);
+    TEST_ASSERT_EQUAL_STRING("T1-R", v1.indicator().wheelCode);
+
+    // Driver confirmation clears the offline-held alarm cleanly
+    TEST_ASSERT_TRUE(v1.acknowledgeHeldAlarms());
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, v1.indicator().driverSeverity);
+    TEST_ASSERT_EQUAL_STRING("OK", v1.indicator().wheelCode);
+
+    // 3. Paired L+R YELLOW where hot right partner goes offline: online left must NOT falsely report T1-L!
+    rules::RuleEngine v1Y;
+    v1Y.init();
+    v1Y.config().yellowConfirmMs = 5000U;
+    v1Y.assignNodeSlot(0xAA2001U, rules::SLOT_TRACTOR_A1, rules::SIDE_LEFT);
+    v1Y.assignNodeSlot(0xAA2002U, rules::SLOT_TRACTOR_A1, rules::SIDE_RIGHT);
+    t = 1000U;
+    for (int i = 0; i < 7; ++i) {
+        t += 1000U;
+        v1Y.onAxleTelemetry(singleSensorFrame(0xAA2001U, 34.0f, 1.0f), false, t);
+        v1Y.onAxleTelemetry(singleSensorFrame(0xAA2002U, 60.0f, 1.0f), false, t);
+        v1Y.update(t);
+    }
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_YELLOW, v1Y.indicator().driverSeverity);
+    TEST_ASSERT_EQUAL_STRING("T1-R", v1Y.indicator().wheelCode);
+    for (int i = 0; i < 10; ++i) {
+        t += 1000U;
+        v1Y.onAxleTelemetry(singleSensorFrame(0xAA2001U, 34.0f, 1.0f), false, t);
+        v1Y.update(t);
+        TEST_ASSERT_EQUAL_UINT8(rules::SEV_YELLOW, v1Y.indicator().driverSeverity);
+        TEST_ASSERT_EQUAL_STRING("T1-R", v1Y.indicator().wheelCode);
+    }
+
+    // 4. Lone unpaired single-sensor C3 node (FLAG_RIGHT_OPEN | FLAG_RIGHT_MIRROR) MUST decay when cooled!
+    rules::RuleEngine loneC3;
+    loneC3.init();
+    loneC3.assignNodeSlot(0xAA3001U, rules::SLOT_TRACTOR_A1, rules::SIDE_BOTH);
+    t = 1000U;
+    for (int i = 0; i < 7; ++i) {
+        t += 1000U;
+        loneC3.onAxleTelemetry(singleSensorFrame(0xAA3001U, 102.0f, 1.0f), false, t);
+        loneC3.update(t);
+    }
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, loneC3.indicator().driverSeverity);
+    for (int i = 0; i < 10; ++i) {
+        t += 1000U;
+        loneC3.onAxleTelemetry(singleSensorFrame(0xAA3001U, 35.0f, 1.0f), false, t);
+        loneC3.update(t);
+    }
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, loneC3.indicator().driverSeverity);
+
+    // 5. 2-channel axle where RIGHT TC was already open before LEFT overheated: when LEFT cools, alarm decays!
+    rules::RuleEngine preOpen;
+    preOpen.init();
+    preOpen.config().vehicleClass = rules::VEHICLE_TRUCK;
+    preOpen.assignNodeSlot(0x550099U, rules::SLOT_TRACTOR_A1, rules::SIDE_BOTH);
+    t = 1000U;
+    for (int i = 0; i < 7; ++i) {
+        t += 1000U;
+        can2::AxleTelemetry hotL{0x550099U, 102.0f, 25.0f, 1.2f, 1.2f, 3.0f, 3.0f, 2.6f, 2.6f, 200, 200,
+                                 can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OPEN, static_cast<uint8_t>(i + 1)};
+        preOpen.onAxleTelemetry(hotL, false, t);
+        preOpen.update(t);
+    }
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, preOpen.indicator().driverSeverity);
+    TEST_ASSERT_EQUAL_STRING("T1-L", preOpen.indicator().wheelCode);
+    // While LEFT is still actively hot at 102 C, acknowledgeHeldAlarms() MUST NOT clear it
+    TEST_ASSERT_FALSE(preOpen.acknowledgeHeldAlarms());
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, preOpen.indicator().driverSeverity);
+    // Once LEFT cools down on its own live sensor, alarm decays cleanly to GREEN
+    for (int i = 0; i < 10; ++i) {
+        t += 1000U;
+        can2::AxleTelemetry coolL{0x550099U, 35.0f, 25.0f, 1.2f, 1.2f, 3.0f, 3.0f, 2.6f, 2.6f, 200, 200,
+                                  can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OPEN, static_cast<uint8_t>(i + 20)};
+        preOpen.onAxleTelemetry(coolL, false, t);
+        preOpen.update(t);
+    }
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, preOpen.indicator().driverSeverity);
+}
+
+void test_cab_holds_red_and_yellow_alarm_on_module_silence_until_driver_ack(void) {
+    cab::CabState st;
+    st.init(0xA1B2C3U, 10U, "3.1.0");
+    st.setPairedTractor(0x100001U, "TR_001");
+    st.setPairedTrailer(0x200042U, "TL_042");
+
+    // 1. Trailer RED -> trailer goes silent (> 120 s) -> RED MUST remain active until knob press!
+    blelr2::PacketHeaderV3 hdrTl{};
+    hdrTl.senderId24 = 0x200042U; hdrTl.bootCount = 1U; hdrTl.seq = 1U;
+    blelr2::ModulePayloadV3 bodyTl{};
+    bodyTl.role           = blelr2::ROLE_TRAILER;
+    std::snprintf(bodyTl.assetId, sizeof(bodyTl.assetId), "TL_042");
+    bodyTl.axleTotalCount = 3U; bodyTl.axle1Num = 1U; bodyTl.axle2Num = 3U;
+    bodyTl.driverSeverity = rules::SEV_RED;
+    bodyTl.alarmId        = 15U;
+    bodyTl.reasonCode     = blelr2::REASON_TEMP_CRITICAL_BRAKE;
+    std::snprintf(bodyTl.wheelCode, sizeof(bodyTl.wheelCode), "P3-L");
+    bodyTl.wheels[2].tempDeciC  = 1045; // 104.5 C
+    bodyTl.wheels[2].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_ALARM_HOT | blelr2::WHL_FLAG_ALARM_RED;
+    bodyTl.wheels[3].tempDeciC  = 450;
+    bodyTl.wheels[3].wheelFlags = blelr2::WHL_FLAG_TEMP_OK;
+
+    st.onModulePacket(hdrTl, bodyTl, -70, 1000U);
+    st.update(130000U); // 129 s silence -> MOD_LINK_LOST!
+    auto snap = st.snapshot();
+    TEST_ASSERT_EQUAL_UINT8(cab::MOD_LINK_LOST, snap.trailer.link);
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, snap.highestSeverity);
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_RED_FULL, snap.screen);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_RED_CONTINUOUS, snap.buzzerPattern);
+    TEST_ASSERT_EQUAL_STRING("P3-L", snap.alarmWheelCode);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 104.5f, snap.alarmTempC);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 59.5f, snap.alarmDeltaC);
+
+    // Driver presses knob -> confirms lost-module RED -> releases to SCR_MAIN showing link lost
+    st.onKnobPress(131000U);
+    snap = st.snapshot();
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, snap.highestSeverity);
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_MAIN, snap.screen);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_OFF, snap.buzzerPattern);
+    TEST_ASSERT_EQUAL_UINT8(cab::MOD_LINK_LOST, snap.trailer.link);
+
+    // 2. Tractor YELLOW -> tractor goes silent (> 120 s) -> YELLOW held until knob press, then tractor link lost!
+    blelr2::PacketHeaderV3 hdrTr{};
+    hdrTr.senderId24 = 0x100001U; hdrTr.bootCount = 1U; hdrTr.seq = 1U;
+    blelr2::ModulePayloadV3 bodyTr{};
+    bodyTr.role           = blelr2::ROLE_TRACTOR;
+    std::snprintf(bodyTr.assetId, sizeof(bodyTr.assetId), "TR_001");
+    bodyTr.axleTotalCount = 2U; bodyTr.axle1Num = 1U; bodyTr.axle2Num = 2U;
+    bodyTr.driverSeverity = rules::SEV_YELLOW;
+    bodyTr.alarmId        = 21U;
+    bodyTr.reasonCode     = blelr2::REASON_TEMP_DELTA_HIGH;
+    std::snprintf(bodyTr.wheelCode, sizeof(bodyTr.wheelCode), "T2-R");
+    bodyTr.wheels[2].tempDeciC  = 400;
+    bodyTr.wheels[2].wheelFlags = blelr2::WHL_FLAG_TEMP_OK;
+    bodyTr.wheels[3].tempDeciC  = 660;
+    bodyTr.wheels[3].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_ALARM_HOT;
+
+    st.onModulePacket(hdrTr, bodyTr, -62, 200000U);
+    st.update(330000U); // 130 s silence -> tractor MOD_LINK_LOST!
+    snap = st.snapshot();
+    TEST_ASSERT_EQUAL_UINT8(cab::MOD_LINK_LOST, snap.tractor.link);
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_YELLOW, snap.highestSeverity);
+    TEST_ASSERT_EQUAL_STRING("T2-R", snap.alarmWheelCode);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 66.0f, snap.alarmTempC);
+
+    // Driver presses knob on SCR_MAIN -> dismisses lost-tractor YELLOW -> tractor link lost shown
+    st.onKnobPress(331000U);
+    snap = st.snapshot();
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, snap.highestSeverity);
+    TEST_ASSERT_EQUAL_UINT8(cab::MOD_LINK_LOST, snap.tractor.link);
+
+    // 3. Live-acked RED -> module later goes MOD_LINK_LOST -> MUST stay SCR_RED_FULL until confirmed!
+    hdrTr.seq = 2U;
+    bodyTr.driverSeverity = rules::SEV_RED;
+    bodyTr.alarmId        = 25U;
+    bodyTr.reasonCode     = blelr2::REASON_TEMP_CRITICAL_BRAKE;
+    std::snprintf(bodyTr.wheelCode, sizeof(bodyTr.wheelCode), "T2-R");
+    bodyTr.wheels[3].tempDeciC  = 1030;
+    bodyTr.wheels[3].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_ALARM_HOT | blelr2::WHL_FLAG_ALARM_RED;
+    st.onModulePacket(hdrTr, bodyTr, -62, 400000U);
+    st.onKnobPress(401000U); // Silences siren while tractor is LIVE
+    TEST_ASSERT_TRUE(st.snapshot().redAcked);
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_RED_FULL, st.snapshot().screen);
+
+    st.update(530000U); // Tractor goes MOD_LINK_LOST 129 s later -> RED MUST NOT vanish!
+    snap = st.snapshot();
+    TEST_ASSERT_EQUAL_UINT8(cab::MOD_LINK_LOST, snap.tractor.link);
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, snap.highestSeverity);
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_RED_FULL, snap.screen);
+    TEST_ASSERT_TRUE(snap.alarmTempValid);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 103.0f, snap.alarmTempC);
+
+    // Explicit knob press after link loss dismisses it to SCR_MAIN showing tractor link lost
+    st.onKnobPress(531000U);
+    snap = st.snapshot();
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, snap.highestSeverity);
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_MAIN, snap.screen);
+    TEST_ASSERT_EQUAL_UINT8(cab::MOD_LINK_LOST, snap.tractor.link);
+}
+
+void test_cab_multiple_red_wheels_each_sound_and_track_ack_independently(void) {
+    cab::CabState st;
+    st.init(0xA1B2C3U, 11U, "3.1.0");
+    st.setPairedTractor(0x100001U, "TR_001");
+    st.setPairedTrailer(0x200042U, "TL_042");
+
+    blelr2::PacketHeaderV3 hdrTr{};
+    hdrTr.senderId24 = 0x100001U; hdrTr.bootCount = 1U; hdrTr.seq = 1U;
+    blelr2::ModulePayloadV3 bodyTr{};
+    bodyTr.role           = blelr2::ROLE_TRACTOR;
+    std::snprintf(bodyTr.assetId, sizeof(bodyTr.assetId), "TR_001");
+    bodyTr.axleTotalCount = 2U; bodyTr.axle1Num = 1U; bodyTr.axle2Num = 2U;
+    bodyTr.driverSeverity = rules::SEV_RED;
+    bodyTr.alarmId        = 1U;
+    bodyTr.reasonCode     = blelr2::REASON_TEMP_CRITICAL_BRAKE;
+    std::snprintf(bodyTr.wheelCode, sizeof(bodyTr.wheelCode), "T1-L");
+    bodyTr.wheels[0].tempDeciC  = 1030;
+    bodyTr.wheels[0].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_ALARM_HOT | blelr2::WHL_FLAG_ALARM_RED;
+    bodyTr.wheels[1].tempDeciC  = 410;
+    bodyTr.wheels[1].wheelFlags = blelr2::WHL_FLAG_TEMP_OK;
+
+    // 1. First RED wheel: tractor T1-L -> siren fires!
+    st.onModulePacket(hdrTr, bodyTr, -60, 1000U);
+    auto snap = st.snapshot();
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_RED_FULL, snap.screen);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_RED_CONTINUOUS, snap.buzzerPattern);
+    TEST_ASSERT_EQUAL_STRING("T1-L", snap.alarmWheelCode);
+    const uint32_t seq1 = snap.buzzerTriggerSeq;
+
+    // Driver acks T1-L
+    st.onKnobPress(2000U);
+    snap = st.snapshot();
+    TEST_ASSERT_TRUE(snap.redAcked);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_OFF, snap.buzzerPattern);
+
+    // 2. Second RED wheel (on trailer P3-L) while tractor T1-L is STILL RED -> MUST sound fresh!
+    blelr2::PacketHeaderV3 hdrTl{};
+    hdrTl.senderId24 = 0x200042U; hdrTl.bootCount = 1U; hdrTl.seq = 1U;
+    blelr2::ModulePayloadV3 bodyTl{};
+    bodyTl.role           = blelr2::ROLE_TRAILER;
+    std::snprintf(bodyTl.assetId, sizeof(bodyTl.assetId), "TL_042");
+    bodyTl.axleTotalCount = 3U; bodyTl.axle1Num = 1U; bodyTl.axle2Num = 3U;
+    bodyTl.driverSeverity = rules::SEV_RED;
+    bodyTl.alarmId        = 2U;
+    bodyTl.reasonCode     = blelr2::REASON_TEMP_CRITICAL_BRAKE;
+    std::snprintf(bodyTl.wheelCode, sizeof(bodyTl.wheelCode), "P3-L");
+    bodyTl.wheels[0].tempDeciC  = 430; bodyTl.wheels[0].wheelFlags = blelr2::WHL_FLAG_TEMP_OK;
+    bodyTl.wheels[1].tempDeciC  = 440; bodyTl.wheels[1].wheelFlags = blelr2::WHL_FLAG_TEMP_OK;
+    bodyTl.wheels[2].tempDeciC  = 1060;
+    bodyTl.wheels[2].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_ALARM_HOT | blelr2::WHL_FLAG_ALARM_RED;
+    bodyTl.wheels[3].tempDeciC  = 450; bodyTl.wheels[3].wheelFlags = blelr2::WHL_FLAG_TEMP_OK;
+
+    st.onModulePacket(hdrTl, bodyTl, -68, 3000U);
+    snap = st.snapshot();
+    TEST_ASSERT_FALSE(snap.redAcked);
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_RED_FULL, snap.screen);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_RED_CONTINUOUS, snap.buzzerPattern);
+    TEST_ASSERT_EQUAL_STRING("P3-L", snap.alarmWheelCode);
+    TEST_ASSERT_GREATER_THAN_UINT32(seq1, snap.buzzerTriggerSeq);
+    const uint32_t seq2 = snap.buzzerTriggerSeq;
+
+    // Driver acks P3-L
+    st.onKnobPress(4000U);
+    TEST_ASSERT_TRUE(st.snapshot().redAcked);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_OFF, st.snapshot().buzzerPattern);
+
+    // 3. Third RED wheel (P1-R on the SAME trailer module as P3-L) -> MUST sound fresh!
+    hdrTl.seq = 2U;
+    bodyTl.alarmId = 3U;
+    std::snprintf(bodyTl.wheelCode, sizeof(bodyTl.wheelCode), "P1-R");
+    bodyTl.wheels[1].tempDeciC  = 1010;
+    bodyTl.wheels[1].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_ALARM_HOT | blelr2::WHL_FLAG_ALARM_RED;
+    st.onModulePacket(hdrTl, bodyTl, -68, 5000U);
+    snap = st.snapshot();
+    TEST_ASSERT_FALSE(snap.redAcked);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_RED_CONTINUOUS, snap.buzzerPattern);
+    TEST_ASSERT_EQUAL_STRING("P1-R", snap.alarmWheelCode);
+    TEST_ASSERT_GREATER_THAN_UINT32(seq2, snap.buzzerTriggerSeq);
+    const uint32_t seq3 = snap.buzzerTriggerSeq;
+
+    st.onKnobPress(6000U);
+    TEST_ASSERT_TRUE(st.snapshot().redAcked);
+
+    // 4. Tractor T1-L cools down to GREEN while trailer wheels remain RED -> NO spurious re-alarm!
+    hdrTr.seq = 2U;
+    bodyTr.driverSeverity = rules::SEV_GREEN;
+    bodyTr.alarmId        = 0U;
+    std::snprintf(bodyTr.wheelCode, sizeof(bodyTr.wheelCode), "OK");
+    bodyTr.wheels[0].tempDeciC  = 420;
+    bodyTr.wheels[0].wheelFlags = blelr2::WHL_FLAG_TEMP_OK;
+    st.onModulePacket(hdrTr, bodyTr, -60, 7000U);
+    snap = st.snapshot();
+    TEST_ASSERT_TRUE(snap.redAcked);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_OFF, snap.buzzerPattern);
+    TEST_ASSERT_EQUAL_UINT32(seq3, snap.buzzerTriggerSeq);
+
+    // 5. Tractor T1-L overheats AGAIN while trailer stays RED -> MUST sound fresh!
+    hdrTr.seq = 3U;
+    bodyTr.driverSeverity = rules::SEV_RED;
+    bodyTr.alarmId        = 4U;
+    std::snprintf(bodyTr.wheelCode, sizeof(bodyTr.wheelCode), "T1-L");
+    bodyTr.wheels[0].tempDeciC  = 1050;
+    bodyTr.wheels[0].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_ALARM_HOT | blelr2::WHL_FLAG_ALARM_RED;
+    st.onModulePacket(hdrTr, bodyTr, -60, 8000U);
+    snap = st.snapshot();
+    TEST_ASSERT_FALSE(snap.redAcked);
+    TEST_ASSERT_EQUAL_STRING("T1-L", snap.alarmWheelCode);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_RED_CONTINUOUS, snap.buzzerPattern);
+    TEST_ASSERT_GREATER_THAN_UINT32(seq3, snap.buzzerTriggerSeq);
+
+    // 6. Two simultaneous unacked RED wheels -> first ack immediately surfaces & sounds the second!
+    cab::CabState sim;
+    sim.init(0xA1B2C3U, 12U, "3.1.0");
+    sim.setPairedTractor(0x100001U, "TR_001");
+    sim.setPairedTrailer(0x200042U, "TL_042");
+    hdrTr.seq = 1U;
+    hdrTl.seq = 1U;
+    bodyTl.wheels[1].wheelFlags = blelr2::WHL_FLAG_TEMP_OK; // Only P3-L RED on trailer
+    std::snprintf(bodyTl.wheelCode, sizeof(bodyTl.wheelCode), "P3-L");
+    sim.onModulePacket(hdrTr, bodyTr, -60, 1000U);
+    sim.onModulePacket(hdrTl, bodyTl, -68, 1100U);
+    const uint32_t simSeq1 = sim.snapshot().buzzerTriggerSeq;
+    TEST_ASSERT_EQUAL_STRING("T1-L", sim.snapshot().alarmWheelCode);
+    // Press #1 acks T1-L -> immediately switches to P3-L with fresh siren trigger!
+    sim.onKnobPress(2000U);
+    auto simSnap = sim.snapshot();
+    TEST_ASSERT_FALSE(simSnap.redAcked);
+    TEST_ASSERT_EQUAL_STRING("P3-L", simSnap.alarmWheelCode);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_RED_CONTINUOUS, simSnap.buzzerPattern);
+    TEST_ASSERT_GREATER_THAN_UINT32(simSeq1, simSnap.buzzerTriggerSeq);
+    // Press #2 acks P3-L -> now quiet
+    sim.onKnobPress(3000U);
+    TEST_ASSERT_TRUE(sim.snapshot().redAcked);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_OFF, sim.snapshot().buzzerPattern);
+}
+
+void test_rule_engine_side_does_not_bounce_while_alarm_active_and_newest_red_wins(void) {
+    rules::RuleEngine engine;
+    engine.init();
+    engine.config().vehicleClass = rules::VEHICLE_TRUCK;
+    engine.assignNodeSlot(0x550020U, rules::SLOT_TRACTOR_A1, rules::SIDE_BOTH);
+    engine.assignNodeSlot(0x550021U, rules::SLOT_TRACTOR_A2, rules::SIDE_BOTH);
+
+    uint32_t t = 1000U;
+    // Latch RED on T1-L (101 C left vs 96 C right)
+    for (int i = 0; i < 6; ++i) {
+        t += 1000U;
+        can2::AxleTelemetry ax1{0x550020U, 101.0f, 96.0f, 1.5f, 1.5f, 4.0f, 4.0f, 2.6f, 2.6f, 200, 200,
+                                can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OK, static_cast<uint8_t>(i + 1)};
+        can2::AxleTelemetry ax2{0x550021U, 38.0f, 38.5f, 1.2f, 1.2f, 3.0f, 3.0f, 2.6f, 2.6f, 200, 200,
+                                can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OK, static_cast<uint8_t>(i + 1)};
+        engine.onAxleTelemetry(ax1, false, t);
+        engine.onAxleTelemetry(ax2, false, t);
+        engine.update(t);
+    }
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, engine.indicator().driverSeverity);
+    TEST_ASSERT_EQUAL_STRING("T1-L", engine.indicator().wheelCode);
+
+    // Oscillate right slightly hotter / louder than left while alarm stays active -> MUST stay locked on T1-L!
+    for (int i = 0; i < 10; ++i) {
+        t += 1000U;
+        const bool tiltRight = (i % 2 == 0);
+        can2::AxleTelemetry ax1{0x550020U, tiltRight ? 97.0f : 102.0f, tiltRight ? 102.0f : 97.0f,
+                                tiltRight ? 1.4f : 2.1f, tiltRight ? 2.1f : 1.4f, 4.0f, 4.0f, 2.6f, 2.6f, 200, 200,
+                                can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OK, static_cast<uint8_t>(i + 10)};
+        can2::AxleTelemetry ax2{0x550021U, 38.0f, 38.5f, 1.2f, 1.2f, 3.0f, 3.0f, 2.6f, 2.6f, 200, 200,
+                                can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OK, static_cast<uint8_t>(i + 10)};
+        engine.onAxleTelemetry(ax1, false, t);
+        engine.onAxleTelemetry(ax2, false, t);
+        engine.update(t);
+        TEST_ASSERT_EQUAL_STRING("T1-L", engine.indicator().wheelCode);
+    }
+
+    // Now Axle 2 (T2-R) ALSO enters RED -> newest RED wheel wins wheelCode!
+    bool sawT2R = false;
+    for (int i = 0; i < 6; ++i) {
+        t += 1000U;
+        can2::AxleTelemetry ax1{0x550020U, 100.0f, 97.0f, 1.5f, 1.5f, 4.0f, 4.0f, 2.6f, 2.6f, 200, 200,
+                                can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OK, static_cast<uint8_t>(i + 30)};
+        can2::AxleTelemetry ax2{0x550021U, 38.0f, 104.0f, 1.2f, 1.5f, 3.0f, 4.0f, 2.6f, 2.6f, 200, 200,
+                                can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OK, static_cast<uint8_t>(i + 30)};
+        engine.onAxleTelemetry(ax1, false, t);
+        engine.onAxleTelemetry(ax2, false, t);
+        auto evt = engine.update(t);
+        if (evt.triggered && evt.severity == rules::SEV_RED) {
+            TEST_ASSERT_EQUAL_STRING("T2-R", evt.wheelCode);
+            sawT2R = true;
+        }
+    }
+    TEST_ASSERT_TRUE(sawT2R);
+    TEST_ASSERT_EQUAL_STRING("T2-R", engine.indicator().wheelCode);
+}
+
+void test_open_right_thermocouple_on_two_channel_axle_keeps_bearing_monitoring_active(void) {
+    rules::RuleEngine engine;
+    engine.init();
+    engine.config().vehicleClass       = rules::VEHICLE_TRUCK;
+    engine.config().baselineMinSamples = 20U;
+    engine.config().yellowConfirmMs    = 10000U;
+    engine.assignNodeSlot(0x550030U, rules::SLOT_TRACTOR_A1, rules::SIDE_BOTH);
+
+    // 2-channel axle (no FLAG_RIGHT_MIRROR!) with broken right thermocouple (FLAG_RIGHT_OPEN)
+    const uint8_t openRightTcFlags = can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OPEN;
+
+    uint32_t t = 1000U;
+    // Parked idle floor
+    for (int i = 0; i < 6; ++i) {
+        t += 1000U;
+        can2::AxleTelemetry ax{0x550030U, 40.0f, 25.0f, 0.20f, 0.20f, 0.6f, 0.6f, 2.6f, 2.6f, 150, 150,
+                               openRightTcFlags, static_cast<uint8_t>(i + 1)};
+        engine.onAxleTelemetry(ax, false, t);
+        engine.update(t);
+    }
+    // Moving healthy norm on BOTH channels (left temp 50 C vs open right dummy 25 C -> NO false ΔT alarm!)
+    for (int i = 0; i < 25; ++i) {
+        t += 1000U;
+        can2::AxleTelemetry ax{0x550030U, 50.0f, 25.0f, 1.00f, 1.02f, 2.8f, 2.8f, 2.6f, 2.6f, 200, 200,
+                               openRightTcFlags, static_cast<uint8_t>(i + 10)};
+        ax.kurtosisLeft = ax.kurtosisRight = 3.0f;
+        ax.hfEnergyLeft = ax.hfEnergyRight = 0.50f;
+        engine.onAxleTelemetry(ax, false, t);
+        auto evt = engine.update(t);
+        TEST_ASSERT_FALSE(evt.triggered && evt.severity >= rules::SEV_YELLOW);
+    }
+    TEST_ASSERT_TRUE(engine.nodes()[0].baseLeft.ready);
+    TEST_ASSERT_TRUE(engine.nodes()[0].baseRight.ready);
+
+    // Bearing fault on RIGHT wheel (kurtosis=7.2, HF=0.86, 2.4x left) MUST still trigger despite open right TC!
+    bool caughtBearing = false;
+    for (int i = 0; i < 14; ++i) {
+        t += 1000U;
+        can2::AxleTelemetry ax{0x550030U, 50.0f, 25.0f, 1.00f, 2.40f, 2.8f, 7.5f, 2.6f, 3.1f, 200, 1400,
+                               openRightTcFlags, static_cast<uint8_t>(i + 40)};
+        ax.kurtosisLeft  = 3.0f;
+        ax.kurtosisRight = 7.2f;
+        ax.hfEnergyLeft  = 0.50f;
+        ax.hfEnergyRight = 0.86f;
+        engine.onAxleTelemetry(ax, false, t);
+        auto evt = engine.update(t);
+        if (evt.triggered && evt.severity == rules::SEV_YELLOW) {
+            TEST_ASSERT_EQUAL_STRING("T1-R", evt.wheelCode);
+            TEST_ASSERT_EQUAL_STRING("ML_BEARING_IMPULSE", evt.reason);
+            caughtBearing = true;
+            break;
+        }
+    }
+    TEST_ASSERT_TRUE(caughtBearing);
+}
+
+void test_buzzer_rhythm_yellow_module_lost_and_reminder_fire_strictly_once(void) {
+    cab::BuzzerRhythm buz;
+
+    // 1. Yellow warning: repeated 100 ms UI ticks with the same triggerSeq MUST beep ONLY ONCE (150 ms)
+    int risingEdges = 0;
+    bool prevOn = false;
+    for (uint32_t t = 1000U; t <= 4000U; t += 10U) {
+        if ((t % 100U) == 0U) {
+            buz.applyCommand(cab::BUZ_YELLOW_ONCE, 1U, t);
+        }
+        const bool on = buz.update(t);
+        if (on && !prevOn) ++risingEdges;
+        prevOn = on;
+    }
+    TEST_ASSERT_EQUAL_INT(1, risingEdges);
+    TEST_ASSERT_FALSE(prevOn);
+
+    // Self-test chirp plays 2 beeps even when calm UI ticks pass BUZ_OFF immediately after triggerSelfTest!
+    buz.applyCommand(cab::BUZ_OFF, 1U, 4500U);
+    buz.triggerSelfTest(5000U);
+    buz.applyCommand(cab::BUZ_OFF, 1U, 5000U); // Must NOT cancel self-test chirp!
+    int selfTestEdges = 0;
+    prevOn = false;
+    for (uint32_t t = 4995U; t <= 6000U; t += 10U) { // Starts 5 ms before patStartMs_ to test underflow guard
+        if ((t % 100U) == 0U) {
+            buz.applyCommand(cab::BUZ_OFF, 1U, t);
+        }
+        const bool on = buz.update(t);
+        if (on && !prevOn) ++selfTestEdges;
+        prevOn = on;
+    }
+    TEST_ASSERT_EQUAL_INT(2, selfTestEdges);
+    TEST_ASSERT_FALSE(prevOn);
+
+    // Confirm previous yellow (seq=1) still does NOT re-trigger after self-test finished
+    buz.applyCommand(cab::BUZ_YELLOW_ONCE, 1U, 6100U);
+    TEST_ASSERT_FALSE(buz.update(6110U));
+
+    // Confirm uint32_t millis() wraparound works cleanly for one-shot beep
+    cab::BuzzerRhythm wrapBuz;
+    wrapBuz.applyCommand(cab::BUZ_YELLOW_ONCE, 1U, 0xFFFFFFA0U);
+    TEST_ASSERT_TRUE(wrapBuz.update(0xFFFFFFF0U));  // dt = 80 ms -> ON
+    TEST_ASSERT_TRUE(wrapBuz.update(0x00000020U));  // dt = 128 ms -> ON
+    TEST_ASSERT_FALSE(wrapBuz.update(0x00000040U)); // dt = 160 ms -> OFF
+
+    // 2. Module lost (new seq=2): strictly 2 beeps across 2 seconds of render ticks
+    int lostEdges = 0;
+    prevOn = false;
+    for (uint32_t t = 7000U; t <= 9000U; t += 10U) {
+        if ((t % 100U) == 0U) {
+            buz.applyCommand(cab::BUZ_MODULE_LOST, 2U, t);
+        }
+        const bool on = buz.update(t);
+        if (on && !prevOn) ++lostEdges;
+        prevOn = on;
+    }
+    TEST_ASSERT_EQUAL_INT(2, lostEdges);
+
+    // 3. Red reminder (seq=3): strictly 3 beeps across 3 seconds of render ticks
+    int remEdges = 0;
+    prevOn = false;
+    for (uint32_t t = 10000U; t <= 13000U; t += 10U) {
+        if ((t % 100U) == 0U) {
+            buz.applyCommand(cab::BUZ_RED_REMINDER, 3U, t);
+        }
+        const bool on = buz.update(t);
+        if (on && !prevOn) ++remEdges;
+        prevOn = on;
+    }
+    TEST_ASSERT_EQUAL_INT(3, remEdges);
+
+    // 4. Red continuous (seq=4): pulses repeatedly until BUZ_OFF
+    int redEdges = 0;
+    prevOn = false;
+    for (uint32_t t = 15000U; t < 16800U; t += 10U) {
+        if ((t % 100U) == 0U) {
+            buz.applyCommand(cab::BUZ_RED_CONTINUOUS, 4U, t);
+        }
+        const bool on = buz.update(t);
+        if (on && !prevOn) ++redEdges;
+        prevOn = on;
+    }
+    TEST_ASSERT_EQUAL_INT(3, redEdges);
+    buz.applyCommand(cab::BUZ_OFF, 4U, 16800U);
+    TEST_ASSERT_FALSE(buz.update(16810U));
+}
+
+void test_main_module_v2_defaults_to_truck_thresholds(void) {
+    const rules::RuleConfig m2Cfg = rules::makeDefaultRuleConfig(true);
+    const rules::RuleConfig v1Cfg = rules::makeDefaultRuleConfig(false);
+    TEST_ASSERT_EQUAL_UINT8(rules::VEHICLE_TRUCK, m2Cfg.vehicleClass);
+    TEST_ASSERT_EQUAL_UINT8(rules::VEHICLE_CROSSOVER, v1Cfg.vehicleClass);
+
+    // Verify truck rough-road threshold (3.5 mm/s) vs crossover cap (2.4 mm/s):
+    // symmetric 2.7 mm/s on 2 axles is cobblestone on crossover, normal driving on truck.
+    rules::RuleEngine truckEng;
+    truckEng.init();
+    truckEng.config() = m2Cfg;
+    truckEng.assignNodeSlot(0x660001U, rules::SLOT_TRACTOR_A1, rules::SIDE_BOTH);
+    truckEng.assignNodeSlot(0x660002U, rules::SLOT_TRACTOR_A2, rules::SIDE_BOTH);
+
+    rules::RuleEngine crossEng;
+    crossEng.init();
+    crossEng.config() = v1Cfg;
+    crossEng.assignNodeSlot(0x660001U, rules::SLOT_TRACTOR_A1, rules::SIDE_BOTH);
+    crossEng.assignNodeSlot(0x660002U, rules::SLOT_TRACTOR_A2, rules::SIDE_BOTH);
+
+    can2::AxleTelemetry a1{0x660001U, 36.0f, 36.5f, 2.7f, 2.8f, 7.0f, 7.2f, 2.6f, 2.6f, 240, 240, 3, 1};
+    can2::AxleTelemetry a2{0x660002U, 36.0f, 36.5f, 2.7f, 2.8f, 7.0f, 7.2f, 2.6f, 2.6f, 240, 240, 3, 1};
+    truckEng.onAxleTelemetry(a1, false, 2000U);
+    truckEng.onAxleTelemetry(a2, false, 2000U);
+    truckEng.update(2000U);
+    crossEng.onAxleTelemetry(a1, false, 2000U);
+    crossEng.onAxleTelemetry(a2, false, 2000U);
+    crossEng.update(2000U);
+
+    TEST_ASSERT_EQUAL_STRING("NORMAL", truckEng.nodes()[0].lastReason);
+    TEST_ASSERT_EQUAL_STRING("COBBLESTONE_FILTERED", crossEng.nodes()[0].lastReason);
+}
+
+void test_cobblestone_filter_does_not_hide_single_bad_wheel_when_other_axle_shakes(void) {
+    // Case A (2 axles on truck): Axle 2 vibrates symmetrically (3.9/3.8 mm/s >= 3.5),
+    // while Axle 1 has ONE bad wheel (7.5 vs 1.0 -> mean 4.25 >= 3.5).
+    // Axle 1's bad wheel MUST NOT be hidden by cobblestone and MUST trigger RED on T1-L!
+    rules::RuleEngine twoAxle;
+    twoAxle.init();
+    twoAxle.config().vehicleClass    = rules::VEHICLE_TRUCK;
+    twoAxle.config().yellowConfirmMs = 10000U;
+    twoAxle.config().redConfirmMs    = 5000U;
+    twoAxle.assignNodeSlot(0x770001U, rules::SLOT_TRACTOR_A1, rules::SIDE_BOTH);
+    twoAxle.assignNodeSlot(0x770002U, rules::SLOT_TRACTOR_A2, rules::SIDE_BOTH);
+
+    uint32_t t = 1000U;
+    bool caughtRedA = false;
+    for (int i = 0; i < 8; ++i) {
+        t += 1000U;
+        can2::AxleTelemetry bad1{0x770001U, 38.0f, 37.0f, 7.5f, 1.0f, 20.0f, 2.6f, 2.7f, 2.6f, 900, 220, 3, static_cast<uint8_t>(i + 1)};
+        can2::AxleTelemetry rough2{0x770002U, 38.0f, 38.0f, 3.9f, 3.8f, 10.5f, 10.2f, 2.7f, 2.7f, 250, 250, 3, static_cast<uint8_t>(i + 1)};
+        twoAxle.onAxleTelemetry(bad1, false, t);
+        twoAxle.onAxleTelemetry(rough2, false, t);
+        auto evt = twoAxle.update(t);
+        if (evt.triggered && evt.severity == rules::SEV_RED) {
+            TEST_ASSERT_EQUAL_STRING("T1-L", evt.wheelCode);
+            caughtRedA = true;
+        }
+    }
+    TEST_ASSERT_TRUE(caughtRedA);
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, twoAxle.indicator().driverSeverity);
+    TEST_ASSERT_EQUAL_STRING("T1-L", twoAxle.indicator().wheelCode);
+
+    // Case B (3 axles on real cobblestone): Axles 1 & 2 shake symmetrically (cobblestone active!),
+    // while Axle 3 has ONE bad wheel (9.5 vs 3.7 -> 2.57x). Axles 1 & 2 stay suppressed,
+    // while Axle 3 STILL alarms RED on P1-L!
+    rules::RuleEngine threeAxle;
+    threeAxle.init();
+    threeAxle.config().vehicleClass    = rules::VEHICLE_TRUCK;
+    threeAxle.config().yellowConfirmMs = 10000U;
+    threeAxle.config().redConfirmMs    = 5000U;
+    threeAxle.assignNodeSlot(0x770011U, rules::SLOT_TRACTOR_A1, rules::SIDE_BOTH);
+    threeAxle.assignNodeSlot(0x770012U, rules::SLOT_TRACTOR_A2, rules::SIDE_BOTH);
+    threeAxle.assignNodeSlot(0x770013U, rules::SLOT_TRAILER_A1, rules::SIDE_BOTH);
+
+    t = 1000U;
+    bool caughtRedB = false;
+    for (int i = 0; i < 8; ++i) {
+        t += 1000U;
+        can2::AxleTelemetry r1{0x770011U, 38.0f, 38.0f, 3.8f, 3.9f, 10.0f, 10.2f, 2.6f, 2.6f, 250, 250, 3, static_cast<uint8_t>(i + 1)};
+        can2::AxleTelemetry r2{0x770012U, 38.0f, 38.0f, 3.9f, 3.7f, 10.2f, 9.8f, 2.6f, 2.6f, 250, 250, 3, static_cast<uint8_t>(i + 1)};
+        can2::AxleTelemetry bad3{0x770013U, 38.0f, 38.0f, 9.5f, 3.7f, 26.0f, 9.8f, 2.7f, 2.6f, 950, 250, 3, static_cast<uint8_t>(i + 1)};
+        threeAxle.onAxleTelemetry(r1, false, t);
+        threeAxle.onAxleTelemetry(r2, false, t);
+        threeAxle.onAxleTelemetry(bad3, true, t);
+        auto evt = threeAxle.update(t);
+        if (evt.triggered && evt.severity == rules::SEV_RED) {
+            TEST_ASSERT_EQUAL_STRING("P1-L", evt.wheelCode);
+            caughtRedB = true;
+        }
+    }
+    TEST_ASSERT_TRUE(caughtRedB);
+    TEST_ASSERT_EQUAL_STRING("COBBLESTONE_FILTERED", threeAxle.nodes()[0].lastReason);
+    TEST_ASSERT_EQUAL_STRING("COBBLESTONE_FILTERED", threeAxle.nodes()[1].lastReason);
+    TEST_ASSERT_EQUAL_STRING("P1-L", threeAxle.indicator().wheelCode);
+
+    // Case C (v1 unpaired single-sensor nodes): one failing wheel (10.0 mm/s) + one noisy axle (2.6 mm/s)
+    // must NOT be hidden by cobblestone!
+    rules::RuleEngine unpairedC3;
+    unpairedC3.init();
+    unpairedC3.config().vehicleClass = rules::VEHICLE_CROSSOVER;
+    unpairedC3.config().redConfirmMs = 5000U;
+    unpairedC3.assignNodeSlot(0x770021U, rules::SLOT_TRACTOR_A1, rules::SIDE_BOTH);
+    unpairedC3.assignNodeSlot(0x770022U, rules::SLOT_TRACTOR_A2, rules::SIDE_BOTH);
+    t = 1000U;
+    for (int i = 0; i < 8; ++i) {
+        t += 1000U;
+        unpairedC3.onAxleTelemetry(singleSensorFrame(0x770021U, 34.0f, 10.0f), false, t);
+        unpairedC3.onAxleTelemetry(singleSensorFrame(0x770022U, 34.0f, 2.6f), false, t);
+        unpairedC3.update(t);
+    }
+    TEST_ASSERT_TRUE(std::strcmp(unpairedC3.nodes()[0].lastReason, "COBBLESTONE_FILTERED") != 0);
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_c3_edge_dsp_256pt_fft_1000hz_sine);
@@ -2176,5 +2874,13 @@ int main(int argc, char** argv) {
     RUN_TEST(test_rule_engine_silent_pilot_mode_records_events_while_keeping_cab_green);
     RUN_TEST(test_s3_link_health_seq_loss_uptime_resync_and_offline_seconds);
     RUN_TEST(test_s3_health_json_serialization_full_12_nodes_and_buffer_safety);
+    RUN_TEST(test_rule_engine_holds_alarm_when_thermocouple_opens_or_node_goes_offline);
+    RUN_TEST(test_cab_holds_red_and_yellow_alarm_on_module_silence_until_driver_ack);
+    RUN_TEST(test_cab_multiple_red_wheels_each_sound_and_track_ack_independently);
+    RUN_TEST(test_rule_engine_side_does_not_bounce_while_alarm_active_and_newest_red_wins);
+    RUN_TEST(test_open_right_thermocouple_on_two_channel_axle_keeps_bearing_monitoring_active);
+    RUN_TEST(test_buzzer_rhythm_yellow_module_lost_and_reminder_fire_strictly_once);
+    RUN_TEST(test_main_module_v2_defaults_to_truck_thresholds);
+    RUN_TEST(test_cobblestone_filter_does_not_hide_single_bad_wheel_when_other_axle_shakes);
     return UNITY_END();
 }

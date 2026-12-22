@@ -51,6 +51,9 @@ static constexpr uint8_t     kOtaMaxRetries   = 3U;
 
 // Shared state protected by single mutex (spec Section 4)
 SemaphoreHandle_t      g_stateMutex = nullptr;
+TaskHandle_t           g_radioTaskHandle = nullptr;
+TaskHandle_t           g_uiTaskHandle    = nullptr;
+TaskHandle_t           g_modemTaskHandle = nullptr;
 cab::CabState          g_state;
 cab::CabPacketBuilder  g_cabPktBuilder;
 cab::DemoScript        g_demo;
@@ -86,12 +89,36 @@ uint32_t               g_otaLastFailMs             = 0U;
 uint32_t               g_otaBackoffMs              = 0U;
 cabhw::OtaDownloadResult g_otaLastResult           = cabhw::OTA_OK;
 
+uint32_t stackFreeBytes(TaskHandle_t h) {
+#if defined(ESP_PLATFORM)
+    return h ? static_cast<uint32_t>(uxTaskGetStackHighWaterMark(h) * sizeof(StackType_t)) : 0U;
+#else
+    (void)h;
+    return 0U;
+#endif
+}
+
+uint32_t freeHeapBytes() {
+#if defined(ESP_PLATFORM)
+    return static_cast<uint32_t>(ESP.getFreeHeap());
+#else
+    return 0U;
+#endif
+}
+
+// Per-task static snapshots eliminate ~1.1 KB CabSnapshot stack temporaries & save ~3.5 KB DRAM
+// (g_uiSnap: setup() before tasks start, uiTask, and handleCliLine called only by uiTask;
+//  g_modemSnap: modemTask and otaAbortCheck called only by modemTask).
+cab::CabSnapshot       g_uiSnap{};
+cab::CabSnapshot       g_modemSnap{};
+
 bool otaAbortCheck() {
     if (!g_stateMutex || xSemaphoreTake(g_stateMutex, pdMS_TO_TICKS(50)) != pdTRUE) {
         return false;
     }
-    const cab::CabSnapshot snap = g_state.snapshot();
+    g_state.fillSnapshot(g_modemSnap);
     xSemaphoreGive(g_stateMutex);
+    const cab::CabSnapshot& snap = g_modemSnap;
     // Abort download immediately if driver wakes/moves, GNSS loses lock while not parked,
     // an alarm fires, or VBUS drops
     if (snap.demoMode || snap.highestSeverity >= rules::SEV_YELLOW ||
@@ -269,6 +296,11 @@ void printCliStatus(const cab::CabSnapshot& snap,
                   static_cast<unsigned long>(pendingOta.sizeBytes),
                   static_cast<unsigned>(otaFails),
                   cabhw::otaResultName(otaLastResult));
+    Serial.printf("StackMinFree: radio=%luB ui=%luB modem=%luB heap=%luB\n",
+                  static_cast<unsigned long>(stackFreeBytes(g_radioTaskHandle)),
+                  static_cast<unsigned long>(stackFreeBytes(g_uiTaskHandle)),
+                  static_cast<unsigned long>(stackFreeBytes(g_modemTaskHandle)),
+                  static_cast<unsigned long>(freeHeapBytes()));
     Serial.println("CLI: status | ota status | set fleetkey <32hex> | set devkey <str> | set url <url> | set apn <str> | set tractor <hex> | set trailer <hex|none> | cert load | selftest | selftest crypto | demo on|off | json | human | factory\n");
 }
 
@@ -292,16 +324,16 @@ void handleCliLine(const char* line) {
 
     if (std::strcmp(line, "status") == 0) {
         xSemaphoreTake(g_stateMutex, portMAX_DELAY);
-        const cab::CabSnapshot snap = g_state.snapshot();
+        g_state.fillSnapshot(g_uiSnap);
         const cab::OtaOffer otaCopy = g_pendingOta;
         const uint8_t otaFails = g_otaFailCount;
         const cabhw::OtaDownloadResult otaLast = g_otaLastResult;
         xSemaphoreGive(g_stateMutex);
-        printCliStatus(snap, otaCopy, otaFails, otaLast);
+        printCliStatus(g_uiSnap, otaCopy, otaFails, otaLast);
     } else if (std::strcmp(line, "ota status") == 0) {
         xSemaphoreTake(g_stateMutex, portMAX_DELAY);
         const cab::OtaOffer offer = g_pendingOta;
-        const cab::CabSnapshot snap = g_state.snapshot();
+        g_state.fillSnapshot(g_uiSnap);
         const uint8_t fails = g_otaFailCount;
         const cabhw::OtaDownloadResult lastR = g_otaLastResult;
         xSemaphoreGive(g_stateMutex);
@@ -309,7 +341,7 @@ void handleCliLine(const char* line) {
                       kCabFwVersion,
                       offer.valid ? offer.ver : "NONE",
                       static_cast<unsigned long>(offer.sizeBytes),
-                      cab::canStartOtaNow(snap, kCabFwVersion, offer) ? 1U : 0U,
+                      cab::canStartOtaNow(g_uiSnap, kCabFwVersion, offer) ? 1U : 0U,
                       static_cast<unsigned>(fails),
                       static_cast<unsigned>(kOtaMaxRetries),
                       cabhw::otaResultName(lastR));
@@ -358,9 +390,9 @@ void handleCliLine(const char* line) {
         const uint32_t id = static_cast<uint32_t>(std::strtoul(line + 12, nullptr, 16)) & 0xFFFFFFU;
         xSemaphoreTake(g_stateMutex, portMAX_DELAY);
         g_state.setPairedTractor(id, nullptr);
-        const cab::CabSnapshot snap = g_state.snapshot();
+        g_state.fillSnapshot(g_uiSnap);
         xSemaphoreGive(g_stateMutex);
-        savePairingToNvs(snap);
+        savePairingToNvs(g_uiSnap);
         Serial.printf("[CAB] Tractor -> 0x%06X\n", static_cast<unsigned>(id));
     } else if (std::strncmp(line, "set trailer ", 12) == 0) {
         const uint32_t id = (std::strcmp(line + 12, "none") == 0)
@@ -368,9 +400,9 @@ void handleCliLine(const char* line) {
                                 : (static_cast<uint32_t>(std::strtoul(line + 12, nullptr, 16)) & 0xFFFFFFU);
         xSemaphoreTake(g_stateMutex, portMAX_DELAY);
         g_state.setPairedTrailer(id, nullptr);
-        const cab::CabSnapshot snap = g_state.snapshot();
+        g_state.fillSnapshot(g_uiSnap);
         xSemaphoreGive(g_stateMutex);
-        savePairingToNvs(snap);
+        savePairingToNvs(g_uiSnap);
         Serial.printf("[CAB] Trailer -> 0x%06X\n", static_cast<unsigned>(id));
     } else if (std::strcmp(line, "cert load") == 0) {
         g_certLoadMode = true;
@@ -381,16 +413,20 @@ void handleCliLine(const char* line) {
         const bool ok = crypto::runRfc3610SelfTest();
         Serial.printf("[CAB SELFTEST] AES-128-CCM RFC 3610: %s\n", ok ? "PASS" : "FAIL");
     } else if (std::strcmp(line, "selftest") == 0) {
+        const uint32_t nowMs = millis();
         const bool cryptoOk = crypto::runRfc3610SelfTest();
-        g_io.playSelfTestBeep();
+        g_io.playSelfTestBeep(nowMs);
         xSemaphoreTake(g_stateMutex, portMAX_DELAY);
-        g_state.onButtonLong5s(millis());
+        g_state.onButtonLong5s(nowMs);
         xSemaphoreGive(g_stateMutex);
-        Serial.printf("[CAB SELFTEST] crypto=%s vbus=%.2fV ble=%s queue=%s\n",
+        Serial.printf("[CAB SELFTEST] crypto=%s vbus=%.2fV ble=%s queue=%s stackMin(r/u/m)=%lu/%lu/%luB\n",
                       cryptoOk ? "PASS" : "FAIL",
                       g_io.sampleVbusVolts(),
                       g_ble.isReady() ? "OK" : "ERR",
-                      g_queue.isReady() ? "OK" : "ERR");
+                      g_queue.isReady() ? "OK" : "ERR",
+                      static_cast<unsigned long>(stackFreeBytes(g_radioTaskHandle)),
+                      static_cast<unsigned long>(stackFreeBytes(g_uiTaskHandle)),
+                      static_cast<unsigned long>(stackFreeBytes(g_modemTaskHandle)));
     } else if (std::strcmp(line, "demo on") == 0) {
         xSemaphoreTake(g_stateMutex, portMAX_DELAY);
         g_demo.resetLoop(g_state, millis());
@@ -447,17 +483,19 @@ void radioTask(void* /*arg*/) {
         uint8_t keyCopy[crypto::kKeyLen] = {};
 
         xSemaphoreTake(g_stateMutex, portMAX_DELAY);
-        demoMode = g_state.snapshot().demoMode;
+        demoMode = g_state.isDemoMode();
         hasKey   = g_fleetKeySet;
         if (hasKey) std::memcpy(keyCopy, g_fleetKey, crypto::kKeyLen);
         xSemaphoreGive(g_stateMutex);
 
         // 1. Drain incoming ModulePacketV3 frames (disabled in Demo mode per spec Section 11)
-        blelr2::ReceivedRawFrameV2 raw{};
+        static blelr2::ReceivedRawFrameV2 raw{};
+        static blelr2::PacketHeaderV3 hdr{};
+        static blelr2::ModulePayloadV3 body{};
         while (g_ble.pollRawFrame(raw)) {
             if (demoMode || !hasKey) continue;
-            blelr2::PacketHeaderV3 hdr{};
-            blelr2::ModulePayloadV3 body{};
+            hdr  = blelr2::PacketHeaderV3{};
+            body = blelr2::ModulePayloadV3{};
             if (!blelr2::openModulePacketV3(raw.data, raw.len, keyCopy, hdr, body)) {
                 continue;
             }
@@ -519,9 +557,9 @@ void uiTask(void* /*arg*/) {
             vbus = g_io.sampleVbusVolts();
         }
 
-        cab::CabSnapshot snap{};
-        cab::HeardModuleInfo trList[cab::kMaxHeardModules];
-        cab::HeardModuleInfo tlList[cab::kMaxHeardModules];
+        // Static task buffers keep uiTask stack usage well clear of LVGL 9 + SPI + printf peaks
+        static cab::HeardModuleInfo trList[cab::kMaxHeardModules];
+        static cab::HeardModuleInfo tlList[cab::kMaxHeardModules];
         size_t trN = 0U, tlN = 0U;
         bool settingsDirty = false;
         bool pairingDirty  = false;
@@ -541,12 +579,12 @@ void uiTask(void* /*arg*/) {
         if (ev.btnLong5s)      g_state.onButtonLong5s(nowMs);
 
         if (doRender) {
-            if (g_state.snapshot().demoMode) {
+            if (g_state.isDemoMode()) {
                 g_demo.stepLoop(g_state, nowMs);
             } else {
                 g_state.update(nowMs);
             }
-            snap = g_state.snapshot();
+            g_state.fillSnapshot(g_uiSnap);
             trN  = g_state.pairing().listHeardByRole(blelr2::ROLE_TRACTOR, trList, cab::kMaxHeardModules, nowMs);
             tlN  = g_state.pairing().listHeardByRole(blelr2::ROLE_TRAILER, tlList, cab::kMaxHeardModules, nowMs);
             settingsDirty = g_state.consumeSettingsDirty();
@@ -557,14 +595,14 @@ void uiTask(void* /*arg*/) {
         xSemaphoreGive(g_stateMutex);
 
         if (settingsDirty) saveSettingsToNvs(settingsCopy);
-        if (pairingDirty)  savePairingToNvs(snap);
-        if (selftestReq)   g_io.playSelfTestBeep();
+        if (pairingDirty)  savePairingToNvs(g_uiSnap);
+        if (selftestReq)   g_io.playSelfTestBeep(nowMs);
 
         if (doRender) {
             lastRenderMs = nowMs;
-            g_ui.render(snap, trList, trN, tlList, tlN, nowMs);
-            g_display.setTargetBrightnessPct(snap.targetBacklightPct, nowMs);
-            g_io.applyBuzzerCommand(snap.buzzerPattern, snap.buzzerTriggerSeq, nowMs);
+            g_ui.render(g_uiSnap, trList, trN, tlList, tlN, nowMs);
+            g_display.setTargetBrightnessPct(g_uiSnap.targetBacklightPct, nowMs);
+            g_io.applyBuzzerCommand(g_uiSnap.buzzerPattern, g_uiSnap.buzzerTriggerSeq, nowMs);
         }
 
         lv_timer_handler();
@@ -574,9 +612,9 @@ void uiTask(void* /*arg*/) {
         // Spec Section 10: 1 Hz JSON status over USB (workbench-compatible)
         if (g_serialJson && (nowMs - lastJsonMs >= 1000U)) {
             lastJsonMs = nowMs;
-            const char* sev = (snap.highestSeverity == rules::SEV_RED)
+            const char* sev = (g_uiSnap.highestSeverity == rules::SEV_RED)
                                   ? "RED"
-                                  : (snap.highestSeverity == rules::SEV_YELLOW ? "YELLOW" : "GREEN");
+                                  : (g_uiSnap.highestSeverity == rules::SEV_YELLOW ? "YELLOW" : "GREEN");
             Serial.printf(
                 "{\"type\":\"techbit_cab_screen_v2\",\"n\":%lu,\"tMs\":%lu,\"fw\":\"%s\","
                 "\"deviceId\":\"%s\",\"severity\":\"%s\",\"wheelCode\":\"%s\",\"vbus\":%.2f,"
@@ -585,18 +623,18 @@ void uiTask(void* /*arg*/) {
                 static_cast<unsigned long>(++g_lineSeq),
                 static_cast<unsigned long>(nowMs),
                 kCabFwVersion,
-                snap.devId,
+                g_uiSnap.devId,
                 sev,
-                snap.alarmWheelCode,
-                snap.vbusVolts,
+                g_uiSnap.alarmWheelCode,
+                g_uiSnap.vbusVolts,
                 static_cast<unsigned long>(g_ble.rxCount()),
                 static_cast<unsigned long>(g_ble.txCount()),
-                (snap.tractor.link == cab::MOD_LINK_OK) ? "true" : "false",
-                (snap.trailer.link == cab::MOD_LINK_OK) ? "true" : "false",
-                snap.modem.registered ? "true" : "false",
-                static_cast<unsigned>(snap.gnss.quality),
-                (snap.effectiveSpeedKmhX10 == blelr2::kSpeedUnknown)
-                    ? 0.0 : static_cast<double>(snap.effectiveSpeedKmhX10) * 0.1,
+                (g_uiSnap.tractor.link == cab::MOD_LINK_OK) ? "true" : "false",
+                (g_uiSnap.trailer.link == cab::MOD_LINK_OK) ? "true" : "false",
+                g_uiSnap.modem.registered ? "true" : "false",
+                static_cast<unsigned>(g_uiSnap.gnss.quality),
+                (g_uiSnap.effectiveSpeedKmhX10 == blelr2::kSpeedUnknown)
+                    ? 0.0 : static_cast<double>(g_uiSnap.effectiveSpeedKmhX10) * 0.1,
                 static_cast<unsigned long>(g_queue.alarmPending()),
                 static_cast<unsigned long>(g_queue.statePending()));
         }
@@ -619,20 +657,21 @@ void modemTask(void* /*arg*/) {
         const uint32_t nowMs = millis();
 
         // 1. Drain newly produced binary records from CabState (hold mutex briefly; push to LittleFS outside lock)
+        // Static task buffers keep modemTask stack usage minimal during HTTPS upload & SHA-256 OTA
         bool allowModem = true;
         bool demoMode   = false;
         char devId[16]  = {};
         bool applyCfg   = false;
-        cabhw::UplinkConfig cfgCopy{};
-        cab::IngestRecordBin drained[cab::CabState::kPendingRecordCap];
+        static cabhw::UplinkConfig cfgCopy{};
+        static cab::IngestRecordBin drained[cab::CabState::kPendingRecordCap];
         size_t drainedCount = 0U;
 
         xSemaphoreTake(g_stateMutex, portMAX_DELAY);
         {
-            const auto snap = g_state.snapshot();
-            allowModem = !snap.modemOffLowVbus && !snap.demoMode;
-            demoMode   = snap.demoMode;
-            std::snprintf(devId, sizeof(devId), "%s", snap.devId);
+            g_state.fillSnapshot(g_modemSnap);
+            allowModem = !g_modemSnap.modemOffLowVbus && !g_modemSnap.demoMode;
+            demoMode   = g_modemSnap.demoMode;
+            std::snprintf(devId, sizeof(devId), "%s", g_modemSnap.devId);
             if (g_uplinkCfgDirty) {
                 cfgCopy          = g_uplinkCfg;
                 g_uplinkCfgDirty = false;
@@ -682,7 +721,7 @@ void modemTask(void* /*arg*/) {
         if (allowModem && mstat.registered && (hasAlarms || hasStates) &&
             (nowMs - lastUploadTryMs >= 5000U)) {
             lastUploadTryMs = nowMs;
-            cab::IngestRecordBin batch[kBatchSizeState];
+            static cab::IngestRecordBin batch[kBatchSizeState];
             bool fromAlarm = false;
             const size_t n = g_queue.peekBatch(batch, hasAlarms ? 1U : kBatchSizeState, fromAlarm);
             if (n > 0U) {
@@ -704,7 +743,8 @@ void modemTask(void* /*arg*/) {
                         g_queue.commitPop(fromAlarm, acked);
                     }
                     // Parse optional `"fw":{ver,url,sha256,size}` OTA offer from server response
-                    cab::OtaOffer offer{};
+                    static cab::OtaOffer offer{};
+                    offer = cab::OtaOffer{};
                     if (cab::parseIngestOtaOffer(respBuf, offer) &&
                         cab::isNewerSemver(kCabFwVersion, offer.ver)) {
                         xSemaphoreTake(g_stateMutex, portMAX_DELAY);
@@ -727,15 +767,16 @@ void modemTask(void* /*arg*/) {
         }
 
         // 3. Safe parked-only HTTPS OTA execution (dual-slot with SHA-256 + rollback protection)
-        cab::OtaOffer otaToRun{};
+        static cab::OtaOffer otaToRun{};
+        otaToRun = cab::OtaOffer{};
         bool runOta = false;
         xSemaphoreTake(g_stateMutex, portMAX_DELAY);
         const bool backoffReady = (g_otaBackoffMs == 0U) ||
                                   ((nowMs - g_otaLastFailMs) >= g_otaBackoffMs);
         if (allowModem && mstat.registered && g_pendingOta.valid &&
             g_otaFailCount < kOtaMaxRetries && backoffReady) {
-            const auto liveSnap = g_state.snapshot();
-            if (cab::canStartOtaNow(liveSnap, kCabFwVersion, g_pendingOta)) {
+            g_state.fillSnapshot(g_modemSnap);
+            if (cab::canStartOtaNow(g_modemSnap, kCabFwVersion, g_pendingOta)) {
                 otaToRun = g_pendingOta;
                 runOta   = true;
             }
@@ -805,9 +846,10 @@ void setup() {
     if (bootDemo) {
         g_demo.resetLoop(g_state, millis());
     }
-    g_ui.render(g_state.snapshot(), nullptr, 0U, nullptr, 0U, millis());
+    g_state.fillSnapshot(g_uiSnap);
+    g_ui.render(g_uiSnap, nullptr, 0U, nullptr, 0U, millis());
     lv_timer_handler();
-    g_display.setBrightnessImmediate(g_state.snapshot().targetBacklightPct);
+    g_display.setBrightnessImmediate(g_uiSnap.targetBacklightPct);
 
     // Start BLE 5.0 Long Range duplex listening for ModulePacketV3 (0x01)
     g_ble.beginDuplex(blelr2::kPktTypeModule);
@@ -816,20 +858,17 @@ void setup() {
     const bool bootSelfTestOk = crypto::runRfc3610SelfTest() && g_ble.isReady();
     confirmOtaImageAfterSelfTest(bootSelfTestOk);
 
+    // Print initial status before starting tasks (reuses g_uiSnap so zero extra .bss needed)
+    printCliStatus(g_uiSnap, g_pendingOta, g_otaFailCount, g_otaLastResult);
+
     // Supervise all 3 tasks with ESP32 Task Watchdog (spec Section 4)
     esp_task_wdt_init(kWdtTimeoutSec, true);
 
-    xTaskCreatePinnedToCore(radioTask, "tb_radio", 6144, nullptr, 4, nullptr, 0);
-    xTaskCreatePinnedToCore(uiTask,    "tb_ui",    8192, nullptr, 3, nullptr, 1);
-    xTaskCreatePinnedToCore(modemTask, "tb_modem", 6144, nullptr, 2, nullptr, 0);
-
-    xSemaphoreTake(g_stateMutex, portMAX_DELAY);
-    const cab::CabSnapshot bootSnap = g_state.snapshot();
-    const cab::OtaOffer bootOta     = g_pendingOta;
-    const uint8_t bootFails         = g_otaFailCount;
-    const cabhw::OtaDownloadResult bootLast = g_otaLastResult;
-    xSemaphoreGive(g_stateMutex);
-    printCliStatus(bootSnap, bootOta, bootFails, bootLast);
+    // Generous stacks (bytes on ESP-IDF FreeRTOS) verified via uxTaskGetStackHighWaterMark()
+    // during red-screen LVGL 9 rendering, LTE HTTPS upload, and SHA-256 OTA.
+    xTaskCreatePinnedToCore(radioTask, "tb_radio",  8192, nullptr, 4, &g_radioTaskHandle, 0);
+    xTaskCreatePinnedToCore(uiTask,    "tb_ui",    16384, nullptr, 3, &g_uiTaskHandle,    1);
+    xTaskCreatePinnedToCore(modemTask, "tb_modem", 12288, nullptr, 2, &g_modemTaskHandle, 0);
 }
 
 void loop() {

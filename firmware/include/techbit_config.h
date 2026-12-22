@@ -45,7 +45,16 @@ namespace techbit {
 // ============================================================================
 
 // --- 1. КЛАС АВТО ЗА ЗАМОВЧУВАННЯМ -----------------------------------------
-static constexpr bool     kDefaultVehicleIsCrossover   = true;   // true = Hyundai Santa Fe (кросовер MVP), false = Фура 40 т
+// main_module_v2 (24 В рама тягача/причепа) стартує з порогами фури;
+// v1 MVP (s3_master на Hyundai Santa Fe) стартує з порогами кросовера.
+#ifndef TECHBIT_DEFAULT_VEHICLE_CROSSOVER
+#if defined(TECHBIT_ROLE_MAIN_V2) && TECHBIT_ROLE_MAIN_V2
+#define TECHBIT_DEFAULT_VEHICLE_CROSSOVER 0
+#else
+#define TECHBIT_DEFAULT_VEHICLE_CROSSOVER 1
+#endif
+#endif
+static constexpr bool     kDefaultVehicleIsCrossover   = (TECHBIT_DEFAULT_VEHICLE_CROSSOVER != 0);
 
 // --- 2. ЗАКЛИНИВШІ ГАЛЬМА ТА ПЕРЕГРІВ (ТЕМПЕРАТУРА, °C) --------------------
 static constexpr float    kDefaultTempWarnC            = 70.0f;  // Абсолютна температура колеса -> ЖОВТИЙ (попередження)

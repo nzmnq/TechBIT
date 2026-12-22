@@ -170,12 +170,10 @@ const rules::TrackedAxleNode* findPairPartner(const rules::TrackedAxleNode* node
     return nullptr;
 }
 
-// A single-sensor module reports its one sensor on the left channel and marks the right one as
-// "not measured" (FLAG_RIGHT_OPEN without FLAG_RIGHT_OK); that channel is only a copy.
+// A single-sensor module marks its right channel as a mirror with FLAG_RIGHT_MIRROR.
 bool rightChannelIsMirror(const rules::TrackedAxleNode& n) {
     const uint8_t f = n.telemetry.statusFlags;
-    return n.side != rules::SIDE_BOTH ||
-           ((f & can2::FLAG_RIGHT_OPEN) != 0U && (f & can2::FLAG_RIGHT_OK) == 0U);
+    return n.side != rules::SIDE_BOTH || (f & can2::FLAG_RIGHT_MIRROR) != 0U;
 }
 
 #if TECHBIT_ENABLE_TEMP
@@ -906,34 +904,55 @@ void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& in
         const char* code = ind.wheelCode[0] ? ind.wheelCode : "WARN";
         drawTextCentered(kCenterX, 82, code, sevCol, 4);
 
-        // Locate matching worst node for reason, worst temp & worst RMS vib
+        // Locate matching culprit:
+        //   1. Online latched node (highest redLatchOrder for RED)
+        //   2. Offline latched node (so a dead burning module displays "LINK LOST" + its last values)
+        //   3. Fallback to highest worstScore online node if no latched flag is set
         const rules::TrackedAxleNode* culprit = nullptr;
-        float worstScore = -1.0f;
+        uint32_t bestOrder = 0U;
         if (nodes != nullptr) {
-            for (uint8_t i = 0; i < maxNodes; ++i) {
-                if (!nodes[i].used || !nodes[i].online) continue;
-                if ((isRed && nodes[i].redLatched) || (!isRed && nodes[i].yellowLatched)) {
-                    culprit = &nodes[i];
-                    break;
+            for (uint8_t pass = 0; pass < 2U && culprit == nullptr; ++pass) {
+                const bool wantOffline = (pass == 1U);
+                for (uint8_t i = 0; i < maxNodes; ++i) {
+                    if (!nodes[i].used || (nodes[i].online == wantOffline)) continue;
+                    if (isRed && nodes[i].redLatched) {
+                        if (culprit == nullptr || nodes[i].redLatchOrder >= bestOrder) {
+                            culprit   = &nodes[i];
+                            bestOrder = nodes[i].redLatchOrder;
+                        }
+                    } else if (!isRed && nodes[i].yellowLatched) {
+                        culprit = &nodes[i];
+                        break;
+                    }
                 }
+            }
+            if (culprit == nullptr) {
+                float worstScore = -1.0f;
+                for (uint8_t i = 0; i < maxNodes; ++i) {
+                    if (!nodes[i].used || !nodes[i].online) continue;
 #if TECHBIT_ENABLE_TEMP
-                const float score = std::max(nodes[i].telemetry.tempLeftC, nodes[i].telemetry.tempRightC) +
-                                    10.0f * std::max(nodes[i].telemetry.vibRmsLeft, nodes[i].telemetry.vibRmsRight);
+                    const float score = std::max(nodes[i].telemetry.tempLeftC, nodes[i].telemetry.tempRightC) +
+                                        10.0f * std::max(nodes[i].telemetry.vibRmsLeft, nodes[i].telemetry.vibRmsRight);
 #else
-                const float score = std::max(nodes[i].telemetry.vibRmsLeft, nodes[i].telemetry.vibRmsRight);
+                    const float score = std::max(nodes[i].telemetry.vibRmsLeft, nodes[i].telemetry.vibRmsRight);
 #endif
-                if (score > worstScore) {
-                    worstScore = score;
-                    culprit    = &nodes[i];
+                    if (score > worstScore) {
+                        worstScore = score;
+                        culprit    = &nodes[i];
+                    }
                 }
             }
         }
 
         if (culprit != nullptr) {
             char reasonBuf[24];
-            std::snprintf(reasonBuf, sizeof(reasonBuf), "%.21s",
-                          culprit->lastReason[0] ? culprit->lastReason : "ANOMALY");
-            drawTextCentered(kCenterX, 118, reasonBuf, kColMuted, 1);
+            if (!culprit->online) {
+                std::snprintf(reasonBuf, sizeof(reasonBuf), "LINK LOST");
+            } else {
+                std::snprintf(reasonBuf, sizeof(reasonBuf), "%.21s",
+                              culprit->lastReason[0] ? culprit->lastReason : "ANOMALY");
+            }
+            drawTextCentered(kCenterX, 118, reasonBuf, !culprit->online ? kColAmber : kColMuted, 1);
 
             float worstV = rightChannelIsMirror(*culprit)
                                ? culprit->telemetry.vibRmsLeft
@@ -1045,10 +1064,13 @@ void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& in
             activeIdx[activeCnt++] = i;
         }
 
-        const char* healthBanner = anyWeakSensor
-                                       ? "CHECK WEAK PIEZO"
-                                       : (anyTempOpen ? "NO TEMP SENSOR" : "ALL WHEELS NORMAL");
-        const uint16_t healthCol = (anyWeakSensor || anyTempOpen) ? kColAmber : kColMuted;
+        const bool anyOffline = (ind.offlineNodeCount > 0U);
+        const char* healthBanner = anyOffline
+                                       ? "NO SIGNAL (NODE)"
+                                       : (anyWeakSensor
+                                              ? "CHECK WEAK PIEZO"
+                                              : (anyTempOpen ? "NO TEMP SENSOR" : "ALL WHEELS NORMAL"));
+        const uint16_t healthCol = (anyOffline || anyWeakSensor || anyTempOpen) ? kColAmber : kColMuted;
 
         if (activeCnt == 1U) {
             drawNodeCard(38, 66, 164, 56, cfg, nodes[activeIdx[0]],
@@ -1078,7 +1100,7 @@ void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& in
                              findPairPartner(nodes, maxNodes, nodes[activeIdx[first + 1U]]), nullptr, nowMs);
             } else {
                 drawTextCentered(kCenterX, 142, healthBanner,
-                                 (anyWeakSensor || anyTempOpen) ? kColAmber : kColGreen, 1);
+                                 (anyOffline || anyWeakSensor || anyTempOpen) ? kColAmber : kColGreen, 1);
             }
         } else {
             drawTextCentered(kCenterX, 92, "CAN READY", kColGreen, 2);
@@ -1091,8 +1113,10 @@ void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& in
                          (ind.offlineNodeCount > 0U) ? kColAmber : kColGreen, 2);
         drawTextCentered(kCenterX, 102, "WAITING MODULE", kColMuted, 1);
 #else
-        drawTextCentered(kCenterX, 78, "CAN READY", kColGreen, 2);
-        drawTextCentered(kCenterX, 102, "WAITING NODES", kColMuted, 1);
+        drawTextCentered(kCenterX, 78, (ind.offlineNodeCount > 0U) ? "NO SIGNAL" : "CAN READY",
+                         (ind.offlineNodeCount > 0U) ? kColAmber : kColGreen, 2);
+        drawTextCentered(kCenterX, 102, (ind.offlineNodeCount > 0U) ? "NODE LINK LOST" : "WAITING NODES",
+                         kColMuted, 1);
 #endif
 
         // Animated orbital dot indicator

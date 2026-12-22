@@ -167,7 +167,8 @@ bool SimcomA7670Uplink::sendAt(const char* cmd,
         Serial1.println(cmd);
     }
 
-    char localBuf[512];
+    // modemTask is the sole owner of SimcomA7670Uplink; keep large AT scratch buffers off task stack
+    static char localBuf[512];
     char* out = (respBuf && respCap > 0U) ? respBuf : localBuf;
     const size_t cap = (respBuf && respCap > 0U) ? respCap : sizeof(localBuf);
     size_t pos = 0U;
@@ -603,7 +604,7 @@ bool SimcomA7670Uplink::postIngestJson(const char* jsonBody,
         sendAt("AT+HTTPPARA=\"SSLCFG\",0", "OK", 400U);
     }
 
-    char cmd[200];
+    static char cmd[200];
     std::snprintf(cmd, sizeof(cmd), "AT+HTTPPARA=\"URL\",\"%s\"", cfg_.ingestUrl);
     sendAt(cmd, "OK", 500U);
     sendAt("AT+HTTPPARA=\"CONTENT\",\"application/json\"", "OK", 400U);
@@ -618,7 +619,8 @@ bool SimcomA7670Uplink::postIngestJson(const char* jsonBody,
     if (sendAt(cmd, "DOWNLOAD", 1500U)) {
         Serial1.write(reinterpret_cast<const uint8_t*>(jsonBody), bodyLen);
         if (sendAt("", "OK", 2000U)) {
-            char actResp[128] = {};
+            static char actResp[128];
+            actResp[0] = '\0';
             if (sendAt("AT+HTTPACTION=1", "+HTTPACTION:", 12000U, actResp, sizeof(actResp))) {
                 const char* p = std::strstr(actResp, "+HTTPACTION:");
                 int method = 0, httpCode = 0, respLen = 0;
@@ -660,7 +662,8 @@ OtaDownloadResult SimcomA7670Uplink::downloadAndFlashOta(const char* devId,
         return OTA_ERR_SHA256;
     }
 
-    char fullUrl[256] = {};
+    static char fullUrl[256];
+    fullUrl[0] = '\0';
     if (!cab::resolveOtaUrl(cfg_.ingestUrl, offer.url, fullUrl, sizeof(fullUrl))) {
         return OTA_ERR_URL;
     }
@@ -675,7 +678,8 @@ OtaDownloadResult SimcomA7670Uplink::downloadAndFlashOta(const char* devId,
     OtaDownloadResult result = OTA_ERR_NET;
     bool updateStarted = false;
     bool shaInit = false;
-    mbedtls_sha256_context shaCtx;
+    static mbedtls_sha256_context shaCtx;
+    std::memset(&shaCtx, 0, sizeof(shaCtx));
 
     do {
         if (std::strncmp(fullUrl, "https://", 8) == 0) {
@@ -690,7 +694,7 @@ OtaDownloadResult SimcomA7670Uplink::downloadAndFlashOta(const char* devId,
         sendAt("AT+HTTPPARA=\"READMODE\",1", "OK", 400U);
         sendAt("AT+HTTPPARA=\"RECVTO\",60", "OK", 400U);
 
-        char cmd[320];
+        static char cmd[320];
         std::snprintf(cmd, sizeof(cmd), "AT+HTTPPARA=\"URL\",\"%s\"", fullUrl);
         if (!sendAt(cmd, "OK", 600U)) {
             result = OTA_ERR_URL;
@@ -726,7 +730,8 @@ OtaDownloadResult SimcomA7670Uplink::downloadAndFlashOta(const char* devId,
             break;
         }
 
-        char actResp[128] = {};
+        static char actResp[128];
+        actResp[0] = '\0';
         if (!sendAt("AT+HTTPACTION=0", "+HTTPACTION:", 60000U, actResp, sizeof(actResp))) {
             result = OTA_ERR_NET;
             break;

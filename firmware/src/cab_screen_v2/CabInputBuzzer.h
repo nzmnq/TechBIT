@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include "BuzzerRhythm.h"
 #include "CabState.h"
 
 namespace techbit {
@@ -30,7 +31,7 @@ public:
     // Non-blocking active buzzer rhythm engine (Spec Section 6.3)
     void applyBuzzerCommand(cab::BuzzerPattern pattern, uint32_t triggerSeq, uint32_t nowMs);
     void updateBuzzer(uint32_t nowMs);
-    void playSelfTestBeep();
+    void playSelfTestBeep(uint32_t nowMs);
 
     // Reads VBUS via 100k/100k divider on GPIO4 (ADC1)
     float sampleVbusVolts() const;
@@ -52,9 +53,7 @@ private:
     DebouncedBtn       knobBtn_;
     DebouncedBtn       sideBtn_;
 
-    cab::BuzzerPattern activePat_;
-    uint32_t           lastTriggerSeq_;
-    uint32_t           patStartMs_;
+    cab::BuzzerRhythm  rhythm_;
 };
 
 } // namespace cabhw

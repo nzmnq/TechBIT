@@ -39,9 +39,7 @@ void IRAM_ATTR encoderIsr() {
 CabInputBuzzer::CabInputBuzzer()
     : knobBtn_{pins_cab_screen_v2::PIN_ENC_SW, false, false, 0U, 0U, false},
       sideBtn_{pins_cab_screen_v2::PIN_BTN, false, false, 0U, 0U, false},
-      activePat_(cab::BUZ_OFF),
-      lastTriggerSeq_(0U),
-      patStartMs_(0U) {}
+      rhythm_{} {}
 
 void CabInputBuzzer::begin() {
     using namespace pins_cab_screen_v2;
@@ -124,71 +122,18 @@ void CabInputBuzzer::setBuzzerPin(bool on) {
 }
 
 void CabInputBuzzer::applyBuzzerCommand(cab::BuzzerPattern pattern, uint32_t triggerSeq, uint32_t nowMs) {
-    if (pattern == cab::BUZ_OFF) {
-        activePat_ = cab::BUZ_OFF;
+    rhythm_.applyCommand(pattern, triggerSeq, nowMs);
+    if (rhythm_.activePattern() == cab::BUZ_OFF) {
         setBuzzerPin(false);
-        return;
-    }
-    if (triggerSeq != lastTriggerSeq_ || pattern != activePat_) {
-        lastTriggerSeq_ = triggerSeq;
-        activePat_      = pattern;
-        patStartMs_     = nowMs;
     }
 }
 
 void CabInputBuzzer::updateBuzzer(uint32_t nowMs) {
-    const uint32_t dt = nowMs - patStartMs_;
-    switch (activePat_) {
-        case cab::BUZ_OFF:
-            setBuzzerPin(false);
-            break;
-
-        case cab::BUZ_YELLOW_ONCE:
-            // Spec 6.3: Single 150 ms beep
-            if (dt < 150U) {
-                setBuzzerPin(true);
-            } else {
-                setBuzzerPin(false);
-                activePat_ = cab::BUZ_OFF;
-            }
-            break;
-
-        case cab::BUZ_MODULE_LOST:
-            // Spec 6.3: Two 80 ms beeps (80 ON, 80 OFF, 80 ON)
-            if (dt < 80U || (dt >= 160U && dt < 240U)) {
-                setBuzzerPin(true);
-            } else if (dt >= 240U) {
-                setBuzzerPin(false);
-                activePat_ = cab::BUZ_OFF;
-            } else {
-                setBuzzerPin(false);
-            }
-            break;
-
-        case cab::BUZ_RED_CONTINUOUS: {
-            // Spec 6.3: 250 ms ON, 350 ms OFF infinite until ack
-            const uint32_t phase = dt % 600U;
-            setBuzzerPin(phase < 250U);
-            break;
-        }
-
-        case cab::BUZ_RED_REMINDER: {
-            // Spec 6.3: Three 250 ms beeps (250 ON, 200 OFF) x 3
-            const uint32_t cycle = dt / 450U;
-            const uint32_t phase = dt % 450U;
-            if (cycle < 3U) {
-                setBuzzerPin(phase < 250U);
-            } else {
-                setBuzzerPin(false);
-                activePat_ = cab::BUZ_OFF;
-            }
-            break;
-        }
-    }
+    setBuzzerPin(rhythm_.update(nowMs));
 }
 
-void CabInputBuzzer::playSelfTestBeep() {
-    applyBuzzerCommand(cab::BUZ_MODULE_LOST, lastTriggerSeq_ + 1U, millis());
+void CabInputBuzzer::playSelfTestBeep(uint32_t nowMs) {
+    rhythm_.triggerSelfTest(nowMs);
 }
 
 float CabInputBuzzer::sampleVbusVolts() const {

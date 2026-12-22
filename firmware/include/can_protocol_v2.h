@@ -34,7 +34,8 @@ enum NodeStatusFlags : uint8_t {
     FLAG_RIGHT_CLIP     = (1 << 3),
     FLAG_LEFT_OPEN      = (1 << 4), // Broken piezo/NTC harness detected
     FLAG_RIGHT_OPEN     = (1 << 5),
-    FLAG_LOCAL_SPIKE    = (1 << 6)
+    FLAG_LOCAL_SPIKE    = (1 << 6),
+    FLAG_RIGHT_MIRROR   = (1 << 7)  // Single-sensor node: right channel mirrors left (not a separate wheel)
 };
 
 struct AxleTelemetry {

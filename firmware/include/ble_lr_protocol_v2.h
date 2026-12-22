@@ -65,6 +65,7 @@ static constexpr uint8_t WHL_FLAG_MOVING      = 0x08;
 static constexpr uint8_t WHL_FLAG_SILENT      = 0x10;
 static constexpr uint8_t WHL_FLAG_BASE_READY  = 0x20;
 static constexpr uint8_t WHL_FLAG_ALARM_HOT   = 0x40;
+static constexpr uint8_t WHL_FLAG_ALARM_RED   = 0x80; // Wheel specifically latched in SEV_RED
 
 enum ReasonCode : uint8_t {
     REASON_NORMAL               = 0,

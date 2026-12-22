@@ -69,6 +69,9 @@ enum StrKey : uint8_t {
     STR_NO_DATA_DASH,
     STR_SENSOR_OPEN_SHORT,
     STR_BACK_HINT,
+    STR_TRACTOR_LOST_TITLE,
+    STR_BOTH_LOST_TITLE,
+    STR_BOTH_LOST_HINT,
     STR_COUNT
 };
 
@@ -129,7 +132,10 @@ inline const char* tr(StrKey key) {
         "УВАГА",                                  // STR_WARN_BADGE
         "—",                                      // STR_NO_DATA_DASH
         "Датчик!",                                // STR_SENSOR_OPEN_SHORT
-        "Кнопка — назад"                          // STR_BACK_HINT
+        "Кнопка — назад",                         // STR_BACK_HINT
+        "Немає зв'язку з тягачем",                // STR_TRACTOR_LOST_TITLE
+        "Немає зв'язку з модулями",               // STR_BOTH_LOST_TITLE
+        "Модулі мовчать понад 2 хв"               // STR_BOTH_LOST_HINT
     };
     const uint8_t idx = static_cast<uint8_t>(key);
     return (idx < static_cast<uint8_t>(STR_COUNT)) ? kStrings[idx] : "";

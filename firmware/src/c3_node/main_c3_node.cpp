@@ -604,7 +604,7 @@ void loop() {
         pkt.bandLowRight   = g_lowSumR * invN;
         pkt.tonalityRight  = g_tonalSumR * invN;
 #else
-        // Single-piezo board: mirror left vibration scalars on report only; FLAG_RIGHT_OPEN marks it as absent
+        // Single-piezo board: mirror left vibration scalars on report only; FLAG_RIGHT_MIRROR marks it as a copy
         pkt.vibPeakRight   = pkt.vibPeakLeft;
         pkt.crestRight     = pkt.crestLeft;
         pkt.domFreqRightHz = pkt.domFreqLeftHz;
@@ -620,10 +620,11 @@ void loop() {
         if (tempOkL) flags |= can2::FLAG_LEFT_OK; else flags |= can2::FLAG_LEFT_OPEN;
         if (tempOkR && !kRightSideAbsent) flags |= can2::FLAG_RIGHT_OK; else flags |= can2::FLAG_RIGHT_OPEN;
 #else
-        // Vibration-only MVP v1: left piezo is active; right channel stays FLAG_RIGHT_OPEN if single-piezo
+        // Vibration-only MVP v1: left piezo is active; right channel is flagged FLAG_RIGHT_MIRROR if single-piezo
         flags |= can2::FLAG_LEFT_OK;
         flags |= kRightSideAbsent ? can2::FLAG_RIGHT_OPEN : can2::FLAG_RIGHT_OK;
 #endif
+        if (kRightSideAbsent || !TECHBIT_NODE_HAS_RIGHT_VIB) flags |= can2::FLAG_RIGHT_MIRROR;
         if (g_clipL) flags |= can2::FLAG_LEFT_CLIP;
 #if TECHBIT_NODE_HAS_RIGHT_VIB
         if (g_clipR) flags |= can2::FLAG_RIGHT_CLIP;
@@ -676,7 +677,8 @@ void loop() {
         hb.fwMinor     = 0;
         hb.fwPatch     = 0;
         hb.uptimeSec   = nowMs / 1000U;
-        hb.healthFlags = can2::FLAG_LEFT_OK | (kRightSideAbsent ? can2::FLAG_RIGHT_OPEN : can2::FLAG_RIGHT_OK);
+        hb.healthFlags = can2::FLAG_LEFT_OK |
+                         (kRightSideAbsent ? (can2::FLAG_RIGHT_OPEN | can2::FLAG_RIGHT_MIRROR) : can2::FLAG_RIGHT_OK);
 
         uint8_t fHb[8];
         can2::packHeartbeatFrame(hb, fHb);

@@ -45,6 +45,32 @@ bool parseWheelCodeParts(const char* code, bool& isTrailer, uint8_t& axleNum, bo
     return true;
 }
 
+int8_t wheelCodeToIndex(const char* code) {
+    bool isTrailer = false;
+    uint8_t ax = 0U;
+    bool isRight = false;
+    if (!parseWheelCodeParts(code, isTrailer, ax, isRight)) return -1;
+    if (ax < 1U || ax > kMaxAxlesPerUnit) return -1;
+    return static_cast<int8_t>((isTrailer ? kMaxWheelsPerUnit : 0) +
+                               static_cast<int>(ax - 1U) * 2 + (isRight ? 1 : 0));
+}
+
+void indexToWheelParts(int8_t idx, bool& isTrailer, uint8_t& ax, bool& isRight, char out[8]) {
+    if (idx < 0 || idx >= kMaxTotalWheels) {
+        isTrailer = false;
+        ax        = 1U;
+        isRight   = false;
+        std::snprintf(out, 8, "OK");
+        return;
+    }
+    isTrailer = (idx >= kMaxWheelsPerUnit);
+    const int local = idx - (isTrailer ? kMaxWheelsPerUnit : 0);
+    ax      = static_cast<uint8_t>((local / 2) + 1);
+    isRight = ((local & 1) != 0);
+    std::snprintf(out, 8, "%c%u-%c", isTrailer ? 'P' : 'T',
+                  static_cast<unsigned>(ax), isRight ? 'R' : 'L');
+}
+
 uint8_t toCanonicalWheelSev(const WheelUiInfo& w) {
     switch (w.visual) {
         case WHL_DANGER:      return 3U; // Red
@@ -136,11 +162,18 @@ void CabState::init(uint32_t cabId24, uint32_t bootCount, const char* fwVersion)
     alarmTempC_         = 0.0f;
     alarmDeltaC_        = 0.0f;
     alarmVibRmsMmS_     = 0.0f;
+    alarmTempValid_     = false;
 
-    redActive_          = false;
-    redAcked_           = false;
-    ackedRedWheel_[0]   = '\0';
-    ackedRedAlarmId_    = 0U;
+    redActive_            = false;
+    redAcked_             = false;
+    ackedRedWheel_[0]     = '\0';
+    ackedRedAlarmId_      = 0U;
+    ackedRedMask_         = 0U;
+    dismissedLostRedMask_ = 0U;
+    activeRedWheelIdx_    = -1;
+    lastAlertedRedIdx_  = -1;
+    heldTractor_        = HeldAlarmInfo{};
+    heldTrailer_        = HeldAlarmInfo{};
     stoppedDuringRed_   = false;
     redStopSinceMs_     = 0U;
     lastRedReminderMs_  = 0U;
@@ -185,12 +218,16 @@ void CabState::setPairedTractor(uint32_t moduleId24, const char* assetId) {
     tractor_.moduleId24 = pairing_.pairedTractorId();
     std::snprintf(tractor_.assetId, sizeof(tractor_.assetId), "%.7s", pairing_.pairedTractorAsset());
     std::memset(tractorRawWheels_, 0, sizeof(tractorRawWheels_));
+    heldTractor_          = HeldAlarmInfo{};
+    ackedRedMask_        &= 0xFF00U;
+    dismissedLostRedMask_ &= 0xFF00U;
     if (pairing_.isTractorBound() && screen_ == SCR_UNCONFIGURED) {
         screen_ = SCR_MAIN;
     } else if (!pairing_.isTractorBound()) {
         screen_ = SCR_UNCONFIGURED;
     }
     rebuildWheelGrid();
+    evaluateAlarmsAndBuzzer(lastUpdateMs_);
 }
 
 void CabState::setPairedTrailer(uint32_t moduleId24, const char* assetId) {
@@ -199,7 +236,11 @@ void CabState::setPairedTrailer(uint32_t moduleId24, const char* assetId) {
     trailer_.moduleId24 = pairing_.pairedTrailerId();
     std::snprintf(trailer_.assetId, sizeof(trailer_.assetId), "%.7s", pairing_.pairedTrailerAsset());
     std::memset(trailerRawWheels_, 0, sizeof(trailerRawWheels_));
+    heldTrailer_          = HeldAlarmInfo{};
+    ackedRedMask_        &= 0x00FFU;
+    dismissedLostRedMask_ &= 0x00FFU;
     rebuildWheelGrid();
+    evaluateAlarmsAndBuzzer(lastUpdateMs_);
 }
 
 void CabState::setTrailerAxleLayout(uint8_t totalAxles, uint8_t ax1, uint8_t ax2) {
@@ -279,6 +320,8 @@ void CabState::onModulePacket(const blelr2::PacketHeaderV3& hdr,
 
     const uint8_t prevSev = u.driverSeverity;
     const uint16_t prevAlarmId = u.alarmId;
+    char prevWheelCode[8] = {};
+    std::snprintf(prevWheelCode, sizeof(prevWheelCode), "%.7s", u.alarmWheelCode);
 
     u.moduleId24     = id;
     std::snprintf(u.assetId, sizeof(u.assetId), "%.7s", body.assetId);
@@ -312,7 +355,9 @@ void CabState::onModulePacket(const blelr2::PacketHeaderV3& hdr,
 
     // Spec 5.3: Trigger immediate CAB broadcast when a module escalates into/within YELLOW/RED
     if (body.driverSeverity >= rules::SEV_YELLOW &&
-        (body.driverSeverity > prevSev || (body.alarmId != 0U && body.alarmId != prevAlarmId))) {
+        (body.driverSeverity > prevSev ||
+         (body.alarmId != 0U && body.alarmId != prevAlarmId) ||
+         std::strcmp(u.alarmWheelCode, prevWheelCode) != 0)) {
         immediateCabTx_ = true;
         if (!demoMode_) {
             pushRecord(REC_ALARM, false, nowMs, body.wheelCode, body.reasonCode, body.alarmId);
@@ -394,6 +439,9 @@ void CabState::rebuildWheelGrid() {
                         int baseIdx) {
         const bool unitConfigured = (u.moduleId24 != 0U);
         const uint8_t totAx = unitConfigured ? std::min<uint8_t>(u.axleTotalCount, kMaxAxlesPerUnit) : 0U;
+        const bool anyExplicitRed =
+            ((raw[0].wheelFlags | raw[1].wheelFlags | raw[2].wheelFlags | raw[3].wheelFlags) &
+             blelr2::WHL_FLAG_ALARM_RED) != 0U;
 
         for (uint8_t ax = 1U; ax <= totAx; ++ax) {
             const int idxL = baseIdx + static_cast<int>(ax - 1U) * 2;
@@ -437,7 +485,8 @@ void CabState::rebuildWheelGrid() {
                 w.silentSensor = (rw.wheelFlags & blelr2::WHL_FLAG_SILENT) != 0U;
 
                 const bool isHot = (rw.wheelFlags & blelr2::WHL_FLAG_ALARM_HOT) != 0U;
-                if (isHot && u.driverSeverity == rules::SEV_RED) {
+                const bool isRed = (rw.wheelFlags & blelr2::WHL_FLAG_ALARM_RED) != 0U;
+                if (u.driverSeverity == rules::SEV_RED && (anyExplicitRed ? isRed : isHot)) {
                     w.severity = rules::SEV_RED;
                 } else if (isHot && u.driverSeverity >= rules::SEV_YELLOW) {
                     w.severity = rules::SEV_YELLOW;
@@ -490,7 +539,7 @@ void CabState::updateModuleSilence(UnitTelemetryState& u, bool isTrailer, uint32
         u.link = MOD_LINK_LOST;
         if (!u.lostReported) {
             u.lostReported = true;
-            if (!parkedScreenOff_) {
+            if (!parkedScreenOff_ && !(redActive_ && !redAcked_)) {
                 emitBuzzer(BUZ_MODULE_LOST);
             }
             if (!demoMode_) {
@@ -505,90 +554,169 @@ void CabState::updateModuleSilence(UnitTelemetryState& u, bool isTrailer, uint32
     }
 }
 
+void CabState::refreshHeldAlarm(const UnitTelemetryState& u, bool isTrailer, HeldAlarmInfo& held) {
+    const int base = isTrailer ? kMaxWheelsPerUnit : 0;
+
+    if (u.link == MOD_LINK_OK || u.link == MOD_LINK_STALE) {
+        // Unit is live again: clear any prior lost-module dismissal bits for this unit
+        if (u.link == MOD_LINK_OK) {
+            dismissedLostRedMask_ &= isTrailer ? 0x00FFU : 0xFF00U;
+        }
+        // Snapshot the latest valid readings for each wheel while the module is alive so
+        // open thermocouples or subsequent link loss keep meaningful figures on screen.
+        for (int k = 0; k < kMaxWheelsPerUnit; ++k) {
+            const WheelUiInfo& w = wheels_[base + k];
+            if (!w.exists || !w.hasSensor || w.visual == WHL_NO_DATA) continue;
+            held.wheelVibRms[k] = w.vibRmsMmS;
+            if (!w.tempOpen) {
+                held.wheelTempC[k]     = w.tempC;
+                held.wheelDeltaC[k]    = w.deltaValid ? std::fabs(w.deltaAxleC) : 0.0f;
+                held.wheelTempValid[k] = true;
+            }
+        }
+
+        if (u.driverSeverity >= rules::SEV_YELLOW) {
+            held.active     = true;
+            held.isTrailer  = isTrailer;
+            held.severity   = u.driverSeverity;
+            held.reasonCode = u.reasonCode;
+            held.alarmId    = u.alarmId;
+            std::snprintf(held.wheelCode, sizeof(held.wheelCode), "%.7s", u.alarmWheelCode);
+
+            if (u.driverSeverity == rules::SEV_RED) {
+                uint16_t mask = 0U;
+                for (int k = 0; k < kMaxWheelsPerUnit; ++k) {
+                    const WheelUiInfo& w = wheels_[base + k];
+                    if (w.exists && w.severity == rules::SEV_RED) {
+                        mask |= static_cast<uint16_t>(1U << (base + k));
+                    }
+                }
+                const int8_t codeIdx = wheelCodeToIndex(u.alarmWheelCode);
+                if (codeIdx >= base && codeIdx < base + kMaxWheelsPerUnit) {
+                    mask |= static_cast<uint16_t>(1U << codeIdx);
+                }
+                if (mask == 0U) {
+                    mask = static_cast<uint16_t>(1U << base);
+                }
+                held.redWheelMask = mask;
+            } else {
+                held.redWheelMask = 0U;
+            }
+        } else {
+            // Live module confirmed GREEN -> clear alarm latch for this unit
+            held.active       = false;
+            held.severity     = rules::SEV_GREEN;
+            held.redWheelMask = 0U;
+        }
+    } else if (u.link == MOD_LINK_LOST) {
+        // Module went silent: HOLD any active alarm (even if siren was already silenced while live!)
+        // until the driver explicitly confirms/dismisses it after link loss.
+        if (held.active && held.severity == rules::SEV_RED) {
+            held.redWheelMask = static_cast<uint16_t>(
+                held.redWheelMask & static_cast<uint16_t>(~dismissedLostRedMask_));
+            if (held.redWheelMask == 0U) {
+                held.active   = false;
+                held.severity = rules::SEV_GREEN;
+            }
+        }
+        // Held YELLOW stays active until driver presses knob or module returns GREEN
+    } else {
+        held = HeldAlarmInfo{};
+    }
+}
+
 void CabState::evaluateAlarmsAndBuzzer(uint32_t nowMs) {
-    // Pick highest-severity active unit (only OK or STALE units keep their alarm; LOST drops to NO_DATA)
-    const bool trValid = (tractor_.link == MOD_LINK_OK || tractor_.link == MOD_LINK_STALE);
-    const bool tlValid = (trailer_.link == MOD_LINK_OK || trailer_.link == MOD_LINK_STALE);
+    refreshHeldAlarm(tractor_, false, heldTractor_);
+    refreshHeldAlarm(trailer_, true, heldTrailer_);
 
-    const UnitTelemetryState* best = nullptr;
-    bool bestIsTrailer = false;
+    const uint16_t trRedMask  = (heldTractor_.active && heldTractor_.severity == rules::SEV_RED) ? heldTractor_.redWheelMask : 0U;
+    const uint16_t tlRedMask  = (heldTrailer_.active && heldTrailer_.severity == rules::SEV_RED) ? heldTrailer_.redWheelMask : 0U;
+    const uint16_t allRedMask = static_cast<uint16_t>(trRedMask | tlRedMask);
 
-    if (trValid && tractor_.driverSeverity >= rules::SEV_YELLOW) {
-        best = &tractor_;
-        bestIsTrailer = false;
-    }
-    if (tlValid && trailer_.driverSeverity >= rules::SEV_YELLOW) {
-        if (!best || trailer_.driverSeverity > best->driverSeverity) {
-            best = &trailer_;
-            bestIsTrailer = true;
-        }
-    }
-
-    if (!best) {
-        highestSev_       = rules::SEV_GREEN;
-        alarmReasonCode_  = blelr2::REASON_NORMAL;
-        alarmId_          = 0U;
-        std::snprintf(alarmWheelCode_, sizeof(alarmWheelCode_), "OK");
-        redActive_        = false;
-        redAcked_         = false;
-        ackedRedWheel_[0] = '\0';
-        ackedRedAlarmId_  = 0U;
-        stoppedDuringRed_ = false;
-        redStopSinceMs_   = 0U;
-        yellowWasActive_  = false;
-        redBannerMode_    = false;
-        if (buzzerPattern_ == BUZ_RED_CONTINUOUS || buzzerPattern_ == BUZ_RED_REMINDER) {
-            buzzerPattern_ = BUZ_OFF;
-        }
-        if (screen_ == SCR_RED_FULL) {
-            screen_ = pairing_.isTractorBound() ? SCR_MAIN : SCR_UNCONFIGURED;
-        }
-        return;
-    }
-
-    highestSev_      = best->driverSeverity;
-    alarmIsTrailer_  = bestIsTrailer;
-    alarmReasonCode_ = best->reasonCode;
-    alarmId_         = best->alarmId;
-    std::snprintf(alarmWheelCode_, sizeof(alarmWheelCode_), "%.7s", best->alarmWheelCode);
-
-    // Resolve alarm wheel coordinates & live values from wheel grid
-    bool parsedTl = bestIsTrailer;
-    uint8_t parsedAx = best->axle1Num;
-    bool parsedR = false;
-    parseWheelCodeParts(alarmWheelCode_, parsedTl, parsedAx, parsedR);
-    alarmIsTrailer_ = parsedTl;
-    alarmAxleNum_   = parsedAx;
-    alarmIsRight_   = parsedR;
-
-    const int wIdx = (parsedTl ? kMaxWheelsPerUnit : 0) +
-                     static_cast<int>(parsedAx > 0U ? parsedAx - 1U : 0U) * 2 +
-                     (parsedR ? 1 : 0);
-    if (wIdx >= 0 && wIdx < kMaxTotalWheels) {
-        alarmTempC_     = wheels_[wIdx].tempC;
-        alarmDeltaC_    = wheels_[wIdx].deltaValid ? std::fabs(wheels_[wIdx].deltaAxleC) : 0.0f;
-        alarmVibRmsMmS_ = wheels_[wIdx].vibRmsMmS;
-    }
+    // Automatically clear acknowledgement bits for wheels that are no longer RED so a
+    // recurring overheat on a cooled wheel alerts fresh.
+    ackedRedMask_ &= allRedMask;
+    const uint16_t unackedRedMask = static_cast<uint16_t>(allRedMask & static_cast<uint16_t>(~ackedRedMask_));
 
     const uint16_t speedX10 = computeEffectiveSpeedX10(nowMs);
 
-    if (highestSev_ == rules::SEV_RED) {
+    if (allRedMask != 0U) {
+        int8_t chosenIdx = -1;
+        if (unackedRedMask != 0U) {
+            // Keep showing the current unacked wheel if still unacked; otherwise jump to a newly unacked wheel.
+            if (activeRedWheelIdx_ >= 0 && activeRedWheelIdx_ < kMaxTotalWheels &&
+                (unackedRedMask & static_cast<uint16_t>(1U << activeRedWheelIdx_)) != 0U) {
+                chosenIdx = activeRedWheelIdx_;
+            } else {
+                const int8_t tlCodeIdx = wheelCodeToIndex(heldTrailer_.wheelCode);
+                const int8_t trCodeIdx = wheelCodeToIndex(heldTractor_.wheelCode);
+                if (tlCodeIdx >= 0 && (unackedRedMask & static_cast<uint16_t>(1U << tlCodeIdx)) != 0U) {
+                    chosenIdx = tlCodeIdx;
+                } else if (trCodeIdx >= 0 && (unackedRedMask & static_cast<uint16_t>(1U << trCodeIdx)) != 0U) {
+                    chosenIdx = trCodeIdx;
+                } else {
+                    for (int8_t i = 0; i < kMaxTotalWheels; ++i) {
+                        if ((unackedRedMask & static_cast<uint16_t>(1U << i)) != 0U) {
+                            chosenIdx = i;
+                            break;
+                        }
+                    }
+                }
+            }
+        } else {
+            if (activeRedWheelIdx_ >= 0 && activeRedWheelIdx_ < kMaxTotalWheels &&
+                (allRedMask & static_cast<uint16_t>(1U << activeRedWheelIdx_)) != 0U) {
+                chosenIdx = activeRedWheelIdx_;
+            } else {
+                for (int8_t i = 0; i < kMaxTotalWheels; ++i) {
+                    if ((allRedMask & static_cast<uint16_t>(1U << i)) != 0U) {
+                        chosenIdx = i;
+                        break;
+                    }
+                }
+            }
+        }
+
+        activeRedWheelIdx_ = chosenIdx;
+        highestSev_        = rules::SEV_RED;
+        indexToWheelParts(chosenIdx, alarmIsTrailer_, alarmAxleNum_, alarmIsRight_, alarmWheelCode_);
+
+        const HeldAlarmInfo& srcHeld = alarmIsTrailer_ ? heldTrailer_ : heldTractor_;
+        alarmReasonCode_ = srcHeld.reasonCode;
+        alarmId_         = srcHeld.alarmId;
+
+        const int localK = chosenIdx - (alarmIsTrailer_ ? kMaxWheelsPerUnit : 0);
+        if (localK >= 0 && localK < kMaxWheelsPerUnit) {
+            alarmTempValid_ = srcHeld.wheelTempValid[localK];
+            alarmTempC_     = alarmTempValid_ ? srcHeld.wheelTempC[localK] : 0.0f;
+            alarmDeltaC_    = alarmTempValid_ ? srcHeld.wheelDeltaC[localK] : 0.0f;
+            alarmVibRmsMmS_ = srcHeld.wheelVibRms[localK];
+        } else {
+            alarmTempValid_ = false;
+            alarmTempC_     = 0.0f;
+            alarmDeltaC_    = 0.0f;
+            alarmVibRmsMmS_ = 0.0f;
+        }
+
         // Spec 6.4: Red alarm always wakes parked screen
         parkedScreenOff_ = false;
 
-        // Spec 6.3 rule 2: New RED from another wheel (or first RED) sounds as fresh alarm
-        const bool isDifferentWheel = (std::strcmp(ackedRedWheel_, alarmWheelCode_) != 0);
-        const bool isNewRed = !redActive_ || (redAcked_ && isDifferentWheel);
+        // Spec 6.3 rule 2: Every new RED wheel (tractor or trailer, same or different axle) sounds as fresh alarm
+        const bool hasUnacked = (unackedRedMask != 0U);
+        const bool isNewRed   = !redActive_ || (hasUnacked && (redAcked_ || chosenIdx != lastAlertedRedIdx_));
 
         if (isNewRed) {
-            redActive_        = true;
-            redAcked_         = false;
-            stoppedDuringRed_ = false;
-            redStopSinceMs_   = 0U;
+            redActive_         = true;
+            redAcked_          = !hasUnacked;
+            lastAlertedRedIdx_ = chosenIdx;
+            stoppedDuringRed_  = false;
+            redStopSinceMs_    = 0U;
             lastRedReminderMs_ = nowMs;
-            redBannerMode_    = false;
-            screen_           = SCR_RED_FULL;
-            emitBuzzer(BUZ_RED_CONTINUOUS);
+            redBannerMode_     = false;
+            screen_            = SCR_RED_FULL;
+            if (hasUnacked) {
+                emitBuzzer(BUZ_RED_CONTINUOUS);
+            }
         } else {
             // Track stop (speed < 3 km/h for 30 s) and driving-again (> 10 km/h) per Spec 6.3 rules 3 & 4
             if (speedX10 < kStoppedSpeedX10) {
@@ -601,6 +729,7 @@ void CabState::evaluateAlarmsAndBuzzer(uint32_t nowMs) {
                 if (stoppedDuringRed_ && speedX10 > kMovingRedSpeedX10) {
                     // Spec 6.3 rule 4: Drove off (>10 km/h) with active RED -> alarm as NEW + server event!
                     stoppedDuringRed_ = false;
+                    ackedRedMask_     = 0U;
                     redAcked_         = false;
                     redBannerMode_    = false;
                     screen_           = SCR_RED_FULL;
@@ -627,17 +756,60 @@ void CabState::evaluateAlarmsAndBuzzer(uint32_t nowMs) {
                 buzzerPattern_ = BUZ_RED_CONTINUOUS;
             }
         }
-    } else if (highestSev_ == rules::SEV_YELLOW) {
+        return;
+    }
+
+    // No RED alarm active -> check YELLOW (including held YELLOW on a lost module)
+    const HeldAlarmInfo* yellowSrc = nullptr;
+    if (heldTractor_.active && heldTractor_.severity == rules::SEV_YELLOW) {
+        yellowSrc = &heldTractor_;
+    }
+    if (heldTrailer_.active && heldTrailer_.severity == rules::SEV_YELLOW) {
+        if (!yellowSrc || (tractor_.link == MOD_LINK_LOST && trailer_.link != MOD_LINK_LOST)) {
+            yellowSrc = &heldTrailer_;
+        }
+    }
+
+    if (yellowSrc != nullptr) {
         if (redActive_) {
-            redActive_     = false;
-            redAcked_      = false;
-            redBannerMode_ = false;
+            redActive_         = false;
+            redAcked_          = false;
+            activeRedWheelIdx_ = -1;
+            lastAlertedRedIdx_ = -1;
+            redBannerMode_     = false;
             if (buzzerPattern_ == BUZ_RED_CONTINUOUS || buzzerPattern_ == BUZ_RED_REMINDER) {
                 buzzerPattern_ = BUZ_OFF;
             }
             if (screen_ == SCR_RED_FULL) {
                 screen_ = pairing_.isTractorBound() ? SCR_MAIN : SCR_UNCONFIGURED;
             }
+        }
+
+        highestSev_      = rules::SEV_YELLOW;
+        alarmIsTrailer_  = yellowSrc->isTrailer;
+        alarmReasonCode_ = yellowSrc->reasonCode;
+        alarmId_         = yellowSrc->alarmId;
+        std::snprintf(alarmWheelCode_, sizeof(alarmWheelCode_), "%.7s", yellowSrc->wheelCode);
+
+        bool parsedTl = yellowSrc->isTrailer;
+        uint8_t parsedAx = yellowSrc->isTrailer ? trailer_.axle1Num : tractor_.axle1Num;
+        bool parsedR = false;
+        parseWheelCodeParts(alarmWheelCode_, parsedTl, parsedAx, parsedR);
+        alarmIsTrailer_ = parsedTl;
+        alarmAxleNum_   = parsedAx;
+        alarmIsRight_   = parsedR;
+
+        const int localK = static_cast<int>(parsedAx > 0U ? parsedAx - 1U : 0U) * 2 + (parsedR ? 1 : 0);
+        if (localK >= 0 && localK < kMaxWheelsPerUnit) {
+            alarmTempValid_ = yellowSrc->wheelTempValid[localK];
+            alarmTempC_     = alarmTempValid_ ? yellowSrc->wheelTempC[localK] : 0.0f;
+            alarmDeltaC_    = alarmTempValid_ ? yellowSrc->wheelDeltaC[localK] : 0.0f;
+            alarmVibRmsMmS_ = yellowSrc->wheelVibRms[localK];
+        } else {
+            alarmTempValid_ = false;
+            alarmTempC_     = 0.0f;
+            alarmDeltaC_    = 0.0f;
+            alarmVibRmsMmS_ = 0.0f;
         }
 
         const bool isNewYellow = !yellowWasActive_ || (alarmId_ != 0U && alarmId_ != lastYellowAlarmId_);
@@ -648,6 +820,31 @@ void CabState::evaluateAlarmsAndBuzzer(uint32_t nowMs) {
                 emitBuzzer(BUZ_YELLOW_ONCE);
             }
         }
+        return;
+    }
+
+    // Calm GREEN
+    highestSev_        = rules::SEV_GREEN;
+    alarmReasonCode_   = blelr2::REASON_NORMAL;
+    alarmId_           = 0U;
+    alarmTempValid_    = false;
+    std::snprintf(alarmWheelCode_, sizeof(alarmWheelCode_), "OK");
+    redActive_         = false;
+    redAcked_          = false;
+    ackedRedWheel_[0]  = '\0';
+    ackedRedAlarmId_   = 0U;
+    ackedRedMask_      = 0U;
+    activeRedWheelIdx_ = -1;
+    lastAlertedRedIdx_ = -1;
+    stoppedDuringRed_  = false;
+    redStopSinceMs_    = 0U;
+    yellowWasActive_   = false;
+    redBannerMode_     = false;
+    if (buzzerPattern_ == BUZ_RED_CONTINUOUS || buzzerPattern_ == BUZ_RED_REMINDER) {
+        buzzerPattern_ = BUZ_OFF;
+    }
+    if (screen_ == SCR_RED_FULL) {
+        screen_ = pairing_.isTractorBound() ? SCR_MAIN : SCR_UNCONFIGURED;
     }
 }
 
@@ -799,20 +996,43 @@ void CabState::onKnobPress(uint32_t nowMs) {
             subMenuCursor_ = 0U;
             break;
 
-        case SCR_RED_FULL:
-            // Spec 6.3 rule 1: "почув" silences continuous buzzer, stays on red screen
-            if (!redAcked_) {
-                redAcked_         = true;
+        case SCR_RED_FULL: {
+            // Spec 6.3 rule 1: "почув" acknowledges the displayed RED wheel.
+            // - If unacked on a live unit: silences siren and stays on SCR_RED_FULL (or jumps to next unacked wheel).
+            // - If the displayed RED wheel's module is MOD_LINK_LOST: confirms & dismisses it to SCR_MAIN ("Немає зв'язку"),
+            //   whether it was unacked or already silenced before the module died.
+            const bool curUnitLost =
+                (activeRedWheelIdx_ >= 0 && activeRedWheelIdx_ < kMaxTotalWheels) &&
+                (((activeRedWheelIdx_ >= kMaxWheelsPerUnit) ? trailer_.link : tractor_.link) == MOD_LINK_LOST);
+            if (!redAcked_ || curUnitLost) {
+                if (activeRedWheelIdx_ >= 0 && activeRedWheelIdx_ < kMaxTotalWheels) {
+                    const uint16_t bit = static_cast<uint16_t>(1U << activeRedWheelIdx_);
+                    ackedRedMask_ |= bit;
+                    if (curUnitLost) {
+                        dismissedLostRedMask_ |= bit;
+                    }
+                }
+                redAcked_          = true;
                 std::snprintf(ackedRedWheel_, sizeof(ackedRedWheel_), "%.7s", alarmWheelCode_);
-                ackedRedAlarmId_  = alarmId_;
+                ackedRedAlarmId_   = alarmId_;
                 lastRedReminderMs_ = nowMs;
-                buzzerPattern_    = BUZ_OFF;
-                immediateCabTx_   = true;
+                buzzerPattern_     = BUZ_OFF;
+                immediateCabTx_    = true;
+                evaluateAlarmsAndBuzzer(nowMs);
             }
             break;
+        }
 
         case SCR_MAIN:
-            if (pairing_.rehookPrompt().active && selectedWheelIdx_ < 0 && highestSev_ < rules::SEV_YELLOW) {
+            if (selectedWheelIdx_ < 0 && highestSev_ == rules::SEV_YELLOW &&
+                ((alarmIsTrailer_ && heldTrailer_.active && trailer_.link == MOD_LINK_LOST) ||
+                 (!alarmIsTrailer_ && heldTractor_.active && tractor_.link == MOD_LINK_LOST))) {
+                // Driver confirmation dismisses ONLY the currently displayed lost-module YELLOW alarm
+                HeldAlarmInfo& target = alarmIsTrailer_ ? heldTrailer_ : heldTractor_;
+                target.active   = false;
+                target.severity = rules::SEV_GREEN;
+                evaluateAlarmsAndBuzzer(nowMs);
+            } else if (pairing_.rehookPrompt().active && selectedWheelIdx_ < 0 && highestSev_ < rules::SEV_YELLOW) {
                 if (rehookChoiceYes_) {
                     if (pairing_.acceptRehookPrompt()) {
                         setPairedTrailer(pairing_.pairedTrailerId(), pairing_.pairedTrailerAsset());
@@ -1178,8 +1398,8 @@ blelr2::CabPayloadV3 CabState::buildCabPayload(uint32_t nowMs) const {
     return p;
 }
 
-CabSnapshot CabState::snapshot() const {
-    CabSnapshot s{};
+void CabState::fillSnapshot(CabSnapshot& s) const {
+    s = CabSnapshot{};
     std::snprintf(s.devId, sizeof(s.devId), "%s", devId_);
     std::snprintf(s.fwVersion, sizeof(s.fwVersion), "%s", fwVersion_);
     s.demoMode    = demoMode_;
@@ -1221,6 +1441,7 @@ CabSnapshot CabState::snapshot() const {
     s.alarmTempC      = alarmTempC_;
     s.alarmDeltaC     = alarmDeltaC_;
     s.alarmVibRmsMmS  = alarmVibRmsMmS_;
+    s.alarmTempValid  = alarmTempValid_;
     s.redAcked        = redAcked_;
 
     s.buzzerPattern    = buzzerPattern_;
@@ -1228,6 +1449,11 @@ CabSnapshot CabState::snapshot() const {
 
     s.settings  = settings_;
     s.uptimeSec = lastUpdateMs_ / 1000U;
+}
+
+CabSnapshot CabState::snapshot() const {
+    CabSnapshot s{};
+    fillSnapshot(s);
     return s;
 }
 
