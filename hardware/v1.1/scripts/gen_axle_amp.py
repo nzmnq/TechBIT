@@ -2,8 +2,8 @@
 """Генератор схеми осьового модуля v1.1 (KiCad 10): два колеса на одній платі.
 
 Відмінності від v1 (hardware/archive/v1, Wheel_Sensor_Amplifier):
-  - один модуль на вісь: два входи датчиків детонації, по одній MCP6022 на колесо;
-  - два каскади на колесо: зарядовий підсилювач (~3, як у v1) і підсилювач напруги (x2);
+  - один модуль на вісь: два входи датчиків детонації, одна MCP6022 на обох, канал A - ліве колесо, B - праве;
+  - схема каналу й підсилення (~3) ті самі, що на v1;
   - LM2596 замість Mini360: вхід до 30 В;
   - нові деталі лише MCP6022 і LM2596, решта номіналів і корпусів - зі специфікації v1;
   - без датчика температури;
@@ -84,8 +84,8 @@ class Root(g.Sheet):
         open(p, "w", encoding="utf-8").write(s)
 
 
-def channel(s, Y, side, n, J, U):
-    """Один канал: датчик -> зарядовий каскад -> підсилювач x2 -> ФНЧ -> АЦП."""
+def channel(s, Y, side, n, J, unit):
+    """Один канал: датчик -> зарядовий каскад -> ФНЧ -> АЦП, як на v1."""
     s.sym("Connector_Generic:Conn_01x02", J, f"KNOCK_{side}", (18, Y), mirror="y", fp=MKDS.format(n=2))
     s.wire((22, Y + 2), (25, Y + 2))
     s.pwr("GND", (25, Y + 2))
@@ -102,7 +102,7 @@ def channel(s, Y, side, n, J, U):
     s.pwr("GND", (60, Y + 6))
     s.wire((72, Y + 4), (72, Y + 6))
     s.pwr("+3V3", (72, Y + 6), rot=180)
-    s.sym("Amplifier_Operational:MCP6022", U, "MCP6022", (88, Y + 2), mirror="x", unit=1, fp=SOIC8,
+    s.sym("Amplifier_Operational:MCP6022", "U1", "MCP6022", (88, Y + 2), mirror="x", unit=unit, fp=SOIC8,
           ref_at=(2.5, 5.2), val_at=(4.5, 7.2))
     s.wire((76, Y), (76, Y - 7), (80, Y - 7))
     p = s.ser(R, f"R{n}2", "4.7M", R1206, (80, Y - 7))
@@ -112,41 +112,16 @@ def channel(s, Y, side, n, J, U):
     s.wire(p, (98, Y - 15), (98, Y - 7))
     s.wire((82, Y + 4), (78, Y + 4), (78, Y + 9))
     s.lab("VREF", (78, Y + 9), 270)
-    # другий каскад: неінвертувальний, 1 + R13/R14; C13 і R16 не пускають у нього зсув нуля першого
-    s.wire((94, Y + 2), (106, Y + 2))
-    s.lab(f"AMP1_{side}", (98, Y + 2))
-    p = s.ser(C, f"C{n}3", "100n", C1206, (106, Y + 2), ref_at=(-1.5, 3.4), val_at=(-1.5, 5.4))
-    s.wire(p, (116, Y + 2))
-    t = s.two(R, f"R{n}6", "100k", RTHT, (112, Y + 2), "1", "U", ref_at=(-4.5, -1.27), val_at=(-4.5, 1.27))
-    s.wire(t, (112, t[1] - 2), (116, t[1] - 2))
-    s.lab("VREF", (116, t[1] - 2))
-    s.sym("Amplifier_Operational:MCP6022", U, "MCP6022", (122, Y + 4), unit=2, fp=SOIC8,
-          ref_at=(2.5, -5.2), val_at=(4.5, -7.2))
-    s.wire((116, Y + 6), (112, Y + 6), (112, Y + 16))
-    s.lab(f"INN2_{side}", (112, Y + 11), 90)
-    s.wire((112, Y + 14), (118, Y + 14))
-    p = s.ser(R, f"R{n}3", "10k", RTHT, (118, Y + 14))
-    s.wire(p, (134, Y + 14), (134, Y + 4))
-    b = s.two(R, f"R{n}4", "10k", RTHT, (112, Y + 16), "1", "D", ref_at=(-4.5, -1.27), val_at=(-6, 1.27))
-    s.wire(b, (112, b[1] + 1), (118, b[1] + 1))
-    s.lab("VREF", (118, b[1] + 1))
-    s.wire((128, Y + 4), (142, Y + 4))
-    s.lab(f"AMP2_{side}", (136, Y + 4))
-    p = s.ser(R, f"R{n}5", "100R", RTHT, (142, Y + 4))
-    s.wire(p, (166, Y + 4))
-    s.hang(C, f"C{n}4", "100n", C1206, (153, Y + 4))
-    s.lab(f"ADC_{side}", (166, Y + 4))
-    # живлення мікросхеми
-    s.sym("Amplifier_Operational:MCP6022", U, "MCP6022", (150, Y - 12), unit=3, fp=SOIC8,
-          ref_at=(-5.5, -1.3), val_at=(-7.5, 1.3))
-    s.wire((148, Y - 18), (148, Y - 20), (160, Y - 20))
-    s.pwr("+3V3", (148, Y - 20))
-    s.pwr("GND", (148, Y - 6))
-    s.hang(C, f"C{n}5", "100n", C1206, (160, Y - 20))
+    s.wire((94, Y + 2), (110, Y + 2))
+    s.lab(f"AMP_{side}", (101, Y + 2))
+    p = s.ser(R, f"R{n}3", "100R", RTHT, (110, Y + 2))
+    s.wire(p, (134, Y + 2))
+    s.hang(C, f"C{n}3", "100n", C1206, (121, Y + 2))
+    s.lab(f"ADC_{side}", (134, Y + 2))
 
 
 def draw():
-    s = Root("TechBIT - модуль осі v1.1: два колеса, MCP6022 на кожне")
+    s = Root("TechBIT - модуль осі v1.1: два колеса, одна MCP6022")
     # ---------------------------------------------------------------- живлення
     y = 38
     s.text("ЖИВЛЕННЯ: 12/24 В (до 30 В) -> 5 В -> 3,3 В", (12, 16), 2.2, True)
@@ -191,13 +166,20 @@ def draw():
     s.hang(CP, "C3", "10u", ELCO, (147, b[1]))
     # ---------------------------------------------------------------- канали
     s.text("ЛІВЕ КОЛЕСО (J1 -> GPIO2)", (12, 82), 2.2, True)
-    channel(s, 104, "L", 1, "J1", "U1")
+    channel(s, 104, "L", 1, "J1", 1)
     s.text("ПРАВЕ КОЛЕСО (J2 -> GPIO3)", (12, 144), 2.2, True)
-    channel(s, 166, "R", 2, "J2", "U3")
-    s.text("Каскад 1: заряд датчика через 1 нФ, підсилення C11/C12 = 1000/330 = 3, нижня частота 1/(2*pi*4,7 МОм*330 пФ) = 103 Гц (як у v1).\n"
-           "Каскад 2: 1 + R13/R14 = 2. Без R14/R24 підсилення 1, тобто рівні старої плати v1.\n"
-           "C13 і R16 (зріз 16 Гц) не пускають у другий каскад постійний зсув, який на теплі дає витік BAT54S через 4,7 МОм.\n"
-           "Прошивка: kMvToMmPerSec = 0,045 / 2 = 0,0225 і TECHBIT_NODE_HAS_RIGHT_VIB = 1.", (12, 208))
+    channel(s, 166, "R", 2, "J2", 2)
+    # живлення мікросхеми
+    s.text("ЖИВЛЕННЯ MCP6022", (152, 82), 2.2, True)
+    s.sym("Amplifier_Operational:MCP6022", "U1", "MCP6022", (166, 106), unit=3, fp=SOIC8,
+          ref_at=(-5.5, -1.3), val_at=(-7.5, 1.3))
+    s.wire((164, 100), (164, 98), (176, 98))
+    s.pwr("+3V3", (164, 98))
+    s.pwr("GND", (164, 112))
+    s.hang(C, "C4", "100n", C1206, (176, 98))
+    s.text("Канал такий самий, як на v1: заряд датчика через 1 нФ, підсилення C11/C12 = 1000/330 = 3, нижня частота 1/(2*pi*4,7 МОм*330 пФ) = 103 Гц.\n"
+           "Замість MCP6022 на ті самі площадки стає MCP6002 у SOIC-8: виводи збігаються.\n"
+           "Прошивка: kMvToMmPerSec лишається 0,045, увімкнути TECHBIT_NODE_HAS_RIGHT_VIB = 1.", (12, 200))
     # ---------------------------------------------------------------- MCU, CAN
     s.text("ESP32-C3 SUPERMINI", (212, 16), 2.2, True)
     s.sym(f"{LIB}:ESP32-C3_SuperMini", "U2", "ESP32-C3_SuperMini", (250, 50))
@@ -250,29 +232,26 @@ def draw():
     return s
 
 
-def chan_expected(side, n, J, U, adc_pin):
+def chan_expected(side, n, J, minus, out, adc_pin):
     return f"""
 KNOCK_{side}: {J}.1 C{n}1.1
-IN1_{side}: C{n}1.2 R{n}1.1
-SUM_{side}: R{n}1.2 D{n}1.3 {U}.2 R{n}2.1 C{n}2.1
-AMP1_{side}: {U}.1 R{n}2.2 C{n}2.2 C{n}3.1
-IN2_{side}: C{n}3.2 R{n}6.1 {U}.5
-INN2_{side}: {U}.6 R{n}3.1 R{n}4.1
-AMP2_{side}: {U}.7 R{n}3.2 R{n}5.1
-ADC_{side}: R{n}5.2 C{n}4.1 U2.{adc_pin}"""
+IN_{side}: C{n}1.2 R{n}1.1
+SUM_{side}: R{n}1.2 D{n}1.3 U1.{minus} R{n}2.1 C{n}2.1
+AMP_{side}: U1.{out} R{n}2.2 C{n}2.2 R{n}3.1
+ADC_{side}: R{n}3.2 C{n}3.1 U2.{adc_pin}"""
 
 
 g.EXPECTED = f"""
 VIN: J3.1 J4.4 MOD1.1
 +5V: MOD1.3 U2.16
-+3V3: U2.14 R2.1 D11.2 D21.2 U1.8 U3.8 C15.1 C25.1 MOD2.1
-VREF: R2.2 R3.1 C3.1 U1.3 U3.3 R14.2 R24.2 R16.2 R26.2
++3V3: U2.14 R2.1 D11.2 D21.2 U1.8 C4.1 MOD2.1
+VREF: R2.2 R3.1 C3.1 U1.3 U1.5
 CAN_TX: U2.8 MOD2.3
 CAN_RX: U2.7 MOD2.4
 CAN_L: MOD2.5 J3.4 J4.1
 CAN_H: MOD2.6 J3.3 J4.2
-GND: J1.2 J2.2 J3.2 J4.3 MOD1.2 MOD1.4 R3.2 C3.2 D11.1 D21.1 U1.4 U3.4 C14.2 C24.2 C15.2 C25.2 U2.15 MOD2.2
-""" + chan_expected("L", 1, "J1", "U1", 11) + chan_expected("R", 2, "J2", "U3", 12)
+GND: J1.2 J2.2 J3.2 J4.3 MOD1.2 MOD1.4 R3.2 C3.2 D11.1 D21.1 U1.4 C4.2 C13.2 C23.2 U2.15 MOD2.2
+""" + chan_expected("L", 1, "J1", 2, 1, 11) + chan_expected("R", 2, "J2", 6, 7, 12)
 g.EXPECTED = "\n".join(x for x in g.EXPECTED.splitlines() if x.strip())
 g.EXPECTED_NC = [f"U2.{n}" for n in (1, 2, 3, 4, 5, 6, 9, 10, 13)]
 
