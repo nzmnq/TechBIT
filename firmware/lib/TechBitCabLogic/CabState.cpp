@@ -728,6 +728,11 @@ void CabState::onKnobRotate(int8_t steps, uint32_t nowMs) {
     if (wakeFromParkedIfNeeded(nowMs)) return;
 
     const int8_t dir = (steps > 0) ? 1 : -1;
+    // A quick turn arrives as several clicks at once; every click moves the menu cursor by one row
+    const auto moveCursor = [steps](uint8_t cursor, int count) {
+        const int next = (static_cast<int>(cursor) + steps) % count;
+        return static_cast<uint8_t>(next < 0 ? next + count : next);
+    };
 
     switch (screen_) {
         case SCR_RED_FULL:
@@ -761,18 +766,18 @@ void CabState::onKnobRotate(int8_t steps, uint32_t nowMs) {
             break;
 
         case SCR_MENU:
-            menuCursor_ = static_cast<uint8_t>((static_cast<int>(menuCursor_) + dir + kMainMenuCount) % kMainMenuCount);
+            menuCursor_ = moveCursor(menuCursor_, kMainMenuCount);
             break;
 
         case SCR_SERVICE_MENU:
-            subMenuCursor_ = static_cast<uint8_t>((static_cast<int>(subMenuCursor_) + dir + kServiceMenuCount) % kServiceMenuCount);
+            subMenuCursor_ = moveCursor(subMenuCursor_, kServiceMenuCount);
             break;
 
         case SCR_MENU_TRAILER: {
             HeardModuleInfo list[kMaxHeardModules];
             const size_t n = pairing_.listHeardByRole(blelr2::ROLE_TRAILER, list, kMaxHeardModules, nowMs);
             const int total = static_cast<int>(n) + 1; // +1 for "Без причепа"
-            subMenuCursor_ = static_cast<uint8_t>((static_cast<int>(subMenuCursor_) + dir + total) % total);
+            subMenuCursor_ = moveCursor(subMenuCursor_, total);
             break;
         }
 
@@ -780,7 +785,7 @@ void CabState::onKnobRotate(int8_t steps, uint32_t nowMs) {
             HeardModuleInfo list[kMaxHeardModules];
             const size_t n = pairing_.listHeardByRole(blelr2::ROLE_TRACTOR, list, kMaxHeardModules, nowMs);
             if (n > 0U) {
-                subMenuCursor_ = static_cast<uint8_t>((static_cast<int>(subMenuCursor_) + dir + static_cast<int>(n)) % static_cast<int>(n));
+                subMenuCursor_ = moveCursor(subMenuCursor_, static_cast<int>(n));
             }
             break;
         }

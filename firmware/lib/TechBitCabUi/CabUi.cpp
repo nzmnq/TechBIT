@@ -440,7 +440,7 @@ void CabUi::buildRedScreen(lv_obj_t* parent) {
 
     lblRedStop_ = makeLabel(redStopBox_, &tb_font_96, tr(STR_STOP_BIG));
     lv_obj_set_style_text_color(lblRedStop_, c(kRedScreenText), 0);
-    lv_obj_center(lblRedStop_);
+    lv_obj_align(lblRedStop_, LV_ALIGN_CENTER, 0, 6); // lower than the middle: the box cut the mark above "Й"
 
     lblRedLoc_ = makeLabel(scrRed_, &tb_font_28, "");
     lv_obj_set_style_text_color(lblRedLoc_, c(kRedScreenText), 0);
@@ -517,6 +517,17 @@ void CabUi::buildDetailScreen(lv_obj_t* parent) {
     lv_obj_set_width(lblDetailBody_, kScreenW - 56);
     lv_label_set_long_mode(lblDetailBody_, LV_LABEL_LONG_WRAP);
     lv_obj_set_pos(lblDetailBody_, 0, 0);
+
+    // Vibration numbers: a row per wheel, digits under digits
+    static constexpr int16_t kVibColX[4] = {0, 90, 200, 310};
+    static constexpr int16_t kVibColW[4] = {90, 90, 90, 90};
+    for (int i = 0; i < 4; ++i) {
+        lblVib_[i] = makeLabel(detailCard_, &tb_font_16, "");
+        lv_obj_set_width(lblVib_[i], kVibColW[i]);
+        lv_obj_set_style_text_align(lblVib_[i], i ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_LEFT, 0);
+        lv_obj_set_pos(lblVib_[i], kVibColX[i], 0);
+        setVisible(lblVib_[i], false);
+    }
     setVisible(scrDetail_, false);
 }
 
@@ -624,6 +635,7 @@ void CabUi::applyTheme(bool isDay) {
     lv_obj_set_style_border_width(detailCard_, isDay ? 1 : 0, 0);
     lv_obj_set_style_border_color(detailCard_, c(p.divider), 0);
     lv_obj_set_style_text_color(lblDetailBody_, c(p.text), 0);
+    for (lv_obj_t* label : lblVib_) lv_obj_set_style_text_color(label, c(p.text), 0);
 }
 
 void CabUi::startRedEntranceAnim(bool animationsEnabled) {
@@ -1210,16 +1222,18 @@ void CabUi::updateDetailScreen(const cab::CabSnapshot& snap) {
 
         case cab::SCR_SVC_VIB: {
             lv_label_set_text(lblDetailTitle_, tr(STR_SVC_VIB));
-            size_t pos = 0;
-            for (int i = 0; i < cab::kMaxTotalWheels && pos + 52 < sizeof(body); ++i) {
+            char col[4][160] = {"Колесо", "мм/с", "Удари", "ВЧ, %"};
+            for (int i = 0; i < cab::kMaxTotalWheels; ++i) {
                 const cab::WheelUiInfo& w = snap.wheels[i];
                 if (!w.exists || !w.hasSensor) continue;
-                pos += static_cast<size_t>(std::snprintf(
-                    body + pos, sizeof(body) - pos,
-                    "%s: %.2f мм/с (K=%.1f HF=%u%%)%s",
-                    w.code, w.vibRmsMmS, w.kurtosis, static_cast<unsigned>(w.hfPct),
-                    (i % 2 == 1) ? "\n" : "  "));
+                size_t end[4];
+                for (int k = 0; k < 4; ++k) end[k] = std::strlen(col[k]);
+                std::snprintf(col[0] + end[0], sizeof(col[0]) - end[0], "\n%s", w.code);
+                std::snprintf(col[1] + end[1], sizeof(col[1]) - end[1], "\n%.2f", static_cast<double>(w.vibRmsMmS));
+                std::snprintf(col[2] + end[2], sizeof(col[2]) - end[2], "\n%.1f", static_cast<double>(w.kurtosis));
+                std::snprintf(col[3] + end[3], sizeof(col[3]) - end[3], "\n%u", static_cast<unsigned>(w.hfPct));
             }
+            for (int i = 0; i < 4; ++i) lv_label_set_text(lblVib_[i], col[i]);
             break;
         }
 
@@ -1238,6 +1252,7 @@ void CabUi::updateDetailScreen(const cab::CabSnapshot& snap) {
             break;
     }
     lv_label_set_text(lblDetailBody_, body);
+    for (lv_obj_t* label : lblVib_) setVisible(label, snap.screen == cab::SCR_SVC_VIB);
 }
 
 void CabUi::render(const cab::CabSnapshot& snap,

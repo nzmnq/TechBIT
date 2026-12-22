@@ -149,6 +149,7 @@ private:
     lv_obj_t* lblDetailBack_;
     lv_obj_t* detailCard_;
     lv_obj_t* lblDetailBody_;
+    lv_obj_t* lblVib_[4] = {};
 };
 
 } // namespace ui
