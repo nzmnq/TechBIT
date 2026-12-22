@@ -400,14 +400,18 @@ const buzzing = s => { // ten times faster than life the pattern is a blur, so t
 function drawWhy(s) {
   const hot = alarmWheel(s), i = hot >= 0 ? hot : app.sel, a = AXLES[axleOf(i)], ax = fwAxle(s, i), m = moduleOf(s, i), c = m?.fw?.cfg, sev = s.dev.cab.fw?.sev ?? 0;
   $('whyh').textContent = sev >= 3 ? 'Чому «Стій»' : sev >= 2 ? 'Чому «Увага»' : 'Чому тривоги немає';
-  let p = '', bar = false, vib = '';
+  let p = '', bar = false, vib = '', lim;
   if (!m) p = 'Причіп відчеплено, рахувати нічого.';
   else if (!m.fw) p = `Модуль без живлення: ${num(m.vin, 1)} В.`;
   else if (!ax) p = `${a.name}: датчиків немає, прошивка цієї осі не знає.`;
   else {
     const [l, r] = ax.w, d = l.t - r.t, open = isOpen(s, i) || isOpen(s, i ^ 1), why = ax.reason;
+    // The other axle of the same module; the hotter the wheels, the larger the gap the firmware allows
+    const mean = x => (x.w[0].t + x.w[1].t) / 2, other = m.fw.axles.find(x => x !== ax && !(x.flags & 0x30));
+    const need = (base, cool) => base + c.gapK * Math.max(0, cool - c.gapFrom), cool = Math.min(l.t, r.t), top = Math.max(l.t, r.t);
+    const gap = other ? mean(ax) - mean(other) : 0, heat = /TEMP|HOT/.test(why), alarm = hot >= 0;
     if (open) p = `${a.name}: термопара обірвана, різницю рахувати ні з чим.`;
-    else if (hot >= 0 ? !/TEMP/.test(why) && why !== 'NORMAL' || !!ax.w[i & 1].kurt && Math.abs(d) < c.dtWarn : s.wheels[i].bearing > 0 && Math.abs(d) < 8) {
+    else if (alarm ? !heat : s.wheels[i].bearing > 0 && Math.abs(d) < 8) {
       // Vibration: the firmware needs hits, high pitch and a quieter partner, or a level this wheel never had
       const v = ax.w[i & 1], o = ax.w[(i & 1) ^ 1], ratio = v.rms / Math.max(.05, o.rms), rows = [
         ['Удари', num(v.kurt, 1), num(c.kurt, 1), v.kurt >= c.kurt], ['Високі частоти', num(v.hf * 100) + ' %', num(c.hf * 100) + ' %', v.hf >= c.hf],
@@ -419,13 +423,26 @@ function drawWhy(s) {
       vib = `<table class="rule">${rows.map(([n, x, lim, ok]) => `<tr class="${ok ? 'yes' : ''}"><td>${n}</td><td class="m">${x}</td><td>${ok ? 'понад' : 'треба'} ${lim}</td></tr>`).join('')}</table>`;
     } else {
       bar = true;
-      p = `${a.name}: ${Math.abs(d) < 1.5 ? 'обидва боки однакові' : (d > 0 ? 'ліве' : 'праве') + ` гарячіше на <span class="m">${num(Math.abs(d), 1)}°</span>`}.`;
+      const axle = why === 'AXLE_TEMP_HIGH' || !alarm && gap > 5 && gap / need(c.axWarn, mean(other)) > Math.abs(d) / need(c.dtWarn, cool);
+      const even = why === 'ALL_WHEELS_HOT' || !alarm && !axle && top > .7 * c.tCrit && Math.abs(d) < need(c.dtWarn, cool) / 2;
+      if (even) {
+        lim = [top, c.evWarn, c.evCrit, 80];
+        p = `${a.name}: гаряче, <span class="m">${num(top)}°</span>, але інші колеса теж. Так буває на спуску.`;
+      } else if (axle) {
+        lim = [gap, need(c.axWarn, mean(other)), need(c.axCrit, mean(other)), 0];
+        p = `${a.name}: обидва колеса гарячіші за іншу вісь на <span class="m">${num(gap)}°</span>.`;
+        if (sev < 3 && gap >= lim[2] && top < c.tCrit) p += ` «Стій» буде, коли колесо нагріється до ${num(c.tCrit)}°.`;
+      } else {
+        lim = [Math.abs(d), need(c.dtWarn, cool), need(c.dtCrit, cool), 0];
+        p = `${a.name}: ${Math.abs(d) < 1.5 ? 'обидва боки однакові' : (d > 0 ? 'ліве' : 'праве') + ` гарячіше на <span class="m">${num(Math.abs(d), 1)}°</span>`}.`;
+        if (sev >= 3 && Math.abs(d) < lim[2] && top >= c.tCrit) p += ` Понад ${num(c.tCrit)}° для «Стій» досить і такої різниці.`;
+      }
       if (sev < 2 && ax.yMs > 0) p += ` Ще ${num(Math.max(0, (c.yMs - ax.yMs) / 1000))} с, і буде «Увага».`;
       else if (sev < 2 && !l.ready) p += ` Модуль ще вчиться: ${l.n} зі ${c.blMin} с руху.`;
     }
     if (bar) {
-      const max = Math.max(40, c.dtCrit * 1.15), x = v => Math.min(288, v / max * 288), v = Math.abs(d);
-      $('whybar').innerHTML = `<svg viewBox="0 0 288 34" role="img" aria-label="${num(v)} градусів, межі ${num(c.dtWarn)} і ${num(c.dtCrit)}"><rect width="288" height="10" fill="#e4eaee"/><rect width="${x(v)}" height="10" fill="${v >= c.dtCrit ? '#dc2626' : v >= c.dtWarn ? '#d97706' : '#5b6870'}"/><path d="M${x(c.dtWarn)} -4V16M${x(c.dtCrit)} -4V16" stroke="#121212" stroke-width="2"/><text x="${x(c.dtWarn)}" y="32" text-anchor="middle">Увага ${num(c.dtWarn)}°</text><text x="${x(c.dtCrit)}" y="32" text-anchor="middle">Стій ${num(c.dtCrit)}°</text></svg>`;
+      const [v, warn, crit, from] = lim, max = Math.max(40, crit * 1.15), x = v => Math.max(0, Math.min(288, (v - from) / (max - from) * 288));
+      $('whybar').innerHTML = `<svg viewBox="0 0 288 34" role="img" aria-label="${num(v)} градусів, межі ${num(warn)} і ${num(crit)}"><rect width="288" height="10" fill="#e4eaee"/><rect width="${x(v)}" height="10" fill="${v >= crit ? '#dc2626' : v >= warn ? '#d97706' : '#5b6870'}"/><path d="M${x(warn)} -4V16M${x(crit)} -4V16" stroke="#121212" stroke-width="2"/><text x="${x(warn)}" y="32" text-anchor="middle">Увага ${num(warn)}°</text><text x="${x(crit)}" y="32" text-anchor="middle">Стій ${num(crit)}°</text></svg>`;
     }
   }
   $('whyp').innerHTML = p;
