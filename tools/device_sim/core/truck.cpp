@@ -214,11 +214,30 @@ void WheelVibration::block(const Truck& t, int wi, float* g, int n) {
     // Level grows a little faster than speed. A lifted wheel still feels the frame.
     const float base = P.vib_g_80 * t.roughness() * w.vibGain * std::pow(std::max(vr, 0.0f), 1.25f) * (w.lifted ? 0.12f : 1.0f);
     env_ += 0.08f * (rng_.gauss() * 0.22f - env_);                    // slow level changes within a second
-    const float level = base * std::exp(env_ * 1.6f) + (t.engine && wi < 4 ? 0.006f : 0.0f);
-    const float aLow = level * P.vib_low * (cobble ? 3.2f : 1.0f);
-    const float aMid = level * P.vib_mid * (cobble ? 1.7f : 1.0f);
-    const float aHigh = level * P.vib_high + (rolling ? w.stuck * P.rub_g * vr : 0.0f);
-    const float rub = rolling ? w.stuck * P.rub_g * vr : 0.0f;
+    const float level = base * std::exp(env_ * 1.6f) + (t.engine ? P.idle_g * (wi < 2 ? 1.0f : wi < 4 ? 0.6f : 0.1f) : 0.0f);
+
+    // How well the sensor hears each source where it is bolted: a rubbing pad at the caliper,
+    // a bearing at the knuckle that holds it, and little of either on the axle beam
+    const float p = std::clamp(w.sensorPos, 0.0f, 1.0f);
+    const float hearBrg = p < 0.5f ? 0.7f + 0.6f * p : 1.0f - 1.1f * (p - 0.5f);
+    const float hearRub = p < 0.5f ? 1.0f - 0.6f * p : 0.7f - 0.7f * (p - 0.5f);
+
+    // Bearings: this one and, much weaker, the one on the other end of the axle
+    const Wheel& o = t.wheels[static_cast<size_t>(wi ^ 1)];
+    const float ownWear = rolling ? std::clamp(w.bearing, 0.0f, 1.0f) : 0.0f;
+    const float otherWear = rolling && !o.lifted ? std::clamp(o.bearing, 0.0f, 1.0f) : 0.0f;
+    const float brgV = std::pow(std::min(vr, 1.4f), 1.2f);
+    const float hitOwn = P.bearing_hit_g * ownWear * std::sqrt(ownWear) * brgV * hearBrg;
+    const float hitOther = P.bearing_hit_g * otherWear * std::sqrt(otherWear) * brgV * hearBrg * P.axle_cross;
+    const float w4 = ownWear * ownWear * ownWear * ownWear, o4 = otherWear * otherWear * otherWear * otherWear * P.axle_cross;
+    const float brgNoise = P.bearing_noise_g * (w4 + o4) * brgV * hearBrg * (1.0f + 2.0f * env_);
+    // Play rumbles at low frequency, which a rigid axle carries across well
+    const float brgPlay = P.bearing_play_g * (w4 + 0.5f * o4 / std::max(P.axle_cross, 0.01f)) * brgV;
+
+    const float rub = rolling ? w.stuck * P.rub_g * vr * hearRub : 0.0f;
+    const float aLow = std::hypot(level * P.vib_low * (cobble ? P.cobble_low : 1.0f), brgPlay);
+    const float aMid = std::hypot(level * P.vib_mid * (cobble ? P.cobble_mid : 1.0f) + rub, brgNoise * 0.75f);
+    const float aHigh = std::hypot(level * P.vib_high * (cobble ? P.cobble_high : 1.0f) + rub, brgNoise * 0.65f);
 
     const float dtB = static_cast<float>(n) / kFs;
     // Small stones and tread hits: short rings, exponential amplitudes
@@ -229,11 +248,10 @@ void WheelVibration::block(const Truck& t, int wi, float* g, int n) {
         thumpA_ += hit;
         ringA_ += hit * 0.6f;
     }
-    if (rolling && cobble && rng_.uni() < t.v / 0.35f * dtB * 0.4f) ringA_ += level * 1.4f * rng_.expo();
+    if (rolling && cobble && rng_.uni() < t.v / P.cobble_pitch_m * dtB * 0.4f) ringA_ += level * 4.0f * rng_.expo();
 
     const float fRot = t.v / (2.0f * kPi * 0.52f);                     // 315/80 R22.5 rolling radius
     const float brgHz = std::max(0.1f, 7.6f * fRot);                   // outer race pass rate of a truck hub bearing
-    const float brgG = rolling ? w.bearing * w.bearing * P.bearing_g * std::min(1.2f, vr) : 0.0f;
 
     // One-pole coefficients at 32 kHz
     constexpr float kLp = 0.0550f;  // 290 Hz
@@ -243,10 +261,26 @@ void WheelVibration::block(const Truck& t, int wi, float* g, int n) {
     static const float dRing = std::exp(-1.0f / (0.0040f * kFs)), dThump = std::exp(-1.0f / (0.045f * kFs)), dBrg = std::exp(-1.0f / (0.0011f * kFs));
     static const float wRing = 2.0f * kPi * 950.0f / kFs, wThump = 2.0f * kPi * 62.0f / kFs, wBrg = 2.0f * kPi * 3150.0f / kFs;
     // Locals: otherwise every step waits for the previous one to pass through memory
-    float lp1 = lp1_, lp2 = lp2_, mb1 = mb1_, mb2 = mb2_, hp = hp_, ringA = ringA_, ringPh = ringPh_, thumpA = thumpA_, thumpPh = thumpPh_, brgA = brgA_, brgPh = brgPh_, brgNext = brgNext_;
+    float lp1 = lp1_, lp2 = lp2_, mb1 = mb1_, mb2 = mb2_, hp = hp_, ringA = ringA_, ringPh = ringPh_, thumpA = thumpA_, thumpPh = thumpPh_;
+    Hits own = own_, other = other_;
+    const float turn = 2.0f * kPi * fRot / kFs;
     Rng rng = rng_;
     constexpr float gl = kLowGain, gm = kMidGain * 0.5f, gh = kHighGain * 0.7071f * 0.55f;
-    const float cl = aLow * gl, cm = (aMid + rub) * gm, ch = aHigh * gh;
+    const float cl = aLow * gl, cm = aMid * gm, ch = aHigh * gh;
+    auto bearing = [&](Hits& h, float peak) {
+        h.next -= 1.0f;
+        h.turn += turn;
+        if (h.next <= 0.0f) { // the next roller drops into the pit; the pit is loaded on the lower half of each turn
+            if (h.turn > 2.0f * kPi) h.turn = std::fmod(h.turn, 2.0f * kPi);
+            h.next = kFs / brgHz * (1.0f + 0.015f * rng.gauss());
+            h.a += peak * (0.75f + 0.25f * std::cos(h.turn)) * (1.0f + 0.2f * rng.gauss());
+            h.ph = 0;
+        }
+        h.ph += wBrg;
+        const float s = h.a * std::sin(h.ph);
+        h.a *= dBrg;
+        return s;
+    };
     for (int i = 0; i < n; ++i) {
         const uint32_t r = rng.next(); // two table entries from one draw
         const float x = Rng::table_[r & 4095U], y = Rng::table_[(r >> 12) & 4095U];
@@ -260,19 +294,10 @@ void WheelVibration::block(const Truck& t, int wi, float* g, int n) {
         float a = cl * lp2 + cm * mid + ch * high;
         if (ringA > 1e-4f) { ringPh += wRing; a += ringA * std::sin(ringPh); ringA *= dRing; }
         if (thumpA > 1e-3f) { thumpPh += wThump; a += thumpA * std::sin(thumpPh); thumpA *= dThump; }
-        if (brgG > 0.0f) {
-            brgNext -= 1.0f;
-            if (brgNext <= 0.0f) {
-                brgNext = kFs / brgHz * (1.0f + 0.015f * rng.gauss());
-                brgA += brgG * (0.75f + 0.25f * rng.gauss());
-                brgPh = 0;
-            }
-            brgPh += wBrg;
-            a += brgA * std::sin(brgPh);
-            brgA *= dBrg;
-        }
+        if (hitOwn > 0.0f) a += bearing(own, hitOwn);
+        if (hitOther > 0.0f) a += bearing(other, hitOther);
         g[i] = a;
     }
-    lp1_ = lp1; lp2_ = lp2; mb1_ = mb1; mb2_ = mb2; hp_ = hp; ringA_ = ringA; ringPh_ = ringPh; thumpA_ = thumpA; thumpPh_ = thumpPh; brgA_ = brgA; brgPh_ = brgPh; brgNext_ = brgNext;
+    lp1_ = lp1; lp2_ = lp2; mb1_ = mb1; mb2_ = mb2; hp_ = hp; ringA_ = ringA; ringPh_ = ringPh; thumpA_ = thumpA; thumpPh_ = thumpPh; own_ = own; other_ = other;
     rng_ = rng;
 }

@@ -78,7 +78,14 @@ struct Wheel {
     /* washer thermocouple under the bolt head */ X(tc_j_k, 60) X(tc_seat_w_k, 1.6f) X(tc_air_w_k_ms, 0.0035f) \
     /* Vibration at the bolt, g rms above 34 Hz at 80 km/h on asphalt */ \
     X(vib_g_80, 0.95f) X(vib_low, 0.46f) X(vib_mid, 0.72f) X(vib_high, 0.48f) X(stones_per_s, 2.0f) \
-    X(potholes_per_km, 1.2f) X(rub_g, 0.35f) X(bearing_g, 11.0f)
+    X(potholes_per_km, 1.2f) X(rub_g, 0.35f) X(idle_g, 0.03f) \
+    /* Sett paving against asphalt at the same speed: IRI about 9 against 2 m/km */ \
+    X(cobble_low, 7.0f) X(cobble_mid, 4.0f) X(cobble_high, 3.0f) X(cobble_pitch_m, 0.12f) \
+    /* Worn hub bearing at 80 km/h. A pitted race hits once per roller: peak in g, grows with wear^1.5. */ \
+    /* Near the end the pits run together: the hits drown in broadband noise and the play rumbles. */ \
+    /* Taken so that a dead bearing is 7..8 times louder than a healthy wheel end */ \
+    X(bearing_hit_g, 30.0f) X(bearing_noise_g, 6.0f) X(bearing_play_g, 1.5f) \
+    /* what reaches the wheel on the other end of the axle */ X(axle_cross, 0.12f)
 
 struct TruckParams {
 #define X(field, value) float field = value;
@@ -124,8 +131,12 @@ public:
     void block(const Truck& t, int wheel, float* g, int n);
 
 private:
+    struct Hits { // one bearing heard at this bolt
+        float a = 0, ph = 0, next = 0, turn = 0;
+    };
     Rng rng_{1};
     float lp1_ = 0, lp2_ = 0, mb1_ = 0, mb2_ = 0, hp_ = 0;
-    float ringA_ = 0, ringPh_ = 0, thumpA_ = 0, thumpPh_ = 0, brgA_ = 0, brgPh_ = 0;
-    float brgNext_ = 0, env_ = 0;
+    float ringA_ = 0, ringPh_ = 0, thumpA_ = 0, thumpPh_ = 0;
+    float env_ = 0;
+    Hits own_, other_; // this wheel's bearing and the one across the axle
 };

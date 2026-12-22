@@ -19,7 +19,6 @@ HERE = Path(__file__).resolve().parents[1]
 RUN = "0 warm 15\n0 drive on\n"
 SCENARIOS = {  # name: (seconds, script)
     "normal": (1500, RUN),
-    "original": (400, "0 fw original\n" + RUN),
     "same_a": (150, RUN),
     "same_b": (150, RUN),
     "brake_caliper": (1300, RUN + "60 wheel 5 stuck 0.5\n60 wheel 5 pos 0.05\n60 wheel 4 pos 0.05\n"),
@@ -34,6 +33,11 @@ SCENARIOS = {  # name: (seconds, script)
     "foreign": (400, RUN + "60 foreign on\n"),
     "rehitch": (420, RUN + "120 drive off\n190 hitch none\n220 hitch 2\n240 drive on\n"),
     "power_cut": (240, RUN + "100 bat cut 1\n110 bat cut 0\n"),
+    "bearing_bad": (400, RUN + "0 watch 3\n300 wheel 3 bearing 0.9\n"),
+    "bearing_early": (560, RUN + "0 watch 3\n300 wheel 3 bearing 0.3\n"),
+    "cobble": (560, RUN + "150 road cobble\n"),
+    "screen": (580, RUN + "100 cab button 120\n101 cab knob -1\n102 cab hold knob\n105.5 cab release knob\n130 cab button 120\n145 cab button 120\n"
+               "150 drive off\n525 cab hold button\n525.3 cab release button\n545 cab button 120\n565 cab plug 0\n"),
     "power_sag": (240, RUN + "100 bat sag 16\n160 bat sag 0\n"),
 }
 OUT = {}
@@ -104,10 +108,9 @@ class Normal(unittest.TestCase):
     def test_same_seed_same_trip(self):
         self.assertEqual(OUT["same_a"].digest, OUT["same_b"].digest)
 
-    def test_firmware_as_in_the_repository_starts_and_talks(self):
-        h = OUT["original"].hist[-1]
+    def test_cab_hears_both_modules(self):
+        h = OUT["normal"].at(400)
         self.assertEqual((h["cab"]["tractor"]["link"], h["cab"]["trailer"]["link"]), (1, 1))
-        self.assertIsNone(OUT["original"].sev(2))
 
 
 class Faults(unittest.TestCase):
@@ -176,6 +179,50 @@ class Faults(unittest.TestCase):
         o = OUT["power_sag"]
         self.assertEqual(o.hist[-1]["cab"]["trailer"]["link"], 1)
         self.assertIsNone(o.sev(2))
+
+
+class Vibration(unittest.TestCase):
+    def test_worn_bearing_reaches_the_driver(self):
+        o = OUT["bearing_bad"]
+        self.assertIsNotNone(o.sev(2))
+        self.assertGreater(o.sev(2), 300)
+        self.assertLess(o.sev(2), 380)
+        self.assertEqual(o.at(o.sev(2) + 6)["cab"]["wheel"], "T2-R")
+
+    def test_first_pits_are_felt_but_wake_nobody(self):
+        o = OUT["bearing_early"]
+        self.assertIsNone(o.sev(2))
+        kurt = [next(a for a in h["tr"]["axles"] if a["slot"] == 2)["w"] for h in o.hist if h["t"] > 320]
+        self.assertGreater(sum(w[1]["kurt"] for w in kurt), 1.3 * sum(w[0]["kurt"] for w in kurt))
+
+    def test_cobbles_shake_both_sides_and_wake_nobody(self):
+        self.assertIsNone(OUT["cobble"].sev(2))
+
+    def test_the_wave_on_the_page_is_alive(self):
+        waves = [s["scope"]["mv"] for s in OUT["bearing_bad"].states if s["t"] > 60]
+        self.assertTrue(all(max(map(abs, w)) > 1 for w in waves))
+        self.assertEqual(len({str(w) for w in waves}), len(waves))
+
+
+class Screen(unittest.TestCase):
+    def cab(self, t: float) -> dict:
+        return min(OUT["screen"].states, key=lambda s: abs(s["t"] - t))["dev"]["cab"]
+
+    def test_three_second_hold_opens_the_service_menu(self):
+        self.assertEqual(self.cab(120)["fw"]["screen"], 6)
+        self.assertEqual(self.cab(140)["fw"]["screen"], 3)
+        self.assertEqual(self.cab(160)["fw"]["screen"], 1)
+
+    def test_parked_screen_goes_dark_and_the_first_touch_only_wakes_it(self):
+        dark, woken, menu = self.cab(520), self.cab(540), self.cab(560)
+        self.assertEqual((dark["fw"]["off"], dark["bl"]), (1, 0))
+        self.assertEqual((woken["fw"]["off"], woken["fw"]["screen"]), (0, 1))
+        self.assertGreater(woken["bl"], 0)
+        self.assertEqual(menu["fw"]["screen"], 3)
+
+    def test_unplugged_screen_is_black(self):
+        self.assertEqual(self.cab(580)["bl"], 0)
+        self.assertEqual(set(OUT["screen"].screen), {0})
 
 
 if __name__ == "__main__":

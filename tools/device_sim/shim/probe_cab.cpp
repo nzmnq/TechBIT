@@ -16,11 +16,13 @@ size_t simProbe(char* out, size_t cap) {
     const int n = std::snprintf(
         out, cap,
         "{\"dev\":\"%s\",\"fw\":\"%s\",\"screen\":%d,\"off\":%d,\"day\":%d,\"sev\":%d,\"wheel\":\"%s\",\"reason\":\"%s\",\"acked\":%d,"
+        "\"sel\":%d,\"pin\":%d,\"cur\":%d,\"sub\":%d,\"banner\":%d,"
         "\"alarmT\":%.1f,\"alarmD\":%.1f,\"buz\":%d,\"vbus\":%.2f,\"lowVbus\":%d,\"kmh\":%.1f,\"gnss\":%d,\"sv\":%d,\"lat\":%.5f,"
         "\"lon\":%.5f,\"utc\":%u,\"lte\":%d,\"mdmOn\":%d,\"dbm\":%d,\"ok\":%u,\"fail\":%u,\"qA\":%u,\"qS\":%u,\"tx\":%u,\"rx\":%u,"
         "\"prompt\":%d,\"tractor\":%s,\"trailer\":%s}",
         s.devId, s.fwVersion, static_cast<int>(s.screen), s.parkedScreenOff, s.isDayTheme, s.highestSeverity, s.alarmWheelCode,
-        blelr2::decodeReasonCode(s.alarmReasonCode), s.redAcked, s.alarmTempC, s.alarmDeltaC, static_cast<int>(s.buzzerPattern),
+        blelr2::decodeReasonCode(s.alarmReasonCode), s.redAcked,
+        s.selectedWheelIdx, s.selectionPinned, s.menuCursor, s.subMenuCursor, s.redBannerMode, s.alarmTempC, s.alarmDeltaC, static_cast<int>(s.buzzerPattern),
         s.vbusVolts, s.lowVbusWarn, s.effectiveSpeedKmhX10 == blelr2::kSpeedUnknown ? -1.0 : s.effectiveSpeedKmhX10 * 0.1,
         s.gnss.quality, s.gnss.satellites, s.gnss.latDeg, s.gnss.lonDeg, static_cast<unsigned>(s.gnss.utcSec), s.modem.registered,
         s.modem.poweredOn, s.modem.lteRssiDbm, static_cast<unsigned>(s.modem.txSuccessCount), static_cast<unsigned>(s.modem.txFailCount),

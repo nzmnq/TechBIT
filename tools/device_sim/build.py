@@ -75,7 +75,7 @@ def image(name, sources, includes, defines, link_flags=()):
         cxx = src.suffix == ".cpp"
         # The firmware's own portable AES is used instead of the ESP32's mbedTLS: same algorithm, same RFC 3610 self-test
         defs = [d for d in defines if not (src.name == "AesCcm128.cpp" and d == "-DARDUINO=10819")]
-        obj = BUILD / name.removesuffix("_fixed") / (hashlib.sha1(str(src).encode()).hexdigest()[:10] + "_" + src.stem + ".o")
+        obj = BUILD / name / (hashlib.sha1(str(src).encode()).hexdigest()[:10] + "_" + src.stem + ".o")
         cmd = [CXX if cxx else CC, *(["-std=gnu++17", "-Wall"] if cxx else ["-std=gnu11", "-fexceptions"]), *OPT, *defs,
                *(f"-I{i}" for i in includes)]
         jobs.append((src, obj, cmd))
@@ -91,60 +91,25 @@ def image(name, sources, includes, defines, link_flags=()):
     return out
 
 
-def fixed_sources():
-    """Copies of the firmware files that have a patch in fixes/, with the patch applied. firmware/ stays untouched."""
-    out = {}
-    for patch in sorted((HERE / "fixes").glob("*.patch")):
-        rel = next(l[6:].strip() for l in patch.read_text().splitlines() if l.startswith("--- a/"))
-        src, dst = HERE.parents[1] / rel, BUILD / "fixed_src" / Path(rel).name
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dst.with_suffix(".new")
-        tmp.write_bytes(src.read_bytes())
-        r = subprocess.run(["patch", "-s", str(tmp), str(patch)], capture_output=True, text=True)
-        if r.returncode:
-            sys.exit(f"{patch.name} більше не підходить до {rel}: можливо, помилку вже виправили. Видаліть латку.\n{r.stdout}{r.stderr}")
-        if not dst.is_file() or dst.read_bytes() != tmp.read_bytes():
-            tmp.replace(dst)
-        else:
-            tmp.unlink()
-        out[src] = dst
-    for probe in (HERE / "shim").glob("probe_*.cpp"):  # these include the firmware's main file, so they have to follow it
-        text = probe.read_text()
-        for src, dst in out.items():
-            text = text.replace(f'"../../../{src.relative_to(HERE.parents[1]).as_posix()}"', f'"{dst}"')
-        if text != probe.read_text():
-            copy = BUILD / "fixed_src" / probe.name
-            if not copy.is_file() or copy.read_text() != text:
-                copy.write_text(text)
-            out[probe] = copy
-    return out
-
-
 def main():
     lib, shim = FW / "lib", HERE / "shim"
     common = [shim, FW / "include", *(lib / d for d in ("TechBitRules", "TechBitCrypto", "TechBitBleLr"))]
     shared = [shim / "shim.cpp", lib / "TechBitBleLr/BleLrRadioV2.cpp", lib / "TechBitCrypto/AesCcm128.cpp",
               lib / "TechBitRules/BlackBoxBuffer.cpp"]
     m = FW / "src/main_module_v2"
-    fixed = fixed_sources()
-
-    def both(name, sources, includes, defines):  # the firmware as it is in the repository, and with fixes/ applied
-        image(name, sources, includes, defines, ["-shared"])
-        image(name + "_fixed", [fixed.get(Path(s), s) for s in sources], includes, defines, ["-shared"])
-
-    both("module", [shim / "probe_module.cpp", m / "Ads1118Driver.cpp", m / "Pcm1808DualI2s.cpp", m / "SdMmcLoggerV2.cpp",
+    image("module", [shim / "probe_module.cpp", m / "Ads1118Driver.cpp", m / "Pcm1808DualI2s.cpp", m / "SdMmcLoggerV2.cpp",
                      lib / "TechBitDSP/VibrationDSP.cpp", lib / "TechBitRules/RuleEngine.cpp", *shared],
           [*common, m, lib / "TechBitDSP", lib / "TechBitSensors"],
-          ["-DARDUINO=10819", "-DTECHBIT_ROLE_MAIN_V2=1", "-DBOARD_HAS_PSRAM"])
+          ["-DARDUINO=10819", "-DTECHBIT_ROLE_MAIN_V2=1", "-DBOARD_HAS_PSRAM"], ["-shared"])
 
     lvgl, c = find_lvgl(), FW / "src/cab_screen_v2"
     lv = [p for p in sorted((lvgl / "src").rglob("*.c")) if not any(s in p.as_posix() for s in LVGL_SKIP)]
-    both("cab", [shim / "probe_cab.cpp", *(c / f"{n}.cpp" for n in ("CabInputBuzzer", "DisplaySt7796", "FlashQueue", "ModemTask")),
+    image("cab", [shim / "probe_cab.cpp", *(c / f"{n}.cpp" for n in ("CabInputBuzzer", "DisplaySt7796", "FlashQueue", "ModemTask")),
                   *sorted((lib / "TechBitCabLogic").glob("*.cpp")), lib / "TechBitCabUi/CabUi.cpp",
                   *sorted((lib / "TechBitCabUi/fonts").glob("*.c")), *shared, *lv],
           [*common, lvgl, lvgl / "src", c, lib / "TechBitCabLogic", lib / "TechBitCabUi"],
           ["-DARDUINO=10819", "-DLV_CONF_INCLUDE_SIMPLE", "-DLV_LVGL_H_INCLUDE_SIMPLE", "-DTECHBIT_ROLE_CAB_SCREEN_V2=1",
-           "-DTECHBIT_ENABLE_LTE=1", "-DTECHBIT_ENABLE_BUZZER=1", "-DBOARD_HAS_PSRAM"])
+           "-DTECHBIT_ENABLE_LTE=1", "-DTECHBIT_ENABLE_BUZZER=1", "-DBOARD_HAS_PSRAM"], ["-shared"])
 
     if (HERE / "core/main.cpp").is_file():
         image("device_sim_bin", sorted((HERE / "core").glob("*.cpp")), [HERE / "core", shim, lib / "TechBitSensors"], [], ["-ldl"])

@@ -188,7 +188,6 @@ void MainModuleBoard::i2sZero(int port) {
     const uint64_t now = sched_.now();
     const uint64_t start = now - (now - dmaStart_) % len;
     p.filling = {start, static_cast<int>((now - start) * 32 / 1000)};
-    if (port == 0) scopeFill_[0] = scopeFill_[1] = 0;
     sched_.busy(60);
 }
 
@@ -232,6 +231,8 @@ size_t MainModuleBoard::i2sRead(int port, int32_t* dst, size_t frames, uint32_t 
     Port& p = port_[port];
     if (!p.on) return 0;
     size_t got = 0;
+    const bool flush = ms == 0; // the firmware throws old buffers away before it starts a window
+    if (flush) scopeFill_[port] = 0;
     while (got < frames) {
         if (!p.have) {
             const uint64_t limit = sched_.now() + static_cast<uint64_t>(ms) * 1000ULL;
@@ -257,14 +258,20 @@ size_t MainModuleBoard::i2sRead(int port, int32_t* dst, size_t frames, uint32_t 
                 const float full = std::min(8388607.0f, mv / bp.adcFullMv * 8388608.0f);
                 dst[(got + i) * 2 + static_cast<size_t>(c - l)] = static_cast<int32_t>(full) * 256;
                 const int at = scopeFill_[port];
-                if (at % 3 == 0 && at / 3 < 256) {
-                    scope[c].mv[at / 3] = mv;
-                    scope[c].g[at / 3] = p.cur.zeroTo >= bufFrames_ ? NAN : gBuf_[c][static_cast<size_t>(k)];
-                    if (at == 0) scope[c].zeroed = 0;
-                    scope[c].zeroed += wiped ? 1 : 0;
+                if (!flush && at % 3 == 0 && at / 3 < 256) {
+                    WheelScope& s = filling_[c];
+                    s.mv[at / 3] = mv;
+                    s.g[at / 3] = p.cur.zeroTo >= bufFrames_ ? NAN : gBuf_[c][static_cast<size_t>(k)];
+                    if (at == 0) s.zeroed = 0;
+                    s.zeroed += wiped ? 1 : 0;
                 }
             }
-            ++scopeFill_[port];
+            if (!flush && ++scopeFill_[port] == 768)
+                for (int c = l; c <= r; ++c) { // a whole window: show it
+                    std::copy(std::begin(filling_[c].g), std::end(filling_[c].g), scope[c].g);
+                    std::copy(std::begin(filling_[c].mv), std::end(filling_[c].mv), scope[c].mv);
+                    scope[c].zeroed = filling_[c].zeroed;
+                }
             if (port == 0) { ++samples; zeroSamples += wiped ? 1 : 0; }
         }
         got += n;
@@ -272,6 +279,7 @@ size_t MainModuleBoard::i2sRead(int port, int32_t* dst, size_t frames, uint32_t 
         if (p.pos >= bufFrames_) p.have = false;
     }
     if (port == 1 && scopeFill_[1] >= 768) {
+        scopeFill_[0] = scopeFill_[1] = 0;
         ++windows;
         sched_.busy(3500); // four 256-point FFTs and statistics on the ESP32-S3 (assumed, not measured)
     }
@@ -465,6 +473,14 @@ void CabBoard::onBoot() {
     modem.pins(0, 0, 0);
 }
 
+void CabBoard::onPowerOff() { // the panel goes dark at once and forgets its picture
+    std::fill(fb.begin(), fb.end(), uint16_t(0));
+    ++frameSeq;
+    if (buzzer) buzzerOnUs += sched_.now() - buzzerSince_;
+    displayOn = buzzer = false;
+    backlight = 0;
+}
+
 float CabBoard::vbus() const {
     if (!plugged) return 0;
     float amps = 0.12f + 0.16f * backlight + (modem.powered() ? 0.10f : 0.0f) + (modem.transmitting() ? 0.75f : 0.0f) + (buzzer ? 0.03f : 0.0f);
@@ -475,7 +491,7 @@ int CabBoard::gpioRead(int pin) {
     if (pin == 7) return modem.statusLow() ? 0 : 1;
     if (pin == 38) return (enc_ >> 1) & 1;
     if (pin == 39) return enc_ & 1;
-    if (pin == 40 || pin == 41) return down_[pin] ? 0 : 1;
+    if (pin == 40 || pin == 41) return down_[pin] || held_[pin - 40] ? 0 : 1;
     return 1;
 }
 
@@ -538,6 +554,16 @@ void CabBoard::knob(int clicks) { // EC11: two quadrature steps per click, about
             if (isr_[changed]) isr_[changed]();
         });
     }
+}
+
+void CabBoard::hold(int pin, bool down) {
+    bool& h = held_[pin - 40];
+    if (h && !down) { // a tap quicker than one look at the pin is still a tap: a real finger stays about 80 ms
+        const uint64_t until = heldAt_[pin - 40] + 80000, now = sched_.global();
+        if (now < until) press(pin, static_cast<uint32_t>((until - now) / 1000 + 1));
+    }
+    if (!h && down) heldAt_[pin - 40] = sched_.global();
+    h = down;
 }
 
 void CabBoard::press(int pin, uint32_t ms) {

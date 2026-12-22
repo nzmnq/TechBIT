@@ -28,7 +28,6 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 WEB = HERE / "web"
 SIM = HERE / "build" / "device_sim"
-RIG = REPO / "website" / "public" / "media" / "stage" / "rig-1920.webp"
 DEVICE_KEY = "sim-test-device-key-0001"  # the same test key core/main.cpp types into the cab; opens nothing real
 START = ["warm 15", "drive on"]
 OUR_AXLES = ("tr", "tl")
@@ -240,8 +239,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(json.dumps(self.box.dispatcher()).encode())
             except OSError as exc:
                 return self._send(json.dumps({"error": str(exc)}).encode(), code=502)
-        if path == "/rig.webp":
-            return self._send(RIG.read_bytes(), "image/webp", cache="max-age=3600")
         file = (WEB / (path.lstrip("/") or "index.html")).resolve()
         if WEB in file.parents and file.is_file():
             kind = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
