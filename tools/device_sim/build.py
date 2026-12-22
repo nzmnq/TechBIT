@@ -108,6 +108,15 @@ def fixed_sources():
         else:
             tmp.unlink()
         out[src] = dst
+    for probe in (HERE / "shim").glob("probe_*.cpp"):  # these include the firmware's main file, so they have to follow it
+        text = probe.read_text()
+        for src, dst in out.items():
+            text = text.replace(f'"../../../{src.relative_to(HERE.parents[1]).as_posix()}"', f'"{dst}"')
+        if text != probe.read_text():
+            copy = BUILD / "fixed_src" / probe.name
+            if not copy.is_file() or copy.read_text() != text:
+                copy.write_text(text)
+            out[probe] = copy
     return out
 
 

@@ -1,0 +1,2 @@
+Roboto Flex and JetBrains Mono, subsets served by Google Fonts.
+Both are licensed under the SIL Open Font License 1.1: https://openfontlicense.org

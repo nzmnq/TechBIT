@@ -413,6 +413,7 @@ void World::historyPoint() {
     }
     o += "],\"tr\":" + tractor->probe() + ",\"tl\":" + (hitched >= 0 ? trailer[hitched]->probe() : std::string("null")) + ",\"cab\":" + cab->probe() + "}";
     emit('H', o);
+    std::fflush(stdout); // the page shows the progress of a replay
 }
 
 std::string World::state() {
@@ -451,9 +452,9 @@ std::string World::state() {
                  static_cast<double>(s.tcUv), static_cast<double>(s.pinUv), s.adcCode, s.zeroed,
                  static_cast<double>(m->bp.knockPcPerG * truck.wheels[static_cast<size_t>(w)].sensitivity / (m->bp.cfF * 1e12f) * 1000.0f),
                  static_cast<double>(truck.ambientC + m->bp.selfHeatC));
-        for (int i = 0; i < 256; ++i) o += (i ? "," : "") + num(s.g[i], 3);
+        for (int i = 0; i < 256; ++i) o += (i ? "," : "") + num(s.g[i], 4);
         o += "],\"mv\":[";
-        for (int i = 0; i < 256; ++i) o += (i ? "," : "") + num(s.mv[i], 1);
+        for (int i = 0; i < 256; ++i) o += (i ? "," : "") + num(s.mv[i], 2);
         o += "]}";
     } else {
         o += fmt(",\"scope\":{\"wheel\":%d,\"ch\":-1}", w);
