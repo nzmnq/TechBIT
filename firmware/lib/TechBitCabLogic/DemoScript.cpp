@@ -179,7 +179,8 @@ void DemoScript::stepLoop(CabState& state, uint32_t nowMs) {
     }
 
     GnssTelemetry g = state.snapshot().gnss;
-    g.utcSec = kDemoUtcNoon + (nowMs - startMs_) / 1000U;
+    g.utcSec       = kDemoUtcNoon + (nowMs - startMs_) / 1000U;
+    g.lastUpdateMs = nowMs;
     state.onGnssUpdate(g, nowMs);
     state.update(nowMs);
 }
@@ -347,6 +348,7 @@ void DemoScript::keepScenarioAlive(DemoScenarioId id, CabState& state, uint32_t 
         g.lonDeg        = 24.0297;
         g.speedKmhX10   = moving ? 780U : 0U;
         g.utcSec        = kDemoUtcNoon + seq_;
+        g.lastUpdateMs  = nowMs;
         state.onGnssUpdate(g, nowMs);
     }
 

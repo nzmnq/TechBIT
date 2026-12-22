@@ -187,7 +187,12 @@ void loadStateFromNvs() {
     g_prefs.begin("tb_m2", false);
     g_role = (g_prefs.getUChar("role", 0) == 1) ? blelr2::ROLE_TRAILER : blelr2::ROLE_TRACTOR;
     String asset = g_prefs.getString("asset", g_role == blelr2::ROLE_TRAILER ? "TL_001" : "TR_001");
-    std::snprintf(g_assetId, sizeof(g_assetId), "%.7s", asset.c_str());
+    if (rules::isValidAssetId(asset.c_str(), 7U)) {
+        std::snprintf(g_assetId, sizeof(g_assetId), "%s", asset.c_str());
+    } else {
+        std::snprintf(g_assetId, sizeof(g_assetId), "%s",
+                      g_role == blelr2::ROLE_TRAILER ? "TL_001" : "TR_001");
+    }
 
     const uint8_t defTot = (g_role == blelr2::ROLE_TRAILER) ? 3U : 2U;
     const uint8_t defA1  = 1U;
@@ -682,10 +687,15 @@ void handleCli(const char* line) {
         saveConfigToNvs();
         Serial.println("[M2] Role -> TRAILER (axles 3: 1,3)");
     } else if (std::strncmp(line, "asset ", 6) == 0) {
-        std::snprintf(g_assetId, sizeof(g_assetId), "%.7s", line + 6);
-        assignModuleAxleSlots();
-        saveConfigToNvs();
-        Serial.printf("[M2] Asset ID -> %s\n", g_assetId);
+        const char* id = line + 6;
+        if (!rules::isValidAssetId(id, 7U)) {
+            Serial.println("[M2] ERR asset must be 1..7 chars matching [A-Za-z0-9_.-]");
+        } else {
+            std::snprintf(g_assetId, sizeof(g_assetId), "%s", id);
+            assignModuleAxleSlots();
+            saveConfigToNvs();
+            Serial.printf("[M2] Asset ID -> %s\n", g_assetId);
+        }
     } else if (std::strncmp(line, "set axles ", 10) == 0) {
         unsigned tot = 0, a1 = 0, a2 = 0;
         if (std::sscanf(line + 10, "%u %u %u", &tot, &a1, &a2) == 3 &&

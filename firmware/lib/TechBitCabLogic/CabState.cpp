@@ -14,14 +14,6 @@ static constexpr uint8_t kMainMenuCount    = 7U; // Причіп, Тема, Яс
 static constexpr uint8_t kServiceMenuCount = 6U; // Тягач, Осі причепа, Сигнал, Модем і GNSS, Вібрація, Самоперевірка
 static constexpr uint32_t kSelftestDurMs   = 4000U;
 
-// The modem task stamps GNSS with its own millis(), often a few ms after the caller took nowMs. A plain unsigned
-// age would wrap around to 2^32 then, so updates up to a second "in the future" count as fresh.
-bool gnssIsRecent(uint32_t nowMs, uint32_t updatedMs) {
-    static constexpr uint32_t kMaxAgeMs = 10000U;
-    static constexpr uint32_t kSkewMs   = 1000U;
-    return nowMs + kSkewMs - updatedMs <= kMaxAgeMs + kSkewMs;
-}
-
 void initDefaultUnit(UnitTelemetryState& u, bool isTrailer) {
     std::memset(&u, 0, sizeof(u));
     u.link           = MOD_LINK_NONE;
@@ -109,6 +101,7 @@ void CabState::init(uint32_t cabId24, uint32_t bootCount, const char* fwVersion)
     std::snprintf(fwVersion_, sizeof(fwVersion_), "%.15s", fwVersion ? fwVersion : "3.0.0");
 
     demoMode_       = false;
+    preDemoBackup_  = PreDemoBackup{};
     fleetKeySet_    = false;
     std::snprintf(fleetKeyFp_, sizeof(fleetKeyFp_), "NONE");
 
@@ -209,7 +202,82 @@ void CabState::setFleetKeyStatus(bool isSet, const char* fp4) {
 }
 
 void CabState::setDemoMode(bool enabled) {
-    demoMode_ = enabled;
+    if (enabled == demoMode_) return;
+
+    if (enabled) {
+        // Snapshot real pairing & fleet key status so demo mode can never overwrite or lose them
+        preDemoBackup_ = PreDemoBackup{};
+        preDemoBackup_.valid            = true;
+        preDemoBackup_.tractorId24      = pairing_.pairedTractorId();
+        std::snprintf(preDemoBackup_.tractorAsset, sizeof(preDemoBackup_.tractorAsset),
+                      "%.7s", pairing_.pairedTractorAsset());
+        preDemoBackup_.trailerId24      = pairing_.pairedTrailerId();
+        std::snprintf(preDemoBackup_.trailerAsset, sizeof(preDemoBackup_.trailerAsset),
+                      "%.7s", pairing_.pairedTrailerAsset());
+        preDemoBackup_.trailerAxleTotal = trailer_.axleTotalCount;
+        preDemoBackup_.trailerAxle1     = trailer_.axle1Num;
+        preDemoBackup_.trailerAxle2     = trailer_.axle2Num;
+        preDemoBackup_.fleetKeySet      = fleetKeySet_;
+        std::snprintf(preDemoBackup_.fleetKeyFp, sizeof(preDemoBackup_.fleetKeyFp), "%.4s", fleetKeyFp_);
+
+        demoMode_     = true;
+        pairingDirty_ = false;
+        return;
+    }
+
+    // Exiting demo mode: discard all demo runtime state and restore pre-demo pairing cleanly
+    // without touching bootCount_, recSeq_, settings_, or queued production records.
+    demoMode_       = false;
+    pairingDirty_   = false;
+    immediateCabTx_ = false;
+
+    pairing_.reset();
+    initDefaultUnit(tractor_, false);
+    initDefaultUnit(trailer_, true);
+    std::memset(tractorRawWheels_, 0, sizeof(tractorRawWheels_));
+    std::memset(trailerRawWheels_, 0, sizeof(trailerRawWheels_));
+
+    gnss_               = GnssTelemetry{};
+    gnss_.speedKmhX10   = blelr2::kSpeedUnknown;
+    modem_              = ModemStatusInfo{};
+    selectedWheelIdx_   = -1;
+    selectionPinned_    = false;
+    redBannerMode_      = false;
+    highestSev_         = rules::SEV_GREEN;
+    alarmReasonCode_    = blelr2::REASON_NORMAL;
+    alarmId_            = 0U;
+    alarmTempValid_     = false;
+    std::snprintf(alarmWheelCode_, sizeof(alarmWheelCode_), "OK");
+    redActive_            = false;
+    redAcked_             = false;
+    ackedRedWheel_[0]     = '\0';
+    ackedRedAlarmId_      = 0U;
+    ackedRedMask_         = 0U;
+    dismissedLostRedMask_ = 0U;
+    activeRedWheelIdx_    = -1;
+    lastAlertedRedIdx_    = -1;
+    heldTractor_          = HeldAlarmInfo{};
+    heldTrailer_          = HeldAlarmInfo{};
+    stoppedDuringRed_     = false;
+    redStopSinceMs_       = 0U;
+    yellowWasActive_      = false;
+    lastYellowAlarmId_    = 0U;
+    buzzerPattern_        = BUZ_OFF;
+
+    if (preDemoBackup_.valid) {
+        setFleetKeyStatus(preDemoBackup_.fleetKeySet, preDemoBackup_.fleetKeyFp);
+        setPairedTractor(preDemoBackup_.tractorId24,
+                         preDemoBackup_.tractorAsset[0] ? preDemoBackup_.tractorAsset : nullptr);
+        setPairedTrailer(preDemoBackup_.trailerId24,
+                         preDemoBackup_.trailerAsset[0] ? preDemoBackup_.trailerAsset : nullptr);
+        setTrailerAxleLayout(preDemoBackup_.trailerAxleTotal,
+                             preDemoBackup_.trailerAxle1,
+                             preDemoBackup_.trailerAxle2);
+        preDemoBackup_.valid = false;
+    } else {
+        rebuildWheelGrid();
+    }
+    screen_ = pairing_.isTractorBound() ? SCR_MAIN : SCR_UNCONFIGURED;
 }
 
 void CabState::setPairedTractor(uint32_t moduleId24, const char* assetId) {
@@ -367,7 +435,12 @@ void CabState::onModulePacket(const blelr2::PacketHeaderV3& hdr,
 
 void CabState::onGnssUpdate(const GnssTelemetry& gnss, uint32_t nowMs) {
     gnss_ = gnss;
-    gnss_.lastUpdateMs = nowMs;
+    // Preserve hardware acquisition timestamp from ModemTask so periodic polling while the modem
+    // is hung cannot refresh stale GPS coordinates/speed. Callers that build a fresh GnssTelemetry
+    // with lastUpdateMs == 0 (unit tests / DemoScript) still receive nowMs.
+    if (gnss_.lastUpdateMs == 0U && (gnss_.quality >= 1U || gnss_.utcSec >= 1700000000UL)) {
+        gnss_.lastUpdateMs = nowMs;
+    }
 }
 
 void CabState::onModemStatus(const ModemStatusInfo& status) {
@@ -1035,10 +1108,12 @@ void CabState::onKnobPress(uint32_t nowMs) {
             } else if (pairing_.rehookPrompt().active && selectedWheelIdx_ < 0 && highestSev_ < rules::SEV_YELLOW) {
                 if (rehookChoiceYes_) {
                     if (pairing_.acceptRehookPrompt()) {
-                        setPairedTrailer(pairing_.pairedTrailerId(), pairing_.pairedTrailerAsset());
-                        pairingDirty_   = true;
-                        immediateCabTx_ = true;
+                        char acceptedAsset[8];
+                        std::snprintf(acceptedAsset, sizeof(acceptedAsset), "%.7s", pairing_.pairedTrailerAsset());
+                        setPairedTrailer(pairing_.pairedTrailerId(), acceptedAsset);
                         if (!demoMode_) {
+                            pairingDirty_   = true;
+                            immediateCabTx_ = true;
                             pushRecord(REC_TRAILER_CHANGED, false, nowMs);
                         }
                     }
@@ -1101,9 +1176,9 @@ void CabState::onKnobPress(uint32_t nowMs) {
                 // Last row: "Без причепа"
                 setPairedTrailer(0U, nullptr);
             }
-            pairingDirty_   = true;
-            immediateCabTx_ = true;
             if (!demoMode_) {
+                pairingDirty_   = true;
+                immediateCabTx_ = true;
                 pushRecord(REC_TRAILER_CHANGED, false, nowMs);
             }
             screen_ = pairing_.isTractorBound() ? SCR_MAIN : SCR_UNCONFIGURED;
@@ -1130,8 +1205,10 @@ void CabState::onKnobPress(uint32_t nowMs) {
             const size_t n = pairing_.listHeardByRole(blelr2::ROLE_TRACTOR, list, kMaxHeardModules, nowMs);
             if (subMenuCursor_ < n) {
                 setPairedTractor(list[subMenuCursor_].moduleId24, list[subMenuCursor_].assetId);
-                pairingDirty_   = true;
-                immediateCabTx_ = true;
+                if (!demoMode_) {
+                    pairingDirty_   = true;
+                    immediateCabTx_ = true;
+                }
                 screen_         = SCR_MAIN;
             }
             break;
@@ -1146,7 +1223,9 @@ void CabState::onKnobPress(uint32_t nowMs) {
             } else {
                 setTrailerAxleLayout(3U, 1U, 3U);
             }
-            pairingDirty_ = true;
+            if (!demoMode_) {
+                pairingDirty_ = true;
+            }
             break;
         }
 
@@ -1276,19 +1355,47 @@ void CabState::update(uint32_t nowMs) {
     }
 }
 
+uint32_t CabState::computeBestUtcSec(uint32_t nowMs, uint16_t* outUtcMs) const {
+    if (outUtcMs) *outUtcMs = 0U;
+    if (gnss_.utcSec < 1700000000UL) return 0U;
+
+    const bool gnssFresh = (gnss_.quality >= 1U) && gnssIsRecent(nowMs, gnss_.lastUpdateMs);
+    if (gnssFresh) {
+        const int32_t ageMs = static_cast<int32_t>(nowMs - gnss_.lastUpdateMs);
+        const uint32_t elapsedMs = ageMs > 0 ? static_cast<uint32_t>(ageMs) : 0U;
+        if (outUtcMs) {
+            *outUtcMs = static_cast<uint16_t>((gnss_.utcMs + (elapsedMs % 1000U)) % 1000U);
+        }
+        return gnss_.utcSec + (elapsedMs / 1000U);
+    }
+
+    // Fallback network clock (+CCLK, polled every 10 s): extrapolate while fresh (< 60 s), else 0
+    static constexpr uint32_t kClockMaxAgeMs = 60000U;
+    static constexpr uint32_t kSkewMs        = 1000U;
+    if (nowMs + kSkewMs - gnss_.lastUpdateMs <= kClockMaxAgeMs + kSkewMs) {
+        const int32_t ageMs = static_cast<int32_t>(nowMs - gnss_.lastUpdateMs);
+        const uint32_t elapsedMs = ageMs > 0 ? static_cast<uint32_t>(ageMs) : 0U;
+        return gnss_.utcSec + (elapsedMs / 1000U);
+    }
+    return 0U;
+}
+
 void CabState::pushRecord(IngestRecType type,
                           bool unbound,
                           uint32_t nowMs,
                           const char* wheelCodeOverride,
                           uint8_t reasonOverride,
                           uint16_t alarmIdOverride) {
+    const bool gnssFresh = (gnss_.quality >= 1U) && gnssIsRecent(nowMs, gnss_.lastUpdateMs);
+
     IngestRecordBin r{};
     r.type        = static_cast<uint8_t>(type);
     r.bootCount   = bootCount_;
     r.recSeq      = ++recSeq_;
-    r.utcSec      = gnss_.utcSec;
-    r.latE6       = static_cast<int32_t>(gnss_.latDeg * 1e6);
-    r.lonE6       = static_cast<int32_t>(gnss_.lonDeg * 1e6);
+    r.utcSec      = computeBestUtcSec(nowMs);
+    // Zero coordinates when GNSS is stale/absent so server never plots frozen coordinates from a hung modem
+    r.latE6       = gnssFresh ? static_cast<int32_t>(gnss_.latDeg * 1e6) : 0;
+    r.lonE6       = gnssFresh ? static_cast<int32_t>(gnss_.lonDeg * 1e6) : 0;
     r.speedKmhX10 = computeEffectiveSpeedX10(nowMs);
     r.vbusMv      = static_cast<uint16_t>(std::max(0.0f, std::min(65.0f, vbusVolts_)) * 1000.0f);
     r.tractorRssi = tractor_.rssi;
@@ -1296,7 +1403,7 @@ void CabState::pushRecord(IngestRecType type,
 
     uint8_t fl = 0U;
     if (unbound) fl |= REC_FLAG_UNBOUND;
-    if (gnss_.quality >= 1U) fl |= REC_FLAG_GNSS_VALID;
+    if (gnssFresh) fl |= REC_FLAG_GNSS_VALID;
     if (tractor_.link == MOD_LINK_OK) fl |= REC_FLAG_TRACTOR_ONLINE;
     if (trailer_.link == MOD_LINK_OK) fl |= REC_FLAG_TRAILER_ONLINE;
     if (lowVbusWarn_) fl |= REC_FLAG_LOW_VBUS;
@@ -1375,15 +1482,13 @@ bool CabState::consumeSelftestRequest() {
 blelr2::CabPayloadV3 CabState::buildCabPayload(uint32_t nowMs) const {
     blelr2::CabPayloadV3 p{};
     const bool gnssFresh = (gnss_.quality >= 1U) && gnssIsRecent(nowMs, gnss_.lastUpdateMs);
-    if (gnssFresh && gnss_.utcSec >= 1700000000UL) {
-        const int32_t ageMs = static_cast<int32_t>(nowMs - gnss_.lastUpdateMs);
-        const uint32_t elapsedMs = ageMs > 0 ? static_cast<uint32_t>(ageMs) : 0U;
-        p.utcSec      = gnss_.utcSec + (elapsedMs / 1000U);
-        p.utcMs       = static_cast<uint16_t>((gnss_.utcMs + (elapsedMs % 1000U)) % 1000U);
+    uint16_t utcMs = 0U;
+    p.utcSec = computeBestUtcSec(nowMs, &utcMs);
+    if (gnssFresh && p.utcSec >= 1700000000UL) {
+        p.utcMs       = utcMs;
         p.gnssQuality = gnss_.quality;
         p.speedKmhX10 = gnss_.speedKmhX10;
     } else {
-        p.utcSec      = gnss_.utcSec;
         p.utcMs       = 0U;
         p.gnssQuality = 0U;
         p.speedKmhX10 = blelr2::kSpeedUnknown;
@@ -1447,8 +1552,9 @@ void CabState::fillSnapshot(CabSnapshot& s) const {
     s.buzzerPattern    = buzzerPattern_;
     s.buzzerTriggerSeq = buzzerTriggerSeq_;
 
-    s.settings  = settings_;
-    s.uptimeSec = lastUpdateMs_ / 1000U;
+    s.settings   = settings_;
+    s.uptimeSec  = lastUpdateMs_ / 1000U;
+    s.snapshotMs = lastUpdateMs_;
 }
 
 CabSnapshot CabState::snapshot() const {
@@ -1475,9 +1581,11 @@ bool canStartOtaNow(const CabSnapshot& snap, const char* currentFw, const OtaOff
         }
     }
 
-    // Require explicit parked proof: EITHER valid live GNSS fix < 3 km/h OR parkedScreenOff (>5 min still).
-    // Never trust effectiveSpeedKmhX10 == 0 when GNSS has no fix (e.g. cold boot on highway or tunnel!).
-    const bool gnssStopped = (snap.gnss.quality >= 1U) &&
+    // Require explicit parked proof: EITHER valid live (non-stale) GNSS fix < 3 km/h OR parkedScreenOff (>5 min still).
+    // Never trust effectiveSpeedKmhX10 == 0 when GNSS has no fix or modem hung (e.g. cold boot on highway or tunnel!).
+    const bool gnssFresh = (snap.gnss.quality >= 1U) &&
+                           (snap.snapshotMs == 0U || gnssIsRecent(snap.snapshotMs, snap.gnss.lastUpdateMs));
+    const bool gnssStopped = gnssFresh &&
                              (snap.gnss.speedKmhX10 != blelr2::kSpeedUnknown) &&
                              (snap.gnss.speedKmhX10 < kStoppedSpeedX10);
     return snap.parkedScreenOff || gnssStopped;

@@ -52,8 +52,10 @@ private:
     bool mountInternal(bool coldDischarge1s);
     bool ensureDirectories();
     void groundSignalPins();
+    void handleIoError();
 
     bool     mounted_;
+    bool     driverBegun_;
     bool     telemetryPrepared_;
     uint32_t bootId_;
     uint32_t totalMb_;

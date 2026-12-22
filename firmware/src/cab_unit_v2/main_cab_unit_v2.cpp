@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "AesCcm128.h"
 #include "BlackBoxBuffer.h"
 #include "BleLrRadioV2.h"
 #include "RoundDisplayGc9a01.h"
@@ -18,14 +19,14 @@
 #endif
 
 // ============================================================================
-// TechBIT cab_unit_v2 Firmware (Cigarette-Lighter Display + BLE LR + LTE)
-// Matched 1:1 to `hardware/v2/docs/cab-unit-v2-spec.md` (Section 8):
-//   - Receives connectionless BLE 5.0 Long Range (Coded PHY) broadcasts from
-//     BOTH tractor and trailer main_module_v2 units (up to 4 axles = 8 wheels!)
-//   - Never recalculates alarms locally: renders module-computed severities &
-//     wheel codes on the 1.28" 240x240 GC9A01 round screen
-//   - Detects link loss (> 15 s silence -> module offline / waiting state)
-//   - Ack button ("почув") silences optional buzzer; optional LTE A7670E uplink
+// TechBIT cab_unit_v2 Firmware (Cigarette-Lighter Display + BLE LR v3 + LTE)
+// Matched to `hardware/v2/docs/cab-unit-v2-spec.md` & Protocol v3 AES-128-CCM:
+//   - Receives authenticated & encrypted BLE 5.0 Long Range (Coded PHY)
+//     ModulePacketV3 broadcasts from BOTH tractor and trailer main_module_v2 units
+//   - Rejects forged, unauthenticated, or replayed frames via ReplayGuardV3
+//   - Holds active YELLOW/RED alarms across module link loss (> 15 s silence)
+//     until the driver confirms with the ack button ("почув") or `ack` CLI
+//   - Renders module-computed severities & wheel codes on the 1.28" GC9A01 TFT
 // ============================================================================
 
 using namespace techbit;
@@ -33,6 +34,7 @@ using namespace techbit;
 namespace {
 
 blelr2::BleLrRadioV2    g_ble;
+blelr2::ReplayGuardV3   g_replayGuard;
 RoundDisplayGc9a01      g_display;
 rules::BlackBoxBuffer   g_blackBox;
 #if TECHBIT_ENABLE_LTE
@@ -43,29 +45,38 @@ Preferences             g_prefs;
 char                    g_deviceId[16]        = "CAB_000000";
 char                    g_tractorId[16]       = "TR_001";
 char                    g_pairedTrailerId[16] = ""; // Empty = accept first trailer heard
+uint8_t                 g_fleetKey[crypto::kKeyLen] = {};
+bool                    g_fleetKeySet         = false;
 uint32_t                g_bootId              = 0;
 uint32_t                g_eventSeq            = 0;
 uint32_t                g_lineSeq             = 0;
+uint32_t                g_rxAccepted          = 0;
+uint32_t                g_rxRejected          = 0;
+uint32_t                g_redLatchSeq         = 0;
+uint32_t                g_tractorRedOrder     = 0;
+uint32_t                g_trailerRedOrder     = 0;
 
-// 4 tracked axles = 8 wheels: [0]=T1, [1]=T2 (tractor); [2]=P1, [3]=P2 (trailer)
+// 4 tracked axles = 8 wheels: [0]=tractor ax1, [1]=tractor ax2; [2]=trailer ax1, [3]=trailer ax2
 rules::TrackedAxleNode  g_axles[4]            = {};
 rules::RuleConfig       g_displayCfg{};
 rules::CabinIndicatorState g_ind{};
 
 bool                    g_tractorSeen         = false;
 uint32_t                g_tractorLastRxMs     = 0;
-uint16_t                g_tractorLastSeq      = 0;
 int8_t                  g_tractorRssi         = 0;
 uint8_t                 g_tractorSev          = rules::SEV_GREEN;
+uint16_t                g_tractorAlarmId      = 0;
+bool                    g_tractorHeldAcked    = false;
 char                    g_tractorWheelCode[8] = "OK";
 char                    g_tractorReason[32]   = "NORMAL";
 float                   g_tractorVin          = 0.0f;
 
 bool                    g_trailerSeen         = false;
 uint32_t                g_trailerLastRxMs     = 0;
-uint16_t                g_trailerLastSeq      = 0;
 int8_t                  g_trailerRssi         = 0;
 uint8_t                 g_trailerSev          = rules::SEV_GREEN;
+uint16_t                g_trailerAlarmId      = 0;
+bool                    g_trailerHeldAcked    = false;
 char                    g_trailerWheelCode[8] = "OK";
 char                    g_trailerReason[32]   = "NORMAL";
 float                   g_trailerVin          = 0.0f;
@@ -95,8 +106,17 @@ void loadNvs() {
     g_prefs.begin("tb_cab2", false);
     String tr = g_prefs.getString("tractor_id", "TR_001");
     String tl = g_prefs.getString("trailer_id", "");
-    std::snprintf(g_tractorId, sizeof(g_tractorId), "%s", tr.c_str());
-    std::snprintf(g_pairedTrailerId, sizeof(g_pairedTrailerId), "%s", tl.c_str());
+    std::snprintf(g_tractorId, sizeof(g_tractorId), "%s",
+                  rules::isValidAssetId(tr.c_str(), 7U) ? tr.c_str() : "TR_001");
+    std::snprintf(g_pairedTrailerId, sizeof(g_pairedTrailerId), "%s",
+                  rules::isValidAssetId(tl.c_str(), 7U) ? tl.c_str() : "");
+    if (g_prefs.getBytesLength("fkey") == crypto::kKeyLen &&
+        g_prefs.getBytes("fkey", g_fleetKey, crypto::kKeyLen) == crypto::kKeyLen) {
+        g_fleetKeySet = true;
+    } else {
+        std::memset(g_fleetKey, 0, sizeof(g_fleetKey));
+        g_fleetKeySet = false;
+    }
     g_bootId = g_prefs.getUInt("boot_n", 0) + 1U;
     g_prefs.putUInt("boot_n", g_bootId);
     g_prefs.end();
@@ -108,6 +128,13 @@ void saveTrailerFilterToNvs() {
     g_prefs.end();
 }
 
+void saveFleetKeyToNvs() {
+    g_prefs.begin("tb_cab2", false);
+    if (g_fleetKeySet) g_prefs.putBytes("fkey", g_fleetKey, crypto::kKeyLen);
+    else g_prefs.remove("fkey");
+    g_prefs.end();
+}
+
 void setBuzzer(bool on) {
 #if TECHBIT_ENABLE_BUZZER
     digitalWrite(PIN_BUZZER, on ? HIGH : LOW);
@@ -116,14 +143,14 @@ void setBuzzer(bool on) {
 #endif
 }
 
-void forwardAlarmToCloud(const blelr2::TelemetryPacketV2& pkt, uint32_t nowMs) {
+void forwardAlarmToCloud(uint32_t moduleId24, const blelr2::ModulePayloadV3& pkt, uint32_t nowMs) {
 #if TECHBIT_ENABLE_LTE
     const uint32_t utcSec = g_lte.currentUtcEpoch(nowMs);
     char tsUtc[24];
     char uuid[40];
     rules::BlackBoxBuffer::formatIsoUtc(utcSec, tsUtc);
     ++g_eventSeq;
-    rules::BlackBoxBuffer::makeEventUuid(utcSec, pkt.moduleId24, (g_bootId << 16) ^ g_eventSeq, uuid);
+    rules::BlackBoxBuffer::makeEventUuid(utcSec, moduleId24, (g_bootId << 16) ^ g_eventSeq, uuid);
 
     can2::AxleTelemetry sums[4];
     uint8_t cnt = 0;
@@ -135,29 +162,49 @@ void forwardAlarmToCloud(const blelr2::TelemetryPacketV2& pkt, uint32_t nowMs) {
     static char jsonBuf[2400];
     g_blackBox.buildAnomalyBurstJson(
         jsonBuf, sizeof(jsonBuf), g_deviceId, g_tractorId, g_pairedTrailerId,
-        tsUtc, uuid, sevStr, pkt.moduleId24,
+        tsUtc, uuid, sevStr, moduleId24,
         blelr2::decodeReasonCode(pkt.reasonCode), sums, cnt);
     g_lte.enqueuePayload(jsonBuf);
 #else
+    (void)moduleId24;
     (void)pkt;
     (void)nowMs;
 #endif
 }
 
-void handleBlePacket(const blelr2::ReceivedPacketV2& rx) {
-    const blelr2::TelemetryPacketV2& p = rx.pkt;
-    const uint32_t nowMs = rx.rxMs;
+void handleBleRawFrame(const blelr2::ReceivedRawFrameV2& raw) {
+    if (!g_fleetKeySet) {
+        ++g_rxRejected;
+        return;
+    }
+    blelr2::PacketHeaderV3 hdr{};
+    blelr2::ModulePayloadV3 p{};
+    if (!blelr2::openModulePacketV3(raw.data, raw.len, g_fleetKey, hdr, p)) {
+        ++g_rxRejected;
+        return;
+    }
+    if (!g_replayGuard.accept(hdr.type, hdr.senderId24, hdr.bootCount, hdr.seq)) {
+        return; // Duplicate burst repeat or replay
+    }
+    ++g_rxAccepted;
 
+    const uint32_t nowMs = raw.rxMs;
     if (p.role == blelr2::ROLE_TRACTOR) {
-        if (g_tractorSeen && p.seq == g_tractorLastSeq) return; // Deduplicate redundant burst repeats
-        const uint8_t prevSev = g_tractorSev;
-        g_tractorSeen     = true;
-        g_tractorLastRxMs = nowMs;
-        g_tractorLastSeq  = p.seq;
-        g_tractorRssi     = rx.rssi;
-        g_tractorSev      = p.driverSeverity;
-        g_tractorVin      = static_cast<float>(p.vinDeciV) * 0.1f;
-        if (p.assetId[0] != '\0') std::snprintf(g_tractorId, sizeof(g_tractorId), "%.7s", p.assetId);
+        const uint8_t  prevSev     = g_tractorSev;
+        const uint16_t prevAlarmId = g_tractorAlarmId;
+        char prevWheel[8];
+        std::snprintf(prevWheel, sizeof(prevWheel), "%.7s", g_tractorWheelCode);
+
+        g_tractorSeen      = true;
+        g_tractorLastRxMs  = nowMs;
+        g_tractorRssi      = raw.rssi;
+        g_tractorSev       = p.driverSeverity;
+        g_tractorAlarmId   = p.alarmId;
+        g_tractorHeldAcked = false;
+        g_tractorVin       = static_cast<float>(p.vinDeciV) * 0.1f;
+        if (rules::isValidAssetId(p.assetId, 7U)) {
+            std::snprintf(g_tractorId, sizeof(g_tractorId), "%.7s", p.assetId);
+        }
         std::snprintf(g_tractorWheelCode, sizeof(g_tractorWheelCode), "%.5s", p.wheelCode);
         std::snprintf(g_tractorReason, sizeof(g_tractorReason), "%s", blelr2::decodeReasonCode(p.reasonCode));
 
@@ -167,40 +214,97 @@ void handleBlePacket(const blelr2::ReceivedPacketV2& rx) {
             g_displayCfg.vehicleClass = rules::VEHICLE_CROSSOVER;
         }
 
-        blelr2::populateTrackedAxlesFromBle(p, nowMs, g_axles[0], g_axles[1]);
+        blelr2::populateTrackedAxlesFromBleV3(hdr.senderId24, hdr.seq, p, nowMs, g_axles[0], g_axles[1]);
+        if (p.driverSeverity == rules::SEV_RED) {
+            if (prevSev != rules::SEV_RED || (p.alarmId != 0U && p.alarmId != prevAlarmId) ||
+                std::strcmp(g_tractorWheelCode, prevWheel) != 0 || g_tractorRedOrder == 0U) {
+                g_tractorRedOrder = ++g_redLatchSeq;
+            }
+            if (g_axles[0].redLatched) g_axles[0].redLatchOrder = g_tractorRedOrder;
+            if (g_axles[1].redLatched) g_axles[1].redLatchOrder = g_tractorRedOrder;
+        } else {
+            g_tractorRedOrder = 0U;
+        }
         g_blackBox.pushSample(nowMs / 1000U, g_axles[0].telemetry);
-        g_blackBox.pushSample(nowMs / 1000U, g_axles[1].telemetry);
+        if (g_axles[1].used) g_blackBox.pushSample(nowMs / 1000U, g_axles[1].telemetry);
 
-        if (p.driverSeverity >= rules::SEV_YELLOW && p.driverSeverity > prevSev) {
-            g_buzzerMuted = false; // Re-enable alert tone on escalated alarm
-            forwardAlarmToCloud(p, nowMs);
+        const bool escalated = (p.driverSeverity > prevSev) ||
+                               (p.alarmId != 0U && p.alarmId != prevAlarmId) ||
+                               (std::strcmp(g_tractorWheelCode, prevWheel) != 0);
+        if (p.driverSeverity >= rules::SEV_YELLOW && escalated) {
+            g_buzzerMuted = false; // Re-enable alert tone on every new or escalated alarm
+            forwardAlarmToCloud(hdr.senderId24, p, nowMs);
         }
     } else if (p.role == blelr2::ROLE_TRAILER) {
         // Spec Section 17.5: only accept our own paired trailer ID (or auto-lock if none set yet)
         if (g_pairedTrailerId[0] != '\0' && std::strncmp(p.assetId, g_pairedTrailerId, 7) != 0) {
             return;
         }
-        if (g_trailerSeen && p.seq == g_trailerLastSeq) return;
-        const uint8_t prevSev = g_trailerSev;
-        g_trailerSeen     = true;
-        g_trailerLastRxMs = nowMs;
-        g_trailerLastSeq  = p.seq;
-        g_trailerRssi     = rx.rssi;
-        g_trailerSev      = p.driverSeverity;
-        g_trailerVin      = static_cast<float>(p.vinDeciV) * 0.1f;
-        if (g_pairedTrailerId[0] == '\0' && p.assetId[0] != '\0') {
+        const uint8_t  prevSev     = g_trailerSev;
+        const uint16_t prevAlarmId = g_trailerAlarmId;
+        char prevWheel[8];
+        std::snprintf(prevWheel, sizeof(prevWheel), "%.7s", g_trailerWheelCode);
+
+        g_trailerSeen      = true;
+        g_trailerLastRxMs  = nowMs;
+        g_trailerRssi      = raw.rssi;
+        g_trailerSev       = p.driverSeverity;
+        g_trailerAlarmId   = p.alarmId;
+        g_trailerHeldAcked = false;
+        g_trailerVin       = static_cast<float>(p.vinDeciV) * 0.1f;
+        if (g_pairedTrailerId[0] == '\0' && rules::isValidAssetId(p.assetId, 7U)) {
             std::snprintf(g_pairedTrailerId, sizeof(g_pairedTrailerId), "%.7s", p.assetId);
         }
         std::snprintf(g_trailerWheelCode, sizeof(g_trailerWheelCode), "%.5s", p.wheelCode);
         std::snprintf(g_trailerReason, sizeof(g_trailerReason), "%s", blelr2::decodeReasonCode(p.reasonCode));
 
-        blelr2::populateTrackedAxlesFromBle(p, nowMs, g_axles[2], g_axles[3]);
+        blelr2::populateTrackedAxlesFromBleV3(hdr.senderId24, hdr.seq, p, nowMs, g_axles[2], g_axles[3]);
+        if (p.driverSeverity == rules::SEV_RED) {
+            if (prevSev != rules::SEV_RED || (p.alarmId != 0U && p.alarmId != prevAlarmId) ||
+                std::strcmp(g_trailerWheelCode, prevWheel) != 0 || g_trailerRedOrder == 0U) {
+                g_trailerRedOrder = ++g_redLatchSeq;
+            }
+            if (g_axles[2].redLatched) g_axles[2].redLatchOrder = g_trailerRedOrder;
+            if (g_axles[3].redLatched) g_axles[3].redLatchOrder = g_trailerRedOrder;
+        } else {
+            g_trailerRedOrder = 0U;
+        }
         g_blackBox.pushSample(nowMs / 1000U, g_axles[2].telemetry);
-        g_blackBox.pushSample(nowMs / 1000U, g_axles[3].telemetry);
+        if (g_axles[3].used) g_blackBox.pushSample(nowMs / 1000U, g_axles[3].telemetry);
 
-        if (p.driverSeverity >= rules::SEV_YELLOW && p.driverSeverity > prevSev) {
+        const bool escalated = (p.driverSeverity > prevSev) ||
+                               (p.alarmId != 0U && p.alarmId != prevAlarmId) ||
+                               (std::strcmp(g_trailerWheelCode, prevWheel) != 0);
+        if (p.driverSeverity >= rules::SEV_YELLOW && escalated) {
             g_buzzerMuted = false;
-            forwardAlarmToCloud(p, nowMs);
+            forwardAlarmToCloud(hdr.senderId24, p, nowMs);
+        }
+    }
+}
+
+void acknowledgeCabAlarm() {
+    g_buzzerMuted = true;
+    const uint32_t nowMs = millis();
+    const bool trOnline = g_tractorSeen && ((nowMs - g_tractorLastRxMs) <= kBleModuleTimeoutMs);
+    const bool tlOnline = g_trailerSeen && ((nowMs - g_trailerLastRxMs) <= kBleModuleTimeoutMs);
+    if (!trOnline && g_tractorSev >= rules::SEV_YELLOW) {
+        g_tractorHeldAcked = true;
+        g_tractorSev       = rules::SEV_GREEN;
+        g_tractorRedOrder  = 0U;
+        for (int i = 0; i < 2; ++i) {
+            g_axles[i].redLatched    = false;
+            g_axles[i].yellowLatched = false;
+            g_axles[i].redLatchOrder = 0U;
+        }
+    }
+    if (!tlOnline && g_trailerSev >= rules::SEV_YELLOW) {
+        g_trailerHeldAcked = true;
+        g_trailerSev       = rules::SEV_GREEN;
+        g_trailerRedOrder  = 0U;
+        for (int i = 2; i < 4; ++i) {
+            g_axles[i].redLatched    = false;
+            g_axles[i].yellowLatched = false;
+            g_axles[i].redLatchOrder = 0U;
         }
     }
 }
@@ -222,33 +326,55 @@ void refreshIndicator(uint32_t nowMs) {
         else ++offline;
     }
 
+    // Hold active YELLOW/RED alarm even if module goes silent (> 15 s) until driver confirms with ack!
+    // Match RoundDisplayGc9a01 culprit selection: prefer online RED over offline RED, and break RED ties
+    // by highest redLatchOrder so wheelCode and displayed metrics always refer to the same wheel.
     rules::AlertSeverity sev = rules::SEV_GREEN;
     const char* code = "OK";
-    if (trOnline && static_cast<rules::AlertSeverity>(g_tractorSev) > sev) {
-        sev  = static_cast<rules::AlertSeverity>(g_tractorSev);
-        code = g_tractorWheelCode;
-    }
-    if (tlOnline && static_cast<rules::AlertSeverity>(g_trailerSev) > sev) {
-        sev  = static_cast<rules::AlertSeverity>(g_trailerSev);
-        code = g_trailerWheelCode;
+    const bool trShow = trOnline || (g_tractorSev >= rules::SEV_YELLOW && !g_tractorHeldAcked);
+    const bool tlShow = tlOnline || (g_trailerSev >= rules::SEV_YELLOW && !g_trailerHeldAcked);
+    const rules::AlertSeverity trSev = trShow ? static_cast<rules::AlertSeverity>(g_tractorSev) : rules::SEV_GREEN;
+    const rules::AlertSeverity tlSev = tlShow ? static_cast<rules::AlertSeverity>(g_trailerSev) : rules::SEV_GREEN;
+
+    if (trSev == rules::SEV_RED && tlSev == rules::SEV_RED) {
+        sev = rules::SEV_RED;
+        const bool pickTrailer =
+            (tlOnline && !trOnline) ||
+            ((tlOnline == trOnline) && (g_trailerRedOrder >= g_tractorRedOrder));
+        code = pickTrailer ? g_trailerWheelCode : g_tractorWheelCode;
+    } else if (trSev > sev || tlSev > sev) {
+        if (tlSev > trSev || (tlSev == trSev && tlOnline && !trOnline)) {
+            sev  = tlSev;
+            code = g_trailerWheelCode;
+        } else {
+            sev  = trSev;
+            code = g_tractorWheelCode;
+        }
     }
 
     g_ind.driverSeverity   = sev;
+    g_ind.detectedSeverity = sev;
     g_ind.buzzerOn         = (sev == rules::SEV_RED) && !g_buzzerMuted;
     g_ind.activeNodeCount  = active;
     g_ind.offlineNodeCount = offline;
     std::snprintf(g_ind.wheelCode, sizeof(g_ind.wheelCode), "%s", code);
+    std::snprintf(g_ind.detectedWheelCode, sizeof(g_ind.detectedWheelCode), "%s", code);
 
     setBuzzer(g_ind.buzzerOn && ((nowMs % 600U) < 250U));
 }
 
 void printStatus() {
-    Serial.printf("\n=== TechBIT cab_unit_v2 (%s) fw=%s ===\n", g_deviceId, kFirmwareVersion);
-    Serial.printf("BLE_LR=%s(rx=%lu) TFT=%s(%s) Tractor=%s(%s %ddBm %.1fV) Trailer=%s(%s %ddBm %.1fV)\n",
-                  g_ble.isReady() ? "SCAN" : "ERR",
-                  static_cast<unsigned long>(g_ble.rxCount()),
+    char fp[5] = "NONE";
+    if (g_fleetKeySet) crypto::keyFingerprint4(g_fleetKey, fp);
+    Serial.printf("\n=== TechBIT cab_unit_v2 (%s) fw=%s proto=v3 ===\n", g_deviceId, kFirmwareVersion);
+    Serial.printf("FleetKey=%s(%s) BLE_LR=%s(ok=%lu rej=%lu) TFT=%s(%s)\n",
+                  g_fleetKeySet ? "SET" : "NONE", fp,
+                  g_ble.isReady() ? "DUPLEX_V3" : "ERR",
+                  static_cast<unsigned long>(g_rxAccepted),
+                  static_cast<unsigned long>(g_rxRejected),
                   g_display.isReady() ? "OK" : "ERR",
-                  g_display.usingPsram() ? "PSRAM" : "BAND",
+                  g_display.usingPsram() ? "PSRAM" : "BAND");
+    Serial.printf("Tractor=%s(%s %ddBm %.1fV) Trailer=%s(%s %ddBm %.1fV)\n",
                   g_tractorId, g_axles[0].online ? "ONLINE" : "LOST",
                   static_cast<int>(g_tractorRssi), g_tractorVin,
                   g_pairedTrailerId[0] ? g_pairedTrailerId : "AUTO",
@@ -258,7 +384,7 @@ void printStatus() {
                   static_cast<unsigned>(g_ind.driverSeverity),
                   g_ind.wheelCode,
                   g_buzzerMuted ? "YES" : "NO");
-    Serial.println("CLI: status | trailer <ID|auto> | ack | disp | json | human\n");
+    Serial.println("CLI: status | set fleetkey <32hex> | clear fleetkey | selftest crypto | trailer <ID|auto> | ack | disp | json | human\n");
 }
 
 void handleCli(const char* line) {
@@ -269,20 +395,47 @@ void handleCli(const char* line) {
     } else if (std::strcmp(line, "human") == 0) {
         g_serialJson = false;
     } else if (std::strcmp(line, "ack") == 0) {
-        g_buzzerMuted = true;
-        Serial.println("[CAB2] Alarm acknowledged (buzzer muted).");
+        acknowledgeCabAlarm();
+        Serial.println("[CAB2] Alarm acknowledged (buzzer muted / held offline alarms cleared).");
     } else if (std::strcmp(line, "disp") == 0) {
         g_selfTestEndMs = millis() + 3000U;
         g_lastDispMs    = 0U;
         Serial.println("[CAB2] Display self-test active 3s.");
-    } else if (std::strncmp(line, "trailer ", 8) == 0) {
-        if (std::strcmp(line + 8, "auto") == 0) {
-            g_pairedTrailerId[0] = '\0';
+    } else if (std::strncmp(line, "set fleetkey ", 13) == 0) {
+        uint8_t parsed[crypto::kKeyLen] = {};
+        if (crypto::parseHexKey16(line + 13, parsed)) {
+            std::memcpy(g_fleetKey, parsed, crypto::kKeyLen);
+            g_fleetKeySet = true;
+            g_replayGuard.reset();
+            saveFleetKeyToNvs();
+            char fp[5] = {};
+            crypto::keyFingerprint4(g_fleetKey, fp);
+            Serial.printf("[CAB2] Fleet key saved (fp=%s)\n", fp);
         } else {
-            std::snprintf(g_pairedTrailerId, sizeof(g_pairedTrailerId), "%.7s", line + 8);
+            Serial.println("[CAB2] ERR fleetkey must be exactly 32 hex chars.");
         }
-        saveTrailerFilterToNvs();
-        Serial.printf("[CAB2] Trailer filter -> %s\n", g_pairedTrailerId[0] ? g_pairedTrailerId : "AUTO");
+    } else if (std::strcmp(line, "clear fleetkey") == 0) {
+        std::memset(g_fleetKey, 0, sizeof(g_fleetKey));
+        g_fleetKeySet = false;
+        g_replayGuard.reset();
+        saveFleetKeyToNvs();
+        Serial.println("[CAB2] Fleet key cleared.");
+    } else if (std::strcmp(line, "selftest crypto") == 0) {
+        const bool ok = crypto::runRfc3610SelfTest();
+        Serial.printf("[CAB2 SELFTEST] AES-128-CCM RFC 3610: %s\n", ok ? "PASS" : "FAIL");
+    } else if (std::strncmp(line, "trailer ", 8) == 0) {
+        const char* id = line + 8;
+        if (std::strcmp(id, "auto") == 0) {
+            g_pairedTrailerId[0] = '\0';
+            saveTrailerFilterToNvs();
+            Serial.println("[CAB2] Trailer filter -> AUTO");
+        } else if (!rules::isValidAssetId(id, 7U)) {
+            Serial.println("[CAB2] ERR trailer ID must be 1..7 chars matching [A-Za-z0-9_.-]");
+        } else {
+            std::snprintf(g_pairedTrailerId, sizeof(g_pairedTrailerId), "%s", id);
+            saveTrailerFilterToNvs();
+            Serial.printf("[CAB2] Trailer filter -> %s\n", g_pairedTrailerId);
+        }
     }
 }
 
@@ -321,7 +474,7 @@ void setup() {
     g_blackBox.reset();
 
     g_display.begin();
-    g_ble.beginScanner();
+    g_ble.beginDuplex(blelr2::kPktTypeModule);
 #if TECHBIT_ENABLE_LTE
     g_lte.begin(PIN_LTE_RX, PIN_LTE_TX, PIN_LTE_PWRKEY, "https://api.techbit.ua/api/ingest");
 #endif
@@ -333,16 +486,16 @@ void loop() {
     const uint32_t nowMs = millis();
     pollCli();
 
-    // 1. Drain incoming BLE 5.0 Long Range packets from tractor & trailer modules
-    blelr2::ReceivedPacketV2 rx{};
-    while (g_ble.pollReceived(rx)) {
-        handleBlePacket(rx);
+    // 1. Drain incoming authenticated BLE 5.0 Long Range v3 packets from tractor & trailer modules
+    blelr2::ReceivedRawFrameV2 raw{};
+    while (g_ble.pollRawFrame(raw)) {
+        handleBleRawFrame(raw);
     }
 
-    // 2. Short press on ack button silences buzzer ("почув")
+    // 2. Short press on ack button silences buzzer & clears held offline alarms ("почув")
     if (digitalRead(pins_v2::PIN_CAB_BTN_ACK) == LOW && (nowMs - g_lastBtnMs > 400U)) {
-        g_lastBtnMs   = nowMs;
-        g_buzzerMuted = true;
+        g_lastBtnMs = nowMs;
+        acknowledgeCabAlarm();
     }
 
     refreshIndicator(nowMs);
@@ -355,7 +508,7 @@ void loop() {
             g_displayCfg,
             g_axles,
             4,
-            g_ble.rxCount(),
+            g_rxAccepted,
             false, // Cab unit has no SD card (SD lives on frame main_module_v2)
             g_eventSeq,
             g_ble.isReady(),
@@ -370,17 +523,19 @@ void loop() {
         const char* sev = (g_ind.driverSeverity == rules::SEV_RED)
                               ? "RED"
                               : (g_ind.driverSeverity == rules::SEV_YELLOW ? "YELLOW" : "GREEN");
-        Serial.printf("{\"type\":\"techbit_cab_v2\",\"n\":%lu,\"tMs\":%lu,\"fw\":\"%s\","
-                      "\"deviceId\":\"%s\",\"severity\":\"%s\",\"wheelCode\":\"%s\","
-                      "\"bleRx\":%lu,\"tractorOnline\":%s,\"tractorRssi\":%d,"
+        Serial.printf("{\"type\":\"techbit_cab_v2\",\"n\":%lu,\"tMs\":%lu,\"fw\":\"%s\",\"proto\":3,"
+                      "\"deviceId\":\"%s\",\"fleetKey\":%s,\"severity\":\"%s\",\"wheelCode\":\"%s\","
+                      "\"bleRx\":%lu,\"bleRej\":%lu,\"tractorOnline\":%s,\"tractorRssi\":%d,"
                       "\"trailerOnline\":%s,\"trailerRssi\":%d}\n",
                       static_cast<unsigned long>(++g_lineSeq),
                       static_cast<unsigned long>(nowMs),
                       kFirmwareVersion,
                       g_deviceId,
+                      g_fleetKeySet ? "true" : "false",
                       sev,
                       g_ind.wheelCode,
-                      static_cast<unsigned long>(g_ble.rxCount()),
+                      static_cast<unsigned long>(g_rxAccepted),
+                      static_cast<unsigned long>(g_rxRejected),
                       g_axles[0].online ? "true" : "false",
                       static_cast<int>(g_tractorRssi),
                       g_axles[2].online ? "true" : "false",

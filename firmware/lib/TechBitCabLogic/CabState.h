@@ -207,7 +207,17 @@ struct CabSnapshot {
     // Settings
     CabSettings       settings;
     uint32_t          uptimeSec;
+    uint32_t          snapshotMs;
 };
+
+// The modem task stamps GNSS with its own millis(), often a few ms after the caller took nowMs.
+// A plain unsigned age would wrap around to 2^32 then, so updates up to 1 s "in the future"
+// count as fresh while updates older than 10 s are rejected as stale.
+inline bool gnssIsRecent(uint32_t nowMs, uint32_t updatedMs) {
+    static constexpr uint32_t kMaxAgeMs = 10000U;
+    static constexpr uint32_t kSkewMs   = 1000U;
+    return nowMs + kSkewMs - updatedMs <= kMaxAgeMs + kSkewMs;
+}
 
 // Pure C++17 state machine for `cab_screen_v2` (zero Arduino/LVGL dependencies).
 class CabState {
@@ -274,6 +284,7 @@ private:
                     uint8_t reasonOverride = 0U,
                     uint16_t alarmIdOverride = 0U);
     uint16_t computeEffectiveSpeedX10(uint32_t nowMs) const;
+    uint32_t computeBestUtcSec(uint32_t nowMs, uint16_t* outUtcMs = nullptr) const;
     bool anyPairedModuleMoving() const;
     bool wakeFromParkedIfNeeded(uint32_t nowMs);
     void emitBuzzer(BuzzerPattern pat);
@@ -295,6 +306,20 @@ private:
         bool     wheelTempValid[kMaxWheelsPerUnit];
     };
     void refreshHeldAlarm(const UnitTelemetryState& u, bool isTrailer, HeldAlarmInfo& held);
+
+    struct PreDemoBackup {
+        bool     valid;
+        uint32_t tractorId24;
+        char     tractorAsset[8];
+        uint32_t trailerId24;
+        char     trailerAsset[8];
+        uint8_t  trailerAxleTotal;
+        uint8_t  trailerAxle1;
+        uint8_t  trailerAxle2;
+        bool     fleetKeySet;
+        char     fleetKeyFp[5];
+    };
+    PreDemoBackup       preDemoBackup_;
 
     uint32_t            cabId24_;
     uint32_t            bootCount_;

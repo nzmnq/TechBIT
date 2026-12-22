@@ -37,6 +37,12 @@ inline void feedWdtSafe() {
     }
 }
 
+// Guarantees real hardware timestamps never collide with sentinel 0U on 49.7-day millis() wraparound
+inline uint32_t nonZeroMillis() {
+    const uint32_t m = millis();
+    return (m != 0U) ? m : 1U;
+}
+
 void delayFeedingWdt(uint32_t ms) {
     uint32_t rem = ms;
     while (rem > 0U) {
@@ -45,20 +51,6 @@ void delayFeedingWdt(uint32_t ms) {
         feedWdtSafe();
         rem -= step;
     }
-}
-
-// Convert civil UTC date/time to Unix epoch seconds (Howard Hinnant algorithm)
-uint32_t utcDateTimeToEpoch(int y, int m, int d, int hh, int mm, int ss) {
-    if (y < 2020 || m < 1 || m > 12 || d < 1 || d > 31) return 0U;
-    y -= (m <= 2) ? 1 : 0;
-    const int64_t era = (y >= 0 ? y : y - 399) / 400;
-    const unsigned yoe = static_cast<unsigned>(y - era * 400);
-    const unsigned doy = (153U * static_cast<unsigned>(m + (m > 2 ? -3 : 9)) + 2U) / 5U +
-                         static_cast<unsigned>(d) - 1U;
-    const unsigned doe = yoe * 365U + yoe / 4U - yoe / 100U + doy;
-    const int64_t days = era * 146097LL + static_cast<int64_t>(doe) - 719468LL;
-    if (days < 0) return 0U;
-    return static_cast<uint32_t>(days * 86400LL + hh * 3600LL + mm * 60LL + ss);
 }
 
 // Convert NMEA DDMM.MMMM to signed decimal degrees
@@ -153,6 +145,9 @@ void SimcomA7670Uplink::powerDown() {
     digitalWrite(pins_cab_screen_v2::PIN_MODEM_RESET, LOW);
     status_.poweredOn  = false;
     status_.registered = false;
+    gnss_.quality      = 0U;
+    gnss_.satellites   = 0U;
+    gnss_.speedKmhX10  = blelr2::kSpeedUnknown;
     phase_             = PHASE_OFF;
     phaseStartMs_      = millis();
 }
@@ -323,15 +318,18 @@ bool SimcomA7670Uplink::loadRootCaCert(const char* pemData, size_t pemLen) {
     }
     char sslCmd[96];
     std::snprintf(sslCmd, sizeof(sslCmd), "AT+CSSLCFG=\"cacert\",0,\"%s\"", kCaCertName);
-    sendAt(sslCmd, "OK", 500U);
-    sendAt("AT+CSSLCFG=\"authmode\",0,1", "OK", 500U);
-    certLoaded_     = true;
-    status_.tlsReady = true;
-    return true;
+    const bool caOk   = sendAt(sslCmd, "OK", 500U);
+    const bool authOk = sendAt("AT+CSSLCFG=\"authmode\",0,1", "OK", 500U);
+    certLoaded_       = (caOk && authOk);
+    status_.tlsReady  = certLoaded_;
+    return certLoaded_;
 }
 
 void SimcomA7670Uplink::triggerRecovery(uint32_t nowMs) {
     status_.registered = false;
+    gnss_.quality      = 0U;
+    gnss_.satellites   = 0U;
+    gnss_.speedKmhX10  = blelr2::kSpeedUnknown;
     if (resetAttempts_ == 0U) {
         // Spec 9.1 step 7: First try MODEM_RESET pulse (2.5 s)
         ++resetAttempts_;
@@ -483,17 +481,13 @@ void SimcomA7670Uplink::pollNetworkClock(uint32_t nowMs) {
 }
 
 bool SimcomA7670Uplink::parseCclk(const char* resp, uint32_t nowMs) {
-    const char* p = std::strstr(resp, "+CCLK: \"");
-    if (!p) return false;
-    int yy = 0, mo = 0, dd = 0, hh = 0, mm = 0, ss = 0;
-    if (std::sscanf(p + 8, "%2d/%2d/%2d,%2d:%2d:%2d", &yy, &mo, &dd, &hh, &mm, &ss) == 6) {
-        const uint32_t ep = utcDateTimeToEpoch(2000 + yy, mo, dd, hh, mm, ss);
-        if (ep >= 1700000000UL && gnss_.quality == 0U) {
-            gnss_.utcSec       = ep;
-            gnss_.utcMs        = 0U;
-            gnss_.lastUpdateMs = nowMs;
-            return true;
-        }
+    (void)nowMs;
+    uint32_t ep = 0U;
+    if (cab::parseModemCclkUtc(resp, ep) && gnss_.quality == 0U) {
+        gnss_.utcSec       = ep;
+        gnss_.utcMs        = 0U;
+        gnss_.lastUpdateMs = nonZeroMillis();
+        return true;
     }
     return false;
 }
@@ -502,6 +496,11 @@ void SimcomA7670Uplink::pollGnss(uint32_t nowMs) {
     char resp[256] = {};
     if (sendAt("AT+CGNSSINFO", "+CGNSSINFO:", 500U, resp, sizeof(resp))) {
         parseCgnssInfo(resp, nowMs);
+    } else if (gnss_.quality >= 1U && !cab::gnssIsRecent(nonZeroMillis(), gnss_.lastUpdateMs)) {
+        // GNSS engine stopped answering while LTE AT stays alive: drop stale fix so +CCLK fallback resumes
+        gnss_.quality     = 0U;
+        gnss_.satellites  = 0U;
+        gnss_.speedKmhX10 = blelr2::kSpeedUnknown;
     }
 }
 
@@ -572,14 +571,18 @@ bool SimcomA7670Uplink::parseCgnssInfo(const char* resp, uint32_t nowMs) {
 
     if (std::sscanf(fields[8], "%2d%2d%2d", &dd, &mo, &yy) == 3 &&
         std::sscanf(fields[9], "%2d%2d%2d.%1d", &hh, &mm, &ss, &tenth) >= 3) {
-        const uint32_t ep = utcDateTimeToEpoch(2000 + yy, mo, dd, hh, mm, ss);
+        const uint32_t ep = cab::utcDateTimeToEpoch(2000 + yy, mo, dd, hh, mm, ss);
         if (ep >= 1700000000UL) {
             gnss_.utcSec = ep;
             gnss_.utcMs  = static_cast<uint16_t>(tenth * 100);
         }
     }
-    gnss_.lastUpdateMs = nowMs;
-    return gnss_.quality >= 1U;
+    if (gnss_.quality >= 1U) {
+        gnss_.lastUpdateMs = nonZeroMillis();
+        return true;
+    }
+    gnss_.speedKmhX10 = blelr2::kSpeedUnknown;
+    return false;
 }
 
 bool SimcomA7670Uplink::postIngestJson(const char* jsonBody,
@@ -587,6 +590,10 @@ bool SimcomA7670Uplink::postIngestJson(const char* jsonBody,
                                        char* respOut,
                                        size_t respCap) {
     if (phase_ != PHASE_RUNNING || !status_.registered || !jsonBody || bodyLen == 0U) {
+        return false;
+    }
+    // Security: never transmit ingest telemetry/deviceKey over HTTPS before Root CA cert is loaded
+    if (!cab::canSendIngestWithTls(cfg_.ingestUrl, status_.tlsReady)) {
         return false;
     }
     if (respOut && respCap > 0U) respOut[0] = '\0';
@@ -599,9 +606,13 @@ bool SimcomA7670Uplink::postIngestJson(const char* jsonBody,
         }
     }
 
-    // Bind SSL context 0 for HTTPS URLs
-    if (std::strncmp(cfg_.ingestUrl, "https://", 8) == 0) {
-        sendAt("AT+HTTPPARA=\"SSLCFG\",0", "OK", 400U);
+    // Bind verified SSL context 0 for HTTPS URLs
+    if (cab::isHttpsUrl(cfg_.ingestUrl)) {
+        if (!sendAt("AT+HTTPPARA=\"SSLCFG\",0", "OK", 400U)) {
+            sendAt("AT+HTTPTERM", "OK", 500U);
+            ++status_.txFailCount;
+            return false;
+        }
     }
 
     static char cmd[200];
@@ -682,7 +693,7 @@ OtaDownloadResult SimcomA7670Uplink::downloadAndFlashOta(const char* devId,
     std::memset(&shaCtx, 0, sizeof(shaCtx));
 
     do {
-        if (std::strncmp(fullUrl, "https://", 8) == 0) {
+        if (cab::isHttpsUrl(fullUrl)) {
             // Refuse HTTPS OTA without verified Root CA certificate (prevents cellular MITM flash!)
             if (!status_.tlsReady || !sendAt("AT+HTTPPARA=\"SSLCFG\",0", "OK", 500U)) {
                 result = OTA_ERR_NET;

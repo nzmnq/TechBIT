@@ -23,7 +23,9 @@ void PairingManager::reset() {
 void PairingManager::setPairedTractor(uint32_t moduleId24, const char* assetId) {
     pairedTractorId_ = moduleId24 & 0xFFFFFFU;
     if (assetId && assetId[0] != '\0') {
-        std::snprintf(pairedTractorAsset_, sizeof(pairedTractorAsset_), "%.7s", assetId);
+        if (assetId != pairedTractorAsset_) {
+            std::snprintf(pairedTractorAsset_, sizeof(pairedTractorAsset_), "%.7s", assetId);
+        }
     } else if (pairedTractorId_ == 0U) {
         pairedTractorAsset_[0] = '\0';
     } else {
@@ -48,7 +50,9 @@ void PairingManager::setPairedTrailer(uint32_t moduleId24, const char* assetId) 
         return;
     }
     if (assetId && assetId[0] != '\0') {
-        std::snprintf(pairedTrailerAsset_, sizeof(pairedTrailerAsset_), "%.7s", assetId);
+        if (assetId != pairedTrailerAsset_) {
+            std::snprintf(pairedTrailerAsset_, sizeof(pairedTrailerAsset_), "%.7s", assetId);
+        }
     } else {
         for (size_t i = 0; i < kMaxHeardModules; ++i) {
             if (heard_[i].used && heard_[i].moduleId24 == pairedTrailerId_) {

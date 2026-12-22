@@ -614,10 +614,14 @@ void printStatus() {
     for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
         if (!nodes[i].used) continue;
         char nid[12];
-        char code[8];
+        char code[12];
         can2::formatNodeIdString(nodes[i].telemetry.nodeId, nid);
-        rules::formatWheelCode(nodes[i].slot, nodes[i].side == rules::SIDE_RIGHT, code);
-        if (nodes[i].side == rules::SIDE_BOTH) code[2] = '\0'; // Two-channel axle node: "T1", not "T1-L"
+        if (nodes[i].slot == rules::SLOT_UNASSIGNED) {
+            std::snprintf(code, sizeof(code), "UNMAPPED");
+        } else {
+            rules::formatWheelCode(nodes[i].slot, nodes[i].side == rules::SIDE_RIGHT, code);
+            if (nodes[i].side == rules::SIDE_BOTH) code[2] = '\0'; // Two-channel axle node: "T1", not "T1-L"
+        }
         Serial.printf("  node %s slot=%u (%s)%s %s\n",
                       nid, static_cast<unsigned>(nodes[i].slot), code,
                       nodes[i].pairedNow ? " paired L+R" : "",
@@ -643,11 +647,24 @@ void handleSerialCmd(const char* line) {
     } else if (std::strcmp(line, "ble off") == 0) {
         g_ble.disable();
     } else if (std::strncmp(line, "tractor ", 8) == 0) {
-        g_rules.setAssetIds(line + 8, g_rules.trailerId());
-        saveMappingAndIdsToNvs();
+        const char* id = line + 8;
+        if (!rules::isValidAssetId(id, 15U)) {
+            Serial.println("[S3 Master] ERR tractor ID must be 1..15 chars matching [A-Za-z0-9_.-]");
+        } else {
+            g_rules.setAssetIds(id, g_rules.trailerId());
+            saveMappingAndIdsToNvs();
+        }
     } else if (std::strncmp(line, "trailer ", 8) == 0) {
-        g_rules.setAssetIds(g_rules.tractorId(), line + 8);
-        saveMappingAndIdsToNvs();
+        const char* id = line + 8;
+        if (std::strcmp(id, "none") == 0) {
+            g_rules.setAssetIds(g_rules.tractorId(), "");
+            saveMappingAndIdsToNvs();
+        } else if (!rules::isValidAssetId(id, 15U)) {
+            Serial.println("[S3 Master] ERR trailer ID must be 1..15 chars [A-Za-z0-9_.-] or 'none'");
+        } else {
+            g_rules.setAssetIds(g_rules.tractorId(), id);
+            saveMappingAndIdsToNvs();
+        }
     } else if (std::strcmp(line, "shadow on") == 0 || std::strcmp(line, "shadow off") == 0) {
         g_rules.config().shadowModeEnabled = (std::strcmp(line, "shadow on") == 0);
         saveConfigToNvs();
@@ -711,17 +728,7 @@ void handleSerialCmd(const char* line) {
             Serial.printf("[S3 Master] Node C3_%06X has not been seen on the bus yet (see \"status\")\n",
                           static_cast<unsigned>(nid));
         } else {
-            // A slot holds either one two-channel node, or one LEFT plus one RIGHT module
-            for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
-                if (!tracked[i].used || tracked[i].telemetry.nodeId == nid ||
-                    static_cast<int>(tracked[i].slot) != slot) {
-                    continue;
-                }
-                if (side == rules::SIDE_BOTH || tracked[i].side == rules::SIDE_BOTH || tracked[i].side == side) {
-                    g_rules.assignNodeSlot(tracked[i].telemetry.nodeId, rules::SLOT_UNASSIGNED);
-                }
-            }
-            g_rules.assignNodeSlot(nid, static_cast<rules::WheelSlot>(slot), side);
+            g_rules.mapNodeSlotExclusive(nid, static_cast<rules::WheelSlot>(slot), side);
             saveMappingAndIdsToNvs();
             Serial.printf("[S3 Master] Node C3_%06X mapped to slot %d%s and saved\n",
                           static_cast<unsigned>(nid), slot,
@@ -915,10 +922,26 @@ void loop() {
     while (g_espNowQueue && xQueueReceive(g_espNowQueue, &espRx, 0) == pdTRUE) {
         espnow2::TrailerTelemetryPacket tp{};
         if (espnow2::validateTelemetryPacket(espRx.data, espRx.len, tp)) {
-            g_rules.onTrailerEspNowPacket(tp, nowMs);
             const uint8_t cnt = (tp.nodeCount <= espnow2::kMaxNodesPerBridgePacket)
                                     ? tp.nodeCount
                                     : espnow2::kMaxNodesPerBridgePacket;
+            // Restore saved NVS slot once when a trailer node is first seen after reboot
+            const auto* existingNodes = g_rules.nodes();
+            for (uint8_t i = 0; i < cnt; ++i) {
+                const uint32_t nid = tp.nodes[i].nodeId;
+                if (nid == 0U) continue;
+                bool seen = false;
+                for (uint8_t j = 0; j < kMaxTrackedNodes; ++j) {
+                    if (existingNodes[j].used && existingNodes[j].telemetry.nodeId == nid) {
+                        seen = true;
+                        break;
+                    }
+                }
+                if (!seen) {
+                    restoreNodeSlotFromNvs(nid);
+                }
+            }
+            g_rules.onTrailerEspNowPacket(tp, nowMs);
             for (uint8_t i = 0; i < cnt; ++i) {
                 const uint32_t nid = tp.nodes[i].nodeId;
                 if (nid == 0U) continue;

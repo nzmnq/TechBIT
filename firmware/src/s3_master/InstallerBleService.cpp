@@ -29,26 +29,30 @@ class BleCmdCallbacks : public BLECharacteristicCallbacks {
         if (val.empty() || !g_cbEngine) return;
 
         // Command formats for Web Bluetooth Installer UI:
-        //   MAP:<HEX_NODE_ID>=<SLOT_1_TO_5>   (e.g. MAP:998877=4 -> P2-L/R)
+        //   MAP:[C3_]<HEX_NODE_ID>=<SLOT_1_TO_5>[L|R|B]  (e.g. MAP:998877=1L -> T1-L)
         //   TRACTOR:<PLATE_OR_ID>
-        //   TRAILER:<ID>
+        //   TRAILER:<ID>  (empty clears trailer ID)
         //   LED_TEST
         if (val.rfind("MAP:", 0) == 0) {
-            const char* eq = std::strchr(val.c_str() + 4, '=');
-            if (eq) {
-                uint32_t nid  = static_cast<uint32_t>(std::strtoul(val.c_str() + 4, nullptr, 16));
-                int      slot = std::atoi(eq + 1);
-                if (slot >= 1 && slot <= 5) {
-                    g_cbEngine->assignNodeSlot(nid, static_cast<rules::WheelSlot>(slot));
-                    if (g_cbSavePtr) *g_cbSavePtr = true;
-                }
+            uint32_t nid = 0U;
+            rules::WheelSlot slot = rules::SLOT_UNASSIGNED;
+            rules::WheelSide side = rules::SIDE_BOTH;
+            if (rules::parseBleMapCommand(val.c_str(), nid, slot, side)) {
+                g_cbEngine->mapNodeSlotExclusive(nid, slot, side);
+                if (g_cbSavePtr) *g_cbSavePtr = true;
             }
         } else if (val.rfind("TRACTOR:", 0) == 0) {
-            g_cbEngine->setAssetIds(val.c_str() + 8, g_cbEngine->trailerId());
-            if (g_cbSavePtr) *g_cbSavePtr = true;
+            const char* id = val.c_str() + 8;
+            if (rules::isValidAssetId(id, 15U)) {
+                g_cbEngine->setAssetIds(id, g_cbEngine->trailerId());
+                if (g_cbSavePtr) *g_cbSavePtr = true;
+            }
         } else if (val.rfind("TRAILER:", 0) == 0) {
-            g_cbEngine->setAssetIds(g_cbEngine->tractorId(), val.c_str() + 8);
-            if (g_cbSavePtr) *g_cbSavePtr = true;
+            const char* id = val.c_str() + 8;
+            if (id[0] == '\0' || rules::isValidAssetId(id, 15U)) {
+                g_cbEngine->setAssetIds(g_cbEngine->tractorId(), id);
+                if (g_cbSavePtr) *g_cbSavePtr = true;
+            }
         } else if (val == "LED_TEST") {
             if (g_cbTestPtr) *g_cbTestPtr = true;
         }
@@ -120,30 +124,50 @@ void InstallerBleService::service(uint32_t nowMs) {
 
     if (g_nodesChar && engine_ && (nowMs - lastRefreshMs_ >= 1000U)) {
         lastRefreshMs_ = nowMs;
-        char buf[384];
-        size_t pos = static_cast<size_t>(std::snprintf(
+        char buf[512];
+        const int hdrLen = std::snprintf(
             buf, sizeof(buf), "{\"tractor\":\"%s\",\"trailer\":\"%s\",\"nodes\":[",
-            engine_->tractorId(), engine_->trailerId()));
+            engine_->tractorId(), engine_->trailerId());
+        if (hdrLen <= 0 || static_cast<size_t>(hdrLen) + 3U > sizeof(buf)) {
+            return;
+        }
+        size_t pos = static_cast<size_t>(hdrLen);
 
         bool first = true;
         const auto* nodes = engine_->nodes();
         for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
-            if (!nodes[i].used || pos + 64 >= sizeof(buf)) continue;
+            if (!nodes[i].used) continue;
             char nid[12];
             can2::formatNodeIdString(nodes[i].telemetry.nodeId, nid);
-            pos += static_cast<size_t>(std::snprintf(
-                buf + pos, sizeof(buf) - pos,
-                "%s{\"id\":\"%s\",\"slot\":%u,\"tL\":%.1f,\"tR\":%.1f,\"vL\":%.2f,\"vR\":%.2f}",
+            const char* sideStr = (nodes[i].side == rules::SIDE_LEFT)
+                                      ? "L"
+                                      : ((nodes[i].side == rules::SIDE_RIGHT) ? "R" : "B");
+            char item[128];
+            const int itemLen = std::snprintf(
+                item, sizeof(item),
+                "%s{\"id\":\"%s\",\"slot\":%u,\"side\":\"%s\",\"tL\":%.1f,\"tR\":%.1f,\"vL\":%.2f,\"vR\":%.2f}",
                 first ? "" : ",",
                 nid,
                 static_cast<unsigned>(nodes[i].slot),
+                sideStr,
                 nodes[i].telemetry.tempLeftC,
                 nodes[i].telemetry.tempRightC,
                 nodes[i].telemetry.vibRmsLeft,
-                nodes[i].telemetry.vibRmsRight));
+                nodes[i].telemetry.vibRmsRight);
+            if (itemLen <= 0 || static_cast<size_t>(itemLen) >= sizeof(item)) {
+                continue;
+            }
+            // Reserve 3 bytes for "]}\0" so closing JSON is guaranteed valid and never overflows
+            if (pos + static_cast<size_t>(itemLen) + 3U > sizeof(buf)) {
+                break;
+            }
+            std::memcpy(buf + pos, item, static_cast<size_t>(itemLen));
+            pos += static_cast<size_t>(itemLen);
             first = false;
         }
-        std::snprintf(buf + pos, sizeof(buf) - pos, "]}");
+        buf[pos++] = ']';
+        buf[pos++] = '}';
+        buf[pos]   = '\0';
         g_nodesChar->setValue(buf);
         g_nodesChar->notify();
     }

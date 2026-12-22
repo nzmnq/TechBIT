@@ -119,8 +119,10 @@ bool otaAbortCheck() {
     g_state.fillSnapshot(g_modemSnap);
     xSemaphoreGive(g_stateMutex);
     const cab::CabSnapshot& snap = g_modemSnap;
-    // Abort download immediately if driver wakes/moves, GNSS loses lock while not parked,
-    // an alarm fires, or VBUS drops
+    // Abort download immediately if an alarm fires, VBUS drops, demo mode starts, or any wheel starts rolling.
+    // Note: modemTask holds UART1 exclusively during downloadAndFlashOta(), so pollGnss() cannot run mid-transfer;
+    // canStartOtaNow() already verified parked proof before starting, and live radioTask wheel-motion flags +
+    // VBUS/alarm checks guard the transfer (if a fresh GNSS sample happens to show motion, abort as well).
     if (snap.demoMode || snap.highestSeverity >= rules::SEV_YELLOW ||
         snap.lowVbusWarn || snap.modemOffLowVbus || snap.vbusVolts < 4.70f) {
         return true;
@@ -130,10 +132,11 @@ bool otaAbortCheck() {
             return true;
         }
     }
-    const bool gnssStopped = (snap.gnss.quality >= 1U) &&
-                             (snap.gnss.speedKmhX10 != blelr2::kSpeedUnknown) &&
-                             (snap.gnss.speedKmhX10 < cab::kStoppedSpeedX10);
-    if (!snap.parkedScreenOff && !gnssStopped) {
+    const bool gnssFresh = (snap.gnss.quality >= 1U) &&
+                           (snap.snapshotMs == 0U || cab::gnssIsRecent(snap.snapshotMs, snap.gnss.lastUpdateMs));
+    if (gnssFresh &&
+        snap.gnss.speedKmhX10 != blelr2::kSpeedUnknown &&
+        snap.gnss.speedKmhX10 >= cab::kStoppedSpeedX10) {
         return true;
     }
     return false;
@@ -389,21 +392,35 @@ void handleCliLine(const char* line) {
     } else if (std::strncmp(line, "set tractor ", 12) == 0) {
         const uint32_t id = static_cast<uint32_t>(std::strtoul(line + 12, nullptr, 16)) & 0xFFFFFFU;
         xSemaphoreTake(g_stateMutex, portMAX_DELAY);
-        g_state.setPairedTractor(id, nullptr);
-        g_state.fillSnapshot(g_uiSnap);
+        const bool inDemo = g_state.isDemoMode();
+        if (!inDemo) {
+            g_state.setPairedTractor(id, nullptr);
+            g_state.fillSnapshot(g_uiSnap);
+        }
         xSemaphoreGive(g_stateMutex);
-        savePairingToNvs(g_uiSnap);
-        Serial.printf("[CAB] Tractor -> 0x%06X\n", static_cast<unsigned>(id));
+        if (inDemo) {
+            Serial.println("[CAB] ERR exit demo mode first (demo off) before changing NVS pairing.");
+        } else {
+            savePairingToNvs(g_uiSnap);
+            Serial.printf("[CAB] Tractor -> 0x%06X\n", static_cast<unsigned>(id));
+        }
     } else if (std::strncmp(line, "set trailer ", 12) == 0) {
         const uint32_t id = (std::strcmp(line + 12, "none") == 0)
                                 ? 0U
                                 : (static_cast<uint32_t>(std::strtoul(line + 12, nullptr, 16)) & 0xFFFFFFU);
         xSemaphoreTake(g_stateMutex, portMAX_DELAY);
-        g_state.setPairedTrailer(id, nullptr);
-        g_state.fillSnapshot(g_uiSnap);
+        const bool inDemo = g_state.isDemoMode();
+        if (!inDemo) {
+            g_state.setPairedTrailer(id, nullptr);
+            g_state.fillSnapshot(g_uiSnap);
+        }
         xSemaphoreGive(g_stateMutex);
-        savePairingToNvs(g_uiSnap);
-        Serial.printf("[CAB] Trailer -> 0x%06X\n", static_cast<unsigned>(id));
+        if (inDemo) {
+            Serial.println("[CAB] ERR exit demo mode first (demo off) before changing NVS pairing.");
+        } else {
+            savePairingToNvs(g_uiSnap);
+            Serial.printf("[CAB] Trailer -> 0x%06X\n", static_cast<unsigned>(id));
+        }
     } else if (std::strcmp(line, "cert load") == 0) {
         g_certLoadMode = true;
         g_certLen      = 0U;
@@ -435,10 +452,17 @@ void handleCliLine(const char* line) {
     } else if (std::strcmp(line, "demo off") == 0) {
         xSemaphoreTake(g_stateMutex, portMAX_DELAY);
         g_state.setDemoMode(false);
-        loadNvs();
+        // Re-sync live fleet key status in case `set fleetkey` was run while in demo mode
+        if (g_fleetKeySet) {
+            char fp[5] = {};
+            crypto::keyFingerprint4(g_fleetKey, fp);
+            g_state.setFleetKeyStatus(true, fp);
+        } else {
+            g_state.setFleetKeyStatus(false, nullptr);
+        }
         g_uplinkCfgDirty = true;
         xSemaphoreGive(g_stateMutex);
-        Serial.println("[CAB] Demo mode OFF.");
+        Serial.println("[CAB] Demo mode OFF (saved pairing restored).");
     } else if (std::strcmp(line, "factory") == 0) {
         g_prefs.begin("tb_cab3", false);
         g_prefs.clear();
@@ -503,22 +527,29 @@ void radioTask(void* /*arg*/) {
                 continue;
             }
             xSemaphoreTake(g_stateMutex, portMAX_DELAY);
-            g_state.onModulePacket(hdr, body, raw.rssi, raw.rxMs);
+            if (!g_state.isDemoMode()) {
+                g_state.onModulePacket(hdr, body, raw.rssi, raw.rxMs);
+            }
             xSemaphoreGive(g_stateMutex);
         }
 
         // 2. Broadcast signed & encrypted CabPacketV3 every 5 s or immediately on alarm escalation
         if (!demoMode && hasKey && g_ble.isReady()) {
-            xSemaphoreTake(g_stateMutex, portMAX_DELAY);
-            const bool urgent = g_state.consumeImmediateCabTxRequest();
-            const bool due    = (lastCabTxMs == 0U) || (nowMs - lastCabTxMs >= kCabTxPeriodMs);
+            bool sendNow = false;
+            bool urgent  = false;
             blelr2::CabPayloadV3 payload{};
-            if (urgent || due) {
-                payload = g_state.buildCabPayload(nowMs);
+            xSemaphoreTake(g_stateMutex, portMAX_DELAY);
+            if (!g_state.isDemoMode()) {
+                urgent = g_state.consumeImmediateCabTxRequest();
+                const bool due = (lastCabTxMs == 0U) || (nowMs - lastCabTxMs >= kCabTxPeriodMs);
+                if (urgent || due) {
+                    payload = g_state.buildCabPayload(nowMs);
+                    sendNow = true;
+                }
             }
             xSemaphoreGive(g_stateMutex);
 
-            if (urgent || due) {
+            if (sendNow) {
                 uint8_t wire[blelr2::kCabWireSizeV3];
                 if (g_cabPktBuilder.buildAndSeal(payload, keyCopy, wire)) {
                     g_ble.broadcastRaw(wire, sizeof(wire), urgent ? 5U : 3U);
@@ -595,7 +626,7 @@ void uiTask(void* /*arg*/) {
         xSemaphoreGive(g_stateMutex);
 
         if (settingsDirty) saveSettingsToNvs(settingsCopy);
-        if (pairingDirty)  savePairingToNvs(g_uiSnap);
+        if (pairingDirty && !g_uiSnap.demoMode) savePairingToNvs(g_uiSnap);
         if (selftestReq)   g_io.playSelfTestBeep(nowMs);
 
         if (doRender) {
@@ -659,7 +690,6 @@ void modemTask(void* /*arg*/) {
         // 1. Drain newly produced binary records from CabState (hold mutex briefly; push to LittleFS outside lock)
         // Static task buffers keep modemTask stack usage minimal during HTTPS upload & SHA-256 OTA
         bool allowModem = true;
-        bool demoMode   = false;
         char devId[16]  = {};
         bool applyCfg   = false;
         static cabhw::UplinkConfig cfgCopy{};
@@ -670,7 +700,6 @@ void modemTask(void* /*arg*/) {
         {
             g_state.fillSnapshot(g_modemSnap);
             allowModem = !g_modemSnap.modemOffLowVbus && !g_modemSnap.demoMode;
-            demoMode   = g_modemSnap.demoMode;
             std::snprintf(devId, sizeof(devId), "%s", g_modemSnap.devId);
             if (g_uplinkCfgDirty) {
                 cfgCopy          = g_uplinkCfg;
@@ -708,7 +737,7 @@ void modemTask(void* /*arg*/) {
         const cab::GnssTelemetry gnss = g_modem.latestGnss();
 
         xSemaphoreTake(g_stateMutex, portMAX_DELAY);
-        if (!demoMode) {
+        if (!g_state.isDemoMode()) {
             g_state.onGnssUpdate(gnss, nowMs);
             g_state.onModemStatus(mstat);
         }
