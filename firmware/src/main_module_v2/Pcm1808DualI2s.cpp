@@ -131,8 +131,11 @@ bool Pcm1808DualI2s::captureFourWheelFrame(float outMv[4][dsp::kDspFftSize], boo
     }
 
     // Flush stale DMA buffers before starting synchronized window
-    i2s_zero_dma_buffer(I2S_NUM_0);
-    i2s_zero_dma_buffer(I2S_NUM_1);
+    // i2s_zero_dma_buffer() only wipes the buffers: those already queued would still be read, as zeros.
+    static int32_t stale[256 * 2];
+    size_t dropped = 0;
+    while (i2s_read(I2S_NUM_0, stale, sizeof(stale), &dropped, 0) == ESP_OK && dropped == sizeof(stale)) {}
+    while (i2s_read(I2S_NUM_1, stale, sizeof(stale), &dropped, 0) == ESP_OK && dropped == sizeof(stale)) {}
 
     // Read in small 96-frame chunks (96 * 2 * 4 = 768 bytes) so zero heap allocation is needed
     static constexpr size_t kChunkFrames = 96; // Divides 768 evenly (8 chunks = 768 frames = 256 decimated pts)
