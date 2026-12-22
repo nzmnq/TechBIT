@@ -644,6 +644,19 @@ void CabState::refreshHeldAlarm(const UnitTelemetryState& u, bool isTrailer, Hel
             if (!w.tempOpen) {
                 held.wheelTempC[k]     = w.tempC;
                 held.wheelDeltaC[k]    = w.deltaValid ? std::fabs(w.deltaAxleC) : 0.0f;
+                if (u.reasonCode == blelr2::REASON_AXLE_TEMP_HIGH) {
+                    // Both wheels of the axle are hot, so left-vs-right would show "+1". Compare with the other axles.
+                    float sum = 0.0f;
+                    int   cnt = 0;
+                    for (int o = 0; o < kMaxWheelsPerUnit; ++o) {
+                        const WheelUiInfo& other = wheels_[base + o];
+                        if (o / 2 == k / 2 || !other.exists || !other.hasSensor || other.tempOpen ||
+                            other.visual == WHL_NO_DATA) continue;
+                        sum += other.tempC;
+                        ++cnt;
+                    }
+                    if (cnt > 0) held.wheelDeltaC[k] = std::fabs(w.tempC - sum / static_cast<float>(cnt));
+                }
                 held.wheelTempValid[k] = true;
             }
         }
@@ -1079,7 +1092,10 @@ void CabState::onKnobPress(uint32_t nowMs) {
                 (((activeRedWheelIdx_ >= kMaxWheelsPerUnit) ? trailer_.link : tractor_.link) == MOD_LINK_LOST);
             if (!redAcked_ || curUnitLost) {
                 if (activeRedWheelIdx_ >= 0 && activeRedWheelIdx_ < kMaxTotalWheels) {
-                    const uint16_t bit = static_cast<uint16_t>(1U << activeRedWheelIdx_);
+                    uint16_t bit = static_cast<uint16_t>(1U << activeRedWheelIdx_);
+                    if (alarmReasonCode_ == blelr2::REASON_AXLE_TEMP_HIGH) {
+                        bit |= static_cast<uint16_t>(1U << (activeRedWheelIdx_ ^ 1)); // One alarm about both wheels
+                    }
                     ackedRedMask_ |= bit;
                     if (curUnitLost) {
                         dismissedLostRedMask_ |= bit;

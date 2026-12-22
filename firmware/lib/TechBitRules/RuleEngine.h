@@ -97,6 +97,27 @@ struct TrackedAxleNode {
     bool              rightIsHotSide;
     char              lastReason[32];
     uint32_t          activityWindowMs; // Time accumulated in the current activity window
+
+    // An alarm goes out only after a stretch of calm, never the second its condition drops
+    uint32_t          redCalmMs;
+    uint32_t          yellowCalmMs;
+    bool              vibAlarmLatched;     // Latched from vibration -> calm is only evidence while the wheel rolls
+    bool              thermalOddLatched;   // Latched because this wheel or axle is hotter than the others (not even heat)
+    bool              thermalAxleLatched;  // Latched from axle-vs-axle only
+    bool              mayAcknowledge;      // Readings are calm again: only the clear-out time keeps the alarm up
+    uint32_t          evenHotMs;           // How long every wheel has been evenly above tempCritC
+};
+
+// What a wheel has learned about its own healthy vibration, in the form that survives a power cut.
+struct SavedWheelNorm {
+    float    meanRms;
+    float    m2Rms;
+    float    idleFloor;
+    uint32_t samples;
+};
+
+struct SavedAxleNorm {
+    SavedWheelNorm wheel[2]; // left, right
 };
 
 struct BurstTriggerEvent {
@@ -140,8 +161,17 @@ public:
     void onNodeHeartbeat(const can2::NodeHeartbeat& hb, bool fromTrailer, uint32_t nowMs);
     void onTrailerEspNowPacket(const espnow2::TrailerTelemetryPacket& pkt, uint32_t nowMs);
 
+    // Road speed from the cab. While it is known, "rolling" comes from it and not from vibration.
+    void setVehicleSpeed(bool known, float kmh);
+
+    // Learned norm of a two-channel node, to be kept in NVS. Export fails until something is learned;
+    // import rejects values that cannot be a real norm and leaves the node learning from scratch.
+    bool exportNorm(uint32_t nodeId, SavedAxleNorm& out) const;
+    bool importNorm(uint32_t nodeId, const SavedAxleNorm& in);
+
     BurstTriggerEvent update(uint32_t nowMs);
-    // Clears latched alarms that are only being held because a node went offline or a thermocouple opened.
+    // Clears latched alarms that nothing confirms any more: the node went offline, the thermocouple
+    // opened, or the readings are calm again and the alarm is only waiting out its calm time.
     bool acknowledgeHeldAlarms();
 
     const CabinIndicatorState& indicator() const { return indicator_; }
@@ -152,7 +182,7 @@ private:
     int  findOrCreateNode(uint32_t nodeId);
     int  findAxlePartner(int leftIdx) const;
     can2::AxleTelemetry axleView(int primaryIdx, int partnerIdx) const;
-    void updateWheelBaseline(WheelBaseline& b, float rms, bool allowLearn);
+    void updateWheelBaseline(WheelBaseline& b, float rms, bool allowLearn, bool bothWheelsRose);
     void updateWheelActivity(WheelBaseline& b, float rms) const;
 
     RuleConfig          cfg_;
@@ -162,6 +192,8 @@ private:
     CabinIndicatorState indicator_;
     uint32_t            lastUpdateMs_;
     uint32_t            nextRedOrder_;
+    bool                speedKnown_;
+    float               speedKmh_;
 };
 
 // Parses Web Bluetooth installer command:

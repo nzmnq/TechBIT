@@ -24,7 +24,10 @@ SCENARIOS = {  # name: (seconds, script)
     "same_b": (150, RUN),
     "brake_caliper": (1300, RUN + "60 wheel 5 stuck 0.5\n60 wheel 5 pos 0.05\n60 wheel 4 pos 0.05\n"),
     "brake_beam": (1300, RUN + "60 wheel 5 stuck 0.5\n60 wheel 5 pos 0.95\n60 wheel 4 pos 0.95\n"),
+    "axle_drag": (800, RUN + "60 wheel 4 stuck 0.5\n60 wheel 4 pos 0.05\n60 wheel 5 stuck 0.5\n60 wheel 5 pos 0.05\n"),
+    "descent": (1300, RUN + "0 param retarder_kw 0\n60 road descent\n61 road descent\n62 road descent\n"),
     "open_wire": (420, RUN + "200 wheel 5 tccut 1\n"),
+    "norm_kept": (660, RUN + "600 bat cut 1\n610 bat cut 0\n"),
     "lte_gap": (900, RUN + "90 lte off\n480 lte on\n"),
     "ble_cut": (420, RUN + "120 ble cut 1\n240 ble cut 0\n"),
     "ble_jam": (420, RUN + "120 ble jam 55\n240 ble jam 0\n"),
@@ -113,6 +116,26 @@ class Faults(unittest.TestCase):
         self.assertIsNotNone(near)
         self.assertTrue(far is None or far > near + 60, (near, far))
         self.assertEqual(OUT["brake_caliper"].at(near + 10)["cab"]["wheel"], "P1-R")
+
+    def test_long_descent_is_not_a_fault(self):
+        o = OUT["descent"]
+        self.assertGreater(max(w[1] for h in o.hist for w in h["w"]), 100)  # brakes only, no retarder
+        self.assertIsNone(o.sev(2))
+
+    def test_dragging_axle_is_compared_with_the_other_one(self):
+        o = OUT["axle_drag"]
+        self.assertIsNotNone(o.sev(2))
+        axle = next(a for a in o.hist[-1]["tl"]["axles"] if a["slot"] == 3)
+        self.assertEqual(axle["reason"], "AXLE_TEMP_HIGH")
+        self.assertEqual(o.hist[-1]["cab"]["trailer"]["link"], 1)
+
+    def test_wheel_norm_survives_a_power_cut(self):
+        def learned(t):
+            s = next(s for s in reversed(OUT["norm_kept"].states) if s["t"] <= t)
+            return [w["n"] for a in s["dev"]["trailer1"]["fw"]["axles"] for w in a["w"]]
+        before, after = learned(600), learned(660)
+        self.assertGreater(min(before), 300)
+        self.assertTrue(all(b - a < 70 for b, a in zip(before, after)), (before, after))
 
     def test_open_thermocouple_is_not_an_alarm(self):
         o = OUT["open_wire"]

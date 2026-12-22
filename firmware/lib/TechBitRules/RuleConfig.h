@@ -23,6 +23,10 @@ struct RuleConfig {
     float    tempCritC           = kDefaultTempCritC;
     float    axleTempDeltaWarnC  = kDefaultAxleTempDeltaWarnC;  // 15..20°C L vs R
     float    axleTempDeltaCritC  = kDefaultAxleTempDeltaCritC;
+    float    crossAxleDeltaWarnC = kDefaultCrossAxleDeltaWarnC; // Whole axle vs the other axles of the same vehicle
+    float    crossAxleDeltaCritC = kDefaultCrossAxleDeltaCritC;
+    float    evenHeatWarnC       = kDefaultEvenHeatWarnC;       // All wheels evenly hot (long descent)
+    float    evenHeatCritC       = kDefaultEvenHeatCritC;
     float    vibWarnRmsMmS       = kDefaultVibWarnRmsMmS;
     float    vibCritRmsMmS       = kDefaultVibCritRmsMmS;
     float    vibDeltaRatioWarn   = kDefaultVibDeltaRatioWarn;
@@ -153,6 +157,22 @@ inline bool applyJsonConfigUpdate(const char* json, RuleConfig& cfg) {
     }
     if (detail::extractFloatField(json, "\"axle_temp_delta_crit_c\"", fVal) && fVal >= 15.0f && fVal <= 80.0f) {
         cfg.axleTempDeltaCritC = fVal;
+        changed = true;
+    }
+    if (detail::extractFloatField(json, "\"cross_axle_delta_warn_c\"", fVal) && fVal >= 10.0f && fVal <= 80.0f) {
+        cfg.crossAxleDeltaWarnC = fVal;
+        changed = true;
+    }
+    if (detail::extractFloatField(json, "\"cross_axle_delta_crit_c\"", fVal) && fVal >= 20.0f && fVal <= 120.0f) {
+        cfg.crossAxleDeltaCritC = fVal;
+        changed = true;
+    }
+    if (detail::extractFloatField(json, "\"even_heat_warn_c\"", fVal) && fVal >= 80.0f && fVal <= 180.0f) {
+        cfg.evenHeatWarnC = fVal;
+        changed = true;
+    }
+    if (detail::extractFloatField(json, "\"even_heat_crit_c\"", fVal) && fVal >= 90.0f && fVal <= 220.0f) {
+        cfg.evenHeatCritC = fVal;
         changed = true;
     }
     if (detail::extractFloatField(json, "\"vib_warn_rms\"", fVal) && fVal >= 0.5f && fVal <= 20.0f) {

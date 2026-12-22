@@ -24,6 +24,7 @@ const RIGHT = [104, -86]; // from a left wheel to the right one of the same axle
 export const REASON = {
   TEMP_DELTA_HIGH: 'колесо гарячіше за сусіднє', TEMP_CRITICAL_BRAKE: 'колесо перегріте', ML_BEARING_IMPULSE: 'удари, схожі на підшипник',
   BASELINE_ZSCORE_DRIFT: 'вібрація не така, як завжди', VIB_SPIKE: 'сильна вібрація', SENSOR_WEAK_SIGNAL: 'датчик стуку мовчить',
+  AXLE_TEMP_HIGH: 'уся вісь гарячіша за іншу', ALL_WHEELS_HOT: 'усі колеса гарячі',
   POTHOLE_GUARD: 'яма, не рахується', COBBLESTONE_FILTERED: 'бруківка, не рахується', NORMAL: 'усе гаразд',
 };
 
