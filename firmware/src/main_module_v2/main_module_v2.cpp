@@ -759,14 +759,20 @@ void handleCli(const char* line) {
         assignModuleAxleSlots();
         saveConfigToNvs();
         forgetNorm();
-        Serial.println("[M2] Role -> TRACTOR (axles 2: 1,2)");
+        Serial.printf("[M2] Role -> TRACTOR (axles %u: %u,%u)\n",
+                      static_cast<unsigned>(g_axleTotalCount),
+                      static_cast<unsigned>(g_axle1Num),
+                      static_cast<unsigned>(g_axle2Num));
     } else if (std::strcmp(line, "role trailer") == 0) {
         g_role = blelr2::ROLE_TRAILER;
         applyDefaultAxlesForRole(g_role);
         assignModuleAxleSlots();
         saveConfigToNvs();
         forgetNorm();
-        Serial.println("[M2] Role -> TRAILER (axles 3: 1,3)");
+        Serial.printf("[M2] Role -> TRAILER (axles %u: %u,%u)\n",
+                      static_cast<unsigned>(g_axleTotalCount),
+                      static_cast<unsigned>(g_axle1Num),
+                      static_cast<unsigned>(g_axle2Num));
     } else if (std::strncmp(line, "asset ", 6) == 0) {
         const char* id = line + 6;
         if (!rules::isValidAssetId(id, 7U)) {
