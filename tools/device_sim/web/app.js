@@ -172,7 +172,8 @@ function fly(now) {
     else {
       f.n.setAttribute('transform', `translate(${x} ${y})`);
       f.n.setAttribute('opacity', k > end ? 1 : 0);
-      if (k > end && f.ours) { lostAt = now; lostText.setAttribute('x', x + 14); lostText.setAttribute('y', y + 5); }
+      if (k > end && f.ours) { lostAt = now; const left = x > $('rig').clientWidth - 170; // no room on the right
+        lostText.setAttribute('text-anchor', left ? 'end' : 'start'); lostText.setAttribute('x', x + (left ? -14 : 14)); lostText.setAttribute('y', y + 5); }
     }
   }
   lostText.setAttribute('opacity', now - lostAt < 900 && lostAt ? 1 : 0);
