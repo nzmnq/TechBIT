@@ -1366,6 +1366,41 @@ void test_cab_queue_codec_binary_json_and_corrupt_rejection(void) {
     TEST_ASSERT_FALSE(cab::parseIngestAckContainsId("{\"ack\":[\"17-4210\"],\"cfg\":3}", "17-4211"));
 }
 
+// Regression: five full records did not fit the 2048-byte buffer, so state uploads stopped for good after an LTE gap
+void test_cab_full_upload_batch_fits_the_json_buffer(void) {
+    cab::IngestRecordBin recs[cab::kIngestBatchMaxRecords]{};
+    for (size_t i = 0; i < cab::kIngestBatchMaxRecords; ++i) {
+        cab::IngestRecordBin& r = recs[i];
+        r.type        = cab::REC_STATE;
+        r.bootCount   = 99999U;
+        r.recSeq      = 9999990U + static_cast<uint32_t>(i);
+        r.utcSec      = 1797585240UL;
+        r.latE6       = -49839700;
+        r.lonE6       = -124029700;
+        r.speedKmhX10 = 1200U;
+        r.vbusMv      = 12040U;
+        r.alarmId     = 65535U;
+        r.reasonCode  = blelr2::REASON_COBBLESTONE_FILTERED;
+        std::memcpy(r.tractorAsset, "TR_00001", 8);
+        std::memcpy(r.trailerAsset, "TL_00001", 8);
+        std::memcpy(r.alarmWheelCode, "P3-R", 4);
+        for (uint8_t w = 0; w < 8U; ++w) {
+            r.wheels[w].slotMeta  = cab::packSlotMeta(w >= 4U, static_cast<uint8_t>(1U + (w % 4U) / 2U), (w & 1U) != 0U);
+            r.wheels[w].tempDeciC = 6500;
+            r.wheels[w].vibLevel  = 2U;
+            r.wheels[w].sev       = 3U;
+            r.wheels[w].flags     = blelr2::WHL_FLAG_TEMP_OPEN;
+        }
+        cab::finalizeIngestRecord(r);
+    }
+    static char json[cab::kIngestBatchJsonCap];
+    const size_t n = cab::formatIngestBatchJson("CAB_A1B2C3D4E5F", "3.10.10-beta.10", recs,
+                                                cab::kIngestBatchMaxRecords, json, sizeof(json));
+    TEST_ASSERT_GREATER_THAN_UINT(2048U, n);
+    TEST_ASSERT_NOT_NULL(std::strstr(json, "\"id\":\"99999-9999994\""));
+    TEST_ASSERT_EQUAL_STRING("]}]}", json + n - 4U);
+}
+
 // Regression: the modem task stamps GNSS a few ms after the BLE/UI task took its own nowMs, so the age is negative
 void test_cab_gnss_stamped_slightly_later_than_now_is_fresh(void) {
     cab::CabState st;
@@ -1977,6 +2012,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_cab_packet_builder_monotonic_nonce_across_reboot);
     RUN_TEST(test_cab_sun_clock_lviv_and_kyiv_solstices_and_equinoxes);
     RUN_TEST(test_cab_queue_codec_binary_json_and_corrupt_rejection);
+    RUN_TEST(test_cab_full_upload_batch_fits_the_json_buffer);
     RUN_TEST(test_cab_gnss_stamped_slightly_later_than_now_is_fresh);
     RUN_TEST(test_cab_knob_wheel_traversal_skips_unsensed_middle_axle);
     RUN_TEST(test_v1_vibration_only_mode_ignores_temperature_and_detects_bearing_fault);

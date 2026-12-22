@@ -46,7 +46,7 @@ namespace {
 static constexpr const char* kCabFwVersion    = "3.1.0";
 static constexpr uint32_t    kCabTxPeriodMs   = 5000U;  // Spec 5.3: CAB packet every 5 s
 static constexpr uint32_t    kWdtTimeoutSec   = 15U;
-static constexpr size_t      kBatchSizeState  = 5U;     // Spec 9.1: batch up to 5 state records
+static constexpr size_t      kBatchSizeState  = cab::kIngestBatchMaxRecords; // Spec 9.1: batch up to 5 state records
 static constexpr uint8_t     kOtaMaxRetries   = 3U;
 
 // Shared state protected by single mutex (spec Section 4)
@@ -611,7 +611,7 @@ void uiTask(void* /*arg*/) {
 // ============================================================================
 void modemTask(void* /*arg*/) {
     esp_task_wdt_add(nullptr);
-    static char jsonBuf[2048];
+    static char jsonBuf[cab::kIngestBatchJsonCap];
     static char respBuf[640]; // Sized to hold full `"ack":[...],"cfg":...,"fw":{ver,url,sha256,size}`
     uint32_t lastUploadTryMs = 0U;
 
