@@ -1,0 +1,39 @@
+Швидкість GNSS інколи вважається застарілою, хоча вона щойно прийшла.
+
+Час GNSS пише задача модема, а вік рахують задачі екрана й радіо зі своїм nowMs, узятим трохи раніше.
+Беззнакова різниця стає майже 2^32, і кабіна надсилає модулям «швидкість невідома», а в запис тривоги
+ставить 15 км/год.
+
+--- a/firmware/lib/TechBitCabLogic/CabState.cpp
++++ b/firmware/lib/TechBitCabLogic/CabState.cpp
+@@ -351,7 +351,7 @@
+ uint16_t CabState::computeEffectiveSpeedX10(uint32_t nowMs) const {
+     const bool gnssFresh = (gnss_.quality >= 1U) &&
+                            (gnss_.speedKmhX10 != blelr2::kSpeedUnknown) &&
+-                           (nowMs - gnss_.lastUpdateMs <= 10000U);
++                           (static_cast<int32_t>(nowMs - gnss_.lastUpdateMs) <= 10000);
+     if (gnssFresh) {
+         return gnss_.speedKmhX10;
+     }
+@@ -646,7 +646,7 @@
+ void CabState::evaluateParkingAndBacklight(uint32_t nowMs) {
+     const uint16_t speedX10 = computeEffectiveSpeedX10(nowMs);
+     const bool gnssFresh = (gnss_.quality >= 1U) && (gnss_.speedKmhX10 != blelr2::kSpeedUnknown) &&
+-                           (nowMs - gnss_.lastUpdateMs <= 10000U);
++                           (static_cast<int32_t>(nowMs - gnss_.lastUpdateMs) <= 10000);
+ 
+     // Spec 6.4: Speed > 5 km/h wakes screen
+     if (speedX10 > kWakeSpeedX10) {
+@@ -1146,9 +1146,10 @@
+ 
+ blelr2::CabPayloadV3 CabState::buildCabPayload(uint32_t nowMs) const {
+     blelr2::CabPayloadV3 p{};
+-    const bool gnssFresh = (gnss_.quality >= 1U) && (nowMs - gnss_.lastUpdateMs <= 10000U);
++    const bool gnssFresh = (gnss_.quality >= 1U) && (static_cast<int32_t>(nowMs - gnss_.lastUpdateMs) <= 10000);
+     if (gnssFresh && gnss_.utcSec >= 1700000000UL) {
+-        const uint32_t elapsedMs = nowMs - gnss_.lastUpdateMs;
++        const int32_t ageMs = static_cast<int32_t>(nowMs - gnss_.lastUpdateMs);
++        const uint32_t elapsedMs = ageMs > 0 ? static_cast<uint32_t>(ageMs) : 0U;
+         p.utcSec      = gnss_.utcSec + (elapsedMs / 1000U);
+         p.utcMs       = static_cast<uint16_t>((gnss_.utcMs + (elapsedMs % 1000U)) % 1000U);
+         p.gnssQuality = gnss_.quality;
