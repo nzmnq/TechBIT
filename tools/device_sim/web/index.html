@@ -4,13 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>WheelGuard: пісочниця</title>
-<link rel="icon" href="data:,">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main class="stage">
   <header class="top">
-    <strong>WheelGuard</strong>
+    <!-- The wordmark of the main site (website/src/components/Wordmark.tsx): the two "e" are wheels on one axle, the second one is hot -->
+    <span class="logo" role="img" aria-label="WheelGuard"><span aria-hidden="true">wh<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="none" stroke="currentColor" stroke-width="20"/><path d="M10 40h80v20H10z" fill="currentColor"/></svg><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="none" stroke="currentColor" stroke-width="20"/><path d="M10 40h80v20H10z" fill="currentColor"/></svg>lguard</span></span>
     <nav>
       <button data-view="road" class="on">Дорога</button>
       <button data-view="path">Шлях сигналу</button>
@@ -42,7 +43,7 @@
 
   <section class="view path" id="v-path" hidden>
     <div class="hd"><h1 id="pname"></h1><div class="lr" role="group" aria-label="Бік"><button data-side="0">Ліве</button><button data-side="1">Праве</button></div>
-      <select id="paxle" aria-label="Вісь"><option value="0">Тягач, вісь 1</option><option value="2">Тягач, вісь 2</option><option value="4">Причіп, вісь 1</option><option value="8">Причіп, вісь 3</option></select></div>
+      <select id="paxle" aria-label="Вісь"><option value="0">Тягач, вісь 1</option><option value="2">Тягач, вісь 2</option><option value="6">Причіп, вісь 2</option><option value="8">Причіп, вісь 3</option></select></div>
     <ol class="chain" id="chain"></ol>
     <div class="detail" id="detail"></div>
   </section>

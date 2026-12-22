@@ -72,7 +72,7 @@ DEMO_TRUCKS: List[Dict[str, Any]] = [
     },
 ]
 
-WHEEL_CODES = ("T1-L", "T1-R", "T2-L", "T2-R", "P1-L", "P1-R", "P3-L", "P3-R")
+WHEEL_CODES = ("T1-L", "T1-R", "T2-L", "T2-R", "P2-L", "P2-R", "P3-L", "P3-R")
 
 _seq_lock = threading.Lock()
 _seq_counter = (int(time.time()) % 90000) + 1000
@@ -117,7 +117,7 @@ def build_seed_batches() -> List[Tuple[str, str, Dict[str, Any]]]:
             reason = "NORMAL"
             alarm_id = 0
 
-            # TR_002 gradually builds bearing friction on P1-R in the last 3 points -> realistic YELLOW
+            # TR_002 gradually builds bearing friction on P2-R in the last 3 points -> realistic YELLOW
             if truck["dev"] == "CAB_D4E5F6" and step >= 9:
                 boost = (step - 8) * 10.5  # 52.5 -> 63.0 -> 73.5 C
                 temps[5] = round(base[5] + boost, 1)
@@ -125,7 +125,7 @@ def build_seed_batches() -> List[Tuple[str, str, Dict[str, Any]]]:
                 if step == 11:
                     sevs[5] = 2
                     rec_type = "alarm"
-                    wheel = "P1-R"
+                    wheel = "P2-R"
                     reason = "TEMP_DELTA_HIGH"
                     alarm_id = 41
 

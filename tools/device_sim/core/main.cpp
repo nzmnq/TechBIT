@@ -124,7 +124,7 @@ public:
         tractor = std::make_unique<MainModuleBoard>(sched, radio, truck, battery, "tractor", mod, kTractorId, seed + 2, std::array<int, 4>{0, 1, 2, 3});
         for (int k = 0; k < 2; ++k) {
             trailer[k] = std::make_unique<MainModuleBoard>(sched, radio, truck, battery, k ? "trailer2" : "trailer1", mod, kTrailerId[k],
-                                                           seed + 3 + static_cast<uint64_t>(k), std::array<int, 4>{4, 5, 8, 9});
+                                                           seed + 3 + static_cast<uint64_t>(k), std::array<int, 4>{6, 7, 8, 9});
             trailer[k]->source = [this, k]() -> const Truck& { return hitched == k ? truck : *holder[k]; };
         }
         cov.rsrpDbm = [this] { return rsrp(); };
@@ -184,7 +184,7 @@ public:
     float jamDb = 0;
     float wallLossDb = 10;
     int port = 0;
-    int watchWheel = 5;
+    int watchWheel = 7;
     bool roadChanged = true;
 
 private:
@@ -200,7 +200,7 @@ private:
             m[i]->type("human");
             m[i]->type(i ? "role trailer" : "role tractor");
             m[i]->type(std::string("asset ") + names[i]);
-            m[i]->type(i ? "set axles 3 1 3" : "set axles 2 1 2");
+            m[i]->type(i ? "set axles 3 2 3" : "set axles 2 1 2");
             m[i]->type("vehicle truck");
             m[i]->type(std::string("set fleetkey ") + kFleetKey);
         }

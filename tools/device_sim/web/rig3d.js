@@ -134,7 +134,7 @@ export async function createRig(canvas, {onPick, onHover, onTurn, onDraw}) {
   });
 
   const cam = {...HOME}, goal = {...HOME}, vel = {az: 0}, st = {sel: -1, hover: -1, alarm: -1, alarmCol: null, heat: [], shake: [], speed: 0, trailer: 1, lift: []};
-  let W = 0, H = 0, view = null, eye = null, key = null, trailer = 1, dirty = true, dragging = false, last = performance.now(), centre = [.5, .5], fill = .9, pxm = 60, target = MID.slice(), visible = true;
+  let W = 0, H = 0, view = null, eye = null, key = null, trailer = 1, dirty = true, dragging = false, last = performance.now(), centre = [.5, .5], place = null, fill = .9, pxm = 60, target = MID.slice(), visible = true;
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
   function resize() {
@@ -155,6 +155,7 @@ export async function createRig(canvas, {onPick, onHover, onTurn, onDraw}) {
       const d = goal[p] - cam[p];
       if (Math.abs(d) > 1e-4) { cam[p] += dragging && p !== 'zoom' ? d : d * k; moving = true; } else cam[p] = goal[p];
     }
+    if (place) for (let i = 0; i < 2; i++) { const d = place[i] - centre[i]; if (Math.abs(d) > 2e-4) { centre[i] += d * k; moving = true; } }
     // Zooming in moves towards the chosen wheel
     const w = wheels[st.sel], z = w ? clamp((cam.zoom - 1) / .8, 0, 1) : 0, want = w ? [mix(MID[0], w.x, z), mix(0, w.y * .6, z), mix(MID[2], .7, z)] : MID;
     for (let i = 0; i < 3; i++) { const d = want[i] - target[i]; if (Math.abs(d) > .002) { target[i] += d * k; moving = true; } }
@@ -338,7 +339,7 @@ export async function createRig(canvas, {onPick, onHover, onTurn, onDraw}) {
       Object.assign(st, v); dirty = true;
       if (performance.now() - last > 250) step(performance.now());
     },
-    frame(c, k) { centre = c; fill = k; dirty = true; },
+    frame(c, k) { if (!place || k !== fill) centre = [...c]; place = c; fill = k; dirty = true; }, // slides there, except on a new layout
     show(v) { visible = v; dirty = true; },
     home,
     look(i, atOnce) { // turn so that the wheel is on the near side; leave the view alone if it already is

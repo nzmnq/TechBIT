@@ -66,11 +66,11 @@ cd tools/device_sim && python3 build.py && python3 tests/test_sim.py
 Без сторінки, зі сценарієм (секунда й команда в рядку):
 
 ```bash
-printf '0 drive on\n60 wheel 5 stuck 0.5\n' > trip.txt
+printf '0 drive on\n60 wheel 7 stuck 0.5\n' > trip.txt
 build/device_sim --build build --script trip.txt --until 1200 > trip.bin
 ```
 
 Команди перелічені у `World::command` в [`core/main.cpp`](core/main.cpp). Колеса рахуються з нуля зліва
-направо: 0–3 тягач, 4–9 причіп. На середній осі причепа (6, 7) датчиків немає.
+направо: 0–3 тягач, 4–9 причіп. Перша вісь причепа (4, 5) — лінивець, датчиків на ній немає.
 
 Ключі й адреси в симуляторі тестові. У справжню мережу він не ходить.

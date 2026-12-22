@@ -21,11 +21,11 @@ SCENARIOS = {  # name: (seconds, script)
     "normal": (1500, RUN),
     "same_a": (150, RUN),
     "same_b": (150, RUN),
-    "brake_caliper": (1300, RUN + "60 wheel 5 stuck 0.5\n60 wheel 5 pos 0.05\n60 wheel 4 pos 0.05\n"),
-    "brake_beam": (1300, RUN + "60 wheel 5 stuck 0.5\n60 wheel 5 pos 0.95\n60 wheel 4 pos 0.95\n"),
-    "axle_drag": (800, RUN + "60 wheel 4 stuck 0.5\n60 wheel 4 pos 0.05\n60 wheel 5 stuck 0.5\n60 wheel 5 pos 0.05\n"),
+    "brake_caliper": (1300, RUN + "60 wheel 7 stuck 0.5\n60 wheel 7 pos 0.05\n60 wheel 6 pos 0.05\n"),
+    "brake_beam": (1300, RUN + "60 wheel 7 stuck 0.5\n60 wheel 7 pos 0.95\n60 wheel 6 pos 0.95\n"),
+    "axle_drag": (800, RUN + "60 wheel 6 stuck 0.5\n60 wheel 6 pos 0.05\n60 wheel 7 stuck 0.5\n60 wheel 7 pos 0.05\n"),
     "descent": (1300, RUN + "0 param retarder_kw 0\n60 road descent\n61 road descent\n62 road descent\n"),
-    "open_wire": (420, RUN + "200 wheel 5 tccut 1\n"),
+    "open_wire": (420, RUN + "200 wheel 7 tccut 1\n"),
     "norm_kept": (660, RUN + "600 bat cut 1\n610 bat cut 0\n"),
     "lte_gap": (900, RUN + "90 lte off\n480 lte on\n"),
     "ble_cut": (420, RUN + "120 ble cut 1\n240 ble cut 0\n"),
@@ -90,7 +90,7 @@ class Normal(unittest.TestCase):
 
     def test_sensor_follows_the_metal(self):
         h = OUT["normal"].hist[-1]
-        for axles, base in ((h["tr"]["axles"], {1: 0, 2: 2}), (h["tl"]["axles"], {3: 4, 5: 8})):
+        for axles, base in ((h["tr"]["axles"], {1: 0, 2: 2}), (h["tl"]["axles"], {4: 6, 5: 8})):
             for ax in axles:
                 for side in (0, 1):
                     seat = h["w"][base[ax["slot"]] + side][1]
@@ -118,7 +118,7 @@ class Faults(unittest.TestCase):
         near, far = OUT["brake_caliper"].sev(2), OUT["brake_beam"].sev(2)
         self.assertIsNotNone(near)
         self.assertTrue(far is None or far > near + 60, (near, far))
-        self.assertEqual(OUT["brake_caliper"].at(near + 10)["cab"]["wheel"], "P1-R")
+        self.assertEqual(OUT["brake_caliper"].at(near + 10)["cab"]["wheel"], "P2-R")
 
     def test_long_descent_is_not_a_fault(self):
         o = OUT["descent"]
@@ -128,7 +128,7 @@ class Faults(unittest.TestCase):
     def test_dragging_axle_is_compared_with_the_other_one(self):
         o = OUT["axle_drag"]
         self.assertIsNotNone(o.sev(2))
-        axle = next(a for a in o.hist[-1]["tl"]["axles"] if a["slot"] == 3)
+        axle = next(a for a in o.hist[-1]["tl"]["axles"] if a["slot"] == 4)
         self.assertEqual(axle["reason"], "AXLE_TEMP_HIGH")
         self.assertEqual(o.hist[-1]["cab"]["trailer"]["link"], 1)
 
@@ -143,7 +143,7 @@ class Faults(unittest.TestCase):
     def test_open_thermocouple_is_not_an_alarm(self):
         o = OUT["open_wire"]
         self.assertIsNone(o.sev(2))
-        axle = next(a for a in o.hist[-1]["tl"]["axles"] if a["slot"] == 3)
+        axle = next(a for a in o.hist[-1]["tl"]["axles"] if a["slot"] == 4)
         self.assertEqual(axle["flags"] & 0x30, 0x20)  # FLAG_RIGHT_OPEN, not FLAG_LEFT_OPEN
 
     def test_queue_survives_an_lte_gap(self):

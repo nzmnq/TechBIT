@@ -26,8 +26,8 @@ export async function cmd(...lines) {
 export const AXLES = {
   0: {name: 'Тягач, вісь 1', code: 'T1', slot: 1},
   2: {name: 'Тягач, вісь 2', code: 'T2', slot: 2},
-  4: {name: 'Причіп, вісь 1', code: 'P1', slot: 3},
-  6: {name: 'Причіп, вісь 2', code: 'P2', slot: null},
+  4: {name: 'Причіп, вісь 1', code: 'P1', slot: null},
+  6: {name: 'Причіп, вісь 2', code: 'P2', slot: 4},
   8: {name: 'Причіп, вісь 3', code: 'P3', slot: 5},
 };
 export const REASON = {
@@ -37,7 +37,7 @@ export const REASON = {
   POTHOLE_GUARD: 'яма, не рахується', COBBLESTONE_FILTERED: 'бруківка, не рахується', NORMAL: 'усе гаразд',
 };
 
-export const app = {s: null, sel: 5, hist: [], events: [], road: null, view: 'road', prefs: {}};
+export const app = {s: null, sel: 7, hist: [], events: [], road: null, view: 'road', prefs: {}};
 export const axleOf = w => w & ~1;
 export const wheelName = w => `${AXLES[axleOf(w)].name}, ${w & 1 ? 'праве' : 'ліве'}`;
 export const codeName = c => {
@@ -109,7 +109,8 @@ createRig($('truck'), {
 // Labels and radio paths follow the truck as it turns
 function place(now) {
   const W = $('rig').clientWidth, H = $('rig').clientHeight, narrow = innerWidth <= 980;
-  if (placed !== `${W}|${H}`) { placed = `${W}|${H}`; over.setAttribute('viewBox', `0 0 ${W} ${H}`); rig.frame(narrow ? [.5, .54] : [.55, .43], narrow ? 1.06 : .9); $('rig').classList.add('ready'); return; }
+  const high = !narrow && app.sel > 4 && app.sel & 1; // seen from the right, the trailer axles would hide behind the panel
+  if (placed !== `${W}|${H}|${high}`) { placed = `${W}|${H}|${high}`; over.setAttribute('viewBox', `0 0 ${W} ${H}`); rig.frame(narrow ? [.5, .54] : [.55, high ? .38 : .43], narrow ? 1.06 : .9); $('rig').classList.add('ready'); return; }
   const back = rig.away(), taken = [], insp = narrow ? null : $('insp').getBoundingClientRect(), box = $('rig').getBoundingClientRect();
   const order = rig.wheels.map(w => {
     const [x, y, z] = rig.project([w.x + (w.i >= 4 ? back : 0), w.side * 1.78, 0]);
@@ -215,7 +216,7 @@ function drawInsp(s) {
   document.querySelectorAll('.lr button').forEach(b => b.classList.toggle('on', +b.dataset.side === (i & 1)));
   const disc = `Диск <span class="m${w.disc > 120 ? ' hot' : ''}">${num(w.disc)}°</span>`;
   $('wtemp').innerHTML = i >= 4 && s.truck.hitched < 0 ? 'Причіп відчеплено.'
-    : a.slot == null ? `${disc}. Датчиків на цій осі немає, система її не бачить.`
+    : a.slot == null ? `${disc}. Це лінивець: датчиків на ньому немає, система його не бачить.`
     : `${disc}, датчик бачить <span class="m">${temp(s, i)}</span>. ${i & 1 ? 'Ліве' : 'Праве'} поруч: <span class="m">${temp(s, i ^ 1)}</span>`;
   document.querySelectorAll('#fault button').forEach(b => b.classList.toggle('on', b.dataset.f === fault));
   drawVib(s, i, w, a);
