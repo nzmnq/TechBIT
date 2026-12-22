@@ -1421,6 +1421,25 @@ void test_cab_gnss_stamped_slightly_later_than_now_is_fresh(void) {
     TEST_ASSERT_EQUAL_UINT16(blelr2::kSpeedUnknown, st.buildCabPayload(11004U).speedKmhX10);
 }
 
+void test_cab_quick_knob_turn_moves_the_menu_by_every_click(void) {
+    cab::CabState st;
+    cab::DemoScript demo;
+    demo.applyScenario(cab::DEMO_NORMAL, st, 10000U);
+    st.onButtonShort(11000U);
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_MENU, st.snapshot().screen);
+    TEST_ASSERT_EQUAL_UINT8(0U, st.snapshot().menuCursor);
+
+    st.onKnobRotate(3, 11100U);
+    TEST_ASSERT_EQUAL_UINT8(3U, st.snapshot().menuCursor);
+    st.onKnobRotate(-4, 11200U); // over the top to the last row
+    const uint8_t last = st.snapshot().menuCursor;
+    TEST_ASSERT_TRUE(last > 3U);
+    st.onKnobRotate(1, 11300U);
+    TEST_ASSERT_EQUAL_UINT8(0U, st.snapshot().menuCursor);
+    st.onKnobRotate(static_cast<int8_t>(-3 * (last + 1)), 11400U); // three full circles back
+    TEST_ASSERT_EQUAL_UINT8(0U, st.snapshot().menuCursor);
+}
+
 void test_cab_knob_wheel_traversal_skips_unsensed_middle_axle(void) {
     cab::CabState st;
     cab::DemoScript demo;
@@ -3468,6 +3487,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_cab_queue_codec_binary_json_and_corrupt_rejection);
     RUN_TEST(test_cab_full_upload_batch_fits_the_json_buffer);
     RUN_TEST(test_cab_gnss_stamped_slightly_later_than_now_is_fresh);
+    RUN_TEST(test_cab_quick_knob_turn_moves_the_menu_by_every_click);
     RUN_TEST(test_cab_knob_wheel_traversal_skips_unsensed_middle_axle);
     RUN_TEST(test_v1_vibration_only_mode_ignores_temperature_and_detects_bearing_fault);
     RUN_TEST(test_e2e_encrypted_v3_pipeline_main_module_to_cab_screen_and_ingest_json);
