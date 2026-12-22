@@ -214,7 +214,7 @@ void loadNvs() {
         g_state.setPairedTrailer(tlId, tlAsset.c_str());
     }
     const uint8_t tlTot = g_prefs.getUChar("tl_tot", 3U);
-    const uint8_t tlA1  = g_prefs.getUChar("tl_a1", 1U);
+    const uint8_t tlA1  = g_prefs.getUChar("tl_a1", 2U);
     const uint8_t tlA2  = g_prefs.getUChar("tl_a2", 3U);
     g_state.setTrailerAxleLayout(tlTot, tlA1, tlA2);
 

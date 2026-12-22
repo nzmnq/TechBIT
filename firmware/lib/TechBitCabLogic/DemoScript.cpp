@@ -57,8 +57,8 @@ blelr2::ModulePayloadV3 makeTrailerPayload(uint32_t uptimeSec,
     p.reasonCode     = reasonCode;
     std::snprintf(p.wheelCode, sizeof(p.wheelCode), (severity >= rules::SEV_YELLOW) ? "P3-L" : "OK");
     p.axleTotalCount = 3U;
-    p.axle1Num       = 1U;
-    p.axle2Num       = 3U; // Middle axle 2 has no sensor -> outline only
+    p.axle1Num       = 2U; // Lift axle 1 has no sensor -> outline only
+    p.axle2Num       = 3U;
     p.vinDeciV       = 274U;
     p.moduleFlags    = blelr2::MOD_FLAG_SD_MOUNTED | blelr2::MOD_FLAG_TRUCK_CLASS;
     p.uptimeSec      = uptimeSec;

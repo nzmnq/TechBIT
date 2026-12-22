@@ -992,7 +992,7 @@ void test_ble_lr_v3_module_and_cab_packets_aes_ccm_roundtrip_and_tamper(void) {
     modBody.reasonCode     = blelr2::REASON_TEMP_CRITICAL_BRAKE;
     std::snprintf(modBody.wheelCode, sizeof(modBody.wheelCode), "P3-L");
     modBody.axleTotalCount = 3U;
-    modBody.axle1Num       = 1U;
+    modBody.axle1Num       = 2U;
     modBody.axle2Num       = 3U;
     modBody.vinDeciV       = 284U; // 28.4 V alternator rail (> 25.5 V!)
     modBody.moduleFlags    = blelr2::MOD_FLAG_SD_MOUNTED | blelr2::MOD_FLAG_TRUCK_CLASS;
@@ -1023,7 +1023,7 @@ void test_ble_lr_v3_module_and_cab_packets_aes_ccm_roundtrip_and_tamper(void) {
     TEST_ASSERT_EQUAL_STRING("TL_042", rxBody.assetId);
     TEST_ASSERT_EQUAL_UINT16(42U, rxBody.alarmId);
     TEST_ASSERT_EQUAL_UINT8(3U, rxBody.axleTotalCount);
-    TEST_ASSERT_EQUAL_UINT8(1U, rxBody.axle1Num);
+    TEST_ASSERT_EQUAL_UINT8(2U, rxBody.axle1Num);
     TEST_ASSERT_EQUAL_UINT8(3U, rxBody.axle2Num);
     TEST_ASSERT_EQUAL_UINT16(284U, rxBody.vinDeciV);
     TEST_ASSERT_EQUAL_STRING("P3-L", rxBody.wheelCode);
@@ -1099,7 +1099,7 @@ void test_cab_wheel_states_and_silence_thresholds(void) {
     blelr2::ModulePayloadV3 bodyTl{};
     bodyTl.role = blelr2::ROLE_TRAILER;
     std::snprintf(bodyTl.assetId, sizeof(bodyTl.assetId), "TL_042");
-    bodyTl.axleTotalCount = 3U; bodyTl.axle1Num = 1U; bodyTl.axle2Num = 3U;
+    bodyTl.axleTotalCount = 3U; bodyTl.axle1Num = 2U; bodyTl.axle2Num = 3U;
     bodyTl.wheels[0].tempDeciC = 420; bodyTl.wheels[0].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_MOVING;
     bodyTl.wheels[1].tempDeciC = 430; bodyTl.wheels[1].wheelFlags = blelr2::WHL_FLAG_TEMP_OPEN; // Open sensor!
     bodyTl.wheels[2].tempDeciC = 440; bodyTl.wheels[2].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_MOVING;
@@ -1108,11 +1108,11 @@ void test_cab_wheel_states_and_silence_thresholds(void) {
     st.onModulePacket(hdrTl, bodyTl, -68, 1000U);
     st.update(2000U);
     auto snap = st.snapshot();
-    // Trailer axle 1 L = OK (idx 8), axle 1 R = SENSOR_OPEN (idx 9), middle axle 2 = NO_SENSOR (idx 10,11), axle 3 = OK (idx 12,13)
-    TEST_ASSERT_EQUAL_UINT8(cab::WHL_OK, snap.wheels[8].visual);
-    TEST_ASSERT_EQUAL_UINT8(cab::WHL_SENSOR_OPEN, snap.wheels[9].visual);
-    TEST_ASSERT_EQUAL_UINT8(cab::WHL_NO_SENSOR, snap.wheels[10].visual);
-    TEST_ASSERT_EQUAL_UINT8(cab::WHL_NO_SENSOR, snap.wheels[11].visual);
+    // Lift axle 1 = NO_SENSOR (idx 8,9), axle 2 L = OK (idx 10), axle 2 R = SENSOR_OPEN (idx 11), axle 3 = OK (idx 12,13)
+    TEST_ASSERT_EQUAL_UINT8(cab::WHL_NO_SENSOR, snap.wheels[8].visual);
+    TEST_ASSERT_EQUAL_UINT8(cab::WHL_NO_SENSOR, snap.wheels[9].visual);
+    TEST_ASSERT_EQUAL_UINT8(cab::WHL_OK, snap.wheels[10].visual);
+    TEST_ASSERT_EQUAL_UINT8(cab::WHL_SENSOR_OPEN, snap.wheels[11].visual);
     TEST_ASSERT_EQUAL_UINT8(cab::WHL_OK, snap.wheels[12].visual);
 
     // 16 s silence -> STALE (no buzzer)
@@ -1121,7 +1121,7 @@ void test_cab_wheel_states_and_silence_thresholds(void) {
     st.update(17000U);
     snap = st.snapshot();
     TEST_ASSERT_EQUAL_UINT8(cab::MOD_LINK_STALE, snap.trailer.link);
-    TEST_ASSERT_EQUAL_UINT8(cab::WHL_STALE, snap.wheels[8].visual);
+    TEST_ASSERT_EQUAL_UINT8(cab::WHL_STALE, snap.wheels[10].visual);
     TEST_ASSERT_EQUAL_UINT32(buzBefore, snap.buzzerTriggerSeq);
 
     // 125 s silence -> LOST + NO_DATA + double-beep + REC_MODULE_LOST
@@ -1129,7 +1129,7 @@ void test_cab_wheel_states_and_silence_thresholds(void) {
     st.update(126000U);
     snap = st.snapshot();
     TEST_ASSERT_EQUAL_UINT8(cab::MOD_LINK_LOST, snap.trailer.link);
-    TEST_ASSERT_EQUAL_UINT8(cab::WHL_NO_DATA, snap.wheels[8].visual);
+    TEST_ASSERT_EQUAL_UINT8(cab::WHL_NO_DATA, snap.wheels[10].visual);
     TEST_ASSERT_EQUAL_UINT8(cab::BUZ_MODULE_LOST, snap.buzzerPattern);
     TEST_ASSERT_GREATER_THAN_UINT32(buzBefore, snap.buzzerTriggerSeq);
 
@@ -1156,7 +1156,7 @@ void test_cab_red_alarm_ack_stop_and_moving_with_red_rules(void) {
     blelr2::ModulePayloadV3 body{};
     body.role = blelr2::ROLE_TRAILER;
     std::snprintf(body.assetId, sizeof(body.assetId), "TL_042");
-    body.axleTotalCount = 3U; body.axle1Num = 1U; body.axle2Num = 3U;
+    body.axleTotalCount = 3U; body.axle1Num = 2U; body.axle2Num = 3U;
     body.driverSeverity = rules::SEV_RED;
     body.alarmId        = 7U;
     body.reasonCode     = blelr2::REASON_TEMP_CRITICAL_BRAKE;
@@ -1440,14 +1440,14 @@ void test_cab_quick_knob_turn_moves_the_menu_by_every_click(void) {
     TEST_ASSERT_EQUAL_UINT8(0U, st.snapshot().menuCursor);
 }
 
-void test_cab_knob_wheel_traversal_skips_unsensed_middle_axle(void) {
+void test_cab_knob_wheel_traversal_skips_the_lift_axle(void) {
     cab::CabState st;
     cab::DemoScript demo;
     demo.applyScenario(cab::DEMO_NORMAL, st, 10000U);
 
-    // Expected traversal order: T1-L, T1-R, T2-L, T2-R, P1-L, P1-R, P3-L, P3-R, then wraps to T1-L
+    // Expected traversal order: T1-L, T1-R, T2-L, T2-R, P2-L, P2-R, P3-L, P3-R, then wraps to T1-L
     static constexpr const char* kExpected[9] = {
-        "T1-L", "T1-R", "T2-L", "T2-R", "P1-L", "P1-R", "P3-L", "P3-R", "T1-L"
+        "T1-L", "T1-R", "T2-L", "T2-R", "P2-L", "P2-R", "P3-L", "P3-R", "T1-L"
     };
     for (int i = 0; i < 9; ++i) {
         st.onKnobRotate(1, 10000U + static_cast<uint32_t>(i) * 200U);
@@ -1464,6 +1464,39 @@ void test_cab_knob_wheel_traversal_skips_unsensed_middle_axle(void) {
     // Confirm "Так" with knob press -> switches paired trailer to TL_050
     st.onKnobPress(201000U);
     TEST_ASSERT_EQUAL_STRING("TL_050", st.pairing().pairedTrailerAsset());
+}
+
+void test_cab_trailer_layout_starts_with_the_lift_axle_and_cycles_in_the_menu(void) {
+    // Trailer axle 1 (next to the tractor) lifts and has no sensors: axles 2 and 3 are the default
+    cab::CabState st;
+    st.init(0xA1B2C3U, 9U, "3.1.0");
+    st.setPairedTractor(0x100001U, "TR_001");
+    st.setPairedTrailer(0x200042U, "TL_042");
+    auto snap = st.snapshot();
+    TEST_ASSERT_EQUAL_UINT8(3U, snap.trailer.axleTotalCount);
+    TEST_ASSERT_EQUAL_UINT8(2U, snap.trailer.axle1Num);
+    TEST_ASSERT_EQUAL_UINT8(3U, snap.trailer.axle2Num);
+    TEST_ASSERT_EQUAL_UINT8(1U, snap.tractor.axle1Num);
+    TEST_ASSERT_EQUAL_UINT8(2U, snap.tractor.axle2Num);
+    TEST_ASSERT_EQUAL_UINT8(cab::WHL_NO_SENSOR, snap.wheels[8].visual);
+    TEST_ASSERT_EQUAL_UINT8(cab::WHL_NO_SENSOR, snap.wheels[9].visual);
+
+    // Menu -> service (last row, 3 s hold) -> trailer axles (second row): every press gives the next layout
+    st.onButtonShort(1000U);
+    st.onKnobRotate(-1, 1100U);
+    st.onKnobLongPress3s(4200U);
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_SERVICE_MENU, st.snapshot().screen);
+    st.onKnobRotate(1, 4300U);
+    st.onKnobPress(4400U);
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_SVC_AXLES, st.snapshot().screen);
+    static constexpr uint8_t kNext[4][3] = {{3U, 1U, 3U}, {3U, 1U, 2U}, {2U, 1U, 2U}, {3U, 2U, 3U}};
+    for (int i = 0; i < 4; ++i) {
+        st.onKnobPress(5000U + static_cast<uint32_t>(i) * 500U);
+        snap = st.snapshot();
+        TEST_ASSERT_EQUAL_UINT8(kNext[i][0], snap.trailer.axleTotalCount);
+        TEST_ASSERT_EQUAL_UINT8(kNext[i][1], snap.trailer.axle1Num);
+        TEST_ASSERT_EQUAL_UINT8(kNext[i][2], snap.trailer.axle2Num);
+    }
 }
 
 void test_v1_vibration_only_mode_ignores_temperature_and_detects_bearing_fault(void) {
@@ -1540,7 +1573,7 @@ void test_e2e_encrypted_v3_pipeline_main_module_to_cab_screen_and_ingest_json(vo
     trailerRules.config().redConfirmMs    = 5000U;
     const uint32_t ax1Id = (kTrailerId & 0xFFFFFEU) | 0U;
     const uint32_t ax2Id = (kTrailerId & 0xFFFFFEU) | 1U;
-    trailerRules.assignNodeSlot(ax1Id, rules::SLOT_TRAILER_A1, rules::SIDE_BOTH);
+    trailerRules.assignNodeSlot(ax1Id, rules::SLOT_TRAILER_A2, rules::SIDE_BOTH);
     trailerRules.assignNodeSlot(ax2Id, rules::SLOT_TRAILER_A3, rules::SIDE_BOTH);
 
     // 2. Cab screen paired with tractor + trailer, moving at 78.5 km/h with valid 3D GNSS
@@ -1578,7 +1611,7 @@ void test_e2e_encrypted_v3_pipeline_main_module_to_cab_screen_and_ingest_json(vo
         body.alarmId        = alarmId;
         std::snprintf(body.wheelCode, sizeof(body.wheelCode), "%.5s", trailerRules.indicator().wheelCode);
         body.axleTotalCount = 3U;
-        body.axle1Num       = 1U;
+        body.axle1Num       = 2U;
         body.axle2Num       = 3U;
         body.vinDeciV       = 276U; // 27.6 V
         body.moduleFlags    = blelr2::MOD_FLAG_SD_MOUNTED | blelr2::MOD_FLAG_TRUCK_CLASS;
@@ -1619,9 +1652,9 @@ void test_e2e_encrypted_v3_pipeline_main_module_to_cab_screen_and_ingest_json(vo
 
     // Phase A: Healthy trailer driving -> sealed ModulePacketV3 -> decrypted on cab_screen_v2
     uint32_t t = 1000U;
-    can2::AxleTelemetry healthy1{ax1Id, 42.0f, 43.0f, 1.1f, 1.1f, 3.0f, 3.0f, 2.7f, 2.7f, 200, 200, 3, 1};
+    can2::AxleTelemetry healthy2{ax1Id, 42.0f, 43.0f, 1.1f, 1.1f, 3.0f, 3.0f, 2.7f, 2.7f, 200, 200, 3, 1};
     can2::AxleTelemetry healthy3{ax2Id, 44.0f, 45.0f, 1.2f, 1.1f, 3.1f, 3.0f, 2.7f, 2.7f, 210, 200, 3, 1};
-    trailerRules.onAxleTelemetry(healthy1, true, t);
+    trailerRules.onAxleTelemetry(healthy2, true, t);
     trailerRules.onAxleTelemetry(healthy3, true, t);
     trailerRules.update(t);
 
@@ -1659,7 +1692,7 @@ void test_e2e_encrypted_v3_pipeline_main_module_to_cab_screen_and_ingest_json(vo
     for (int i = 0; i < 6; ++i) {
         t += 1000U;
         can2::AxleTelemetry hot3{ax2Id, 104.5f, 45.2f, 7.2f, 1.1f, 21.0f, 3.1f, 3.1f, 2.7f, 1100, 210, 3, static_cast<uint8_t>(i + 2)};
-        trailerRules.onAxleTelemetry(healthy1, true, t);
+        trailerRules.onAxleTelemetry(healthy2, true, t);
         trailerRules.onAxleTelemetry(hot3, true, t);
         auto evt = trailerRules.update(t);
         if (evt.triggered && evt.severity == rules::SEV_RED) {
@@ -1734,7 +1767,7 @@ void test_cab_unbound_foreign_alarm_isolated_and_deduped(void) {
     bodyForeign.driverSeverity = rules::SEV_RED;
     bodyForeign.alarmId        = 5U;
     bodyForeign.reasonCode     = blelr2::REASON_TEMP_CRITICAL_BRAKE;
-    std::snprintf(bodyForeign.wheelCode, sizeof(bodyForeign.wheelCode), "P1-L");
+    std::snprintf(bodyForeign.wheelCode, sizeof(bodyForeign.wheelCode), "P2-L");
 
     // Two concurrent neighboring trucks (0x200099 and 0x200098) alternating 1 Hz alarms
     // must each be forwarded once (multi-slot dedupe prevents alternating flood!)
@@ -1764,7 +1797,7 @@ void test_cab_unbound_foreign_alarm_isolated_and_deduped(void) {
     while (st.popPendingRecord(rec)) {
         if (rec.type == cab::REC_ALARM && (rec.flags & cab::REC_FLAG_UNBOUND)) {
             ++unboundCount;
-            TEST_ASSERT_EQUAL_STRING("P1-L", rec.alarmWheelCode);
+            TEST_ASSERT_EQUAL_STRING("P2-L", rec.alarmWheelCode);
         }
     }
     TEST_ASSERT_EQUAL_INT(2, unboundCount);
@@ -1785,7 +1818,7 @@ void test_cab_canonical_wheel_sev_and_sensor_open_encoding(void) {
     st.setPairedTrailer(0x200042U, "TL_042");
 
     // Tractor never heard -> WHL_NO_DATA (must be omitted from wheels[] in ingest record!)
-    // Trailer heard with P1-L OK, P1-R SENSOR_OPEN, P3-L WARN (YELLOW), P3-R OK
+    // Trailer heard with P2-L OK, P2-R SENSOR_OPEN, P3-L WARN (YELLOW), P3-R OK
     blelr2::PacketHeaderV3 hdrTl{};
     hdrTl.senderId24 = 0x200042U;
     hdrTl.bootCount  = 1U;
@@ -1794,7 +1827,7 @@ void test_cab_canonical_wheel_sev_and_sensor_open_encoding(void) {
     bodyTl.role           = blelr2::ROLE_TRAILER;
     std::snprintf(bodyTl.assetId, sizeof(bodyTl.assetId), "TL_042");
     bodyTl.axleTotalCount = 3U;
-    bodyTl.axle1Num       = 1U;
+    bodyTl.axle1Num       = 2U;
     bodyTl.axle2Num       = 3U;
     bodyTl.driverSeverity = rules::SEV_YELLOW;
     bodyTl.alarmId        = 11U;
@@ -1817,9 +1850,9 @@ void test_cab_canonical_wheel_sev_and_sensor_open_encoding(void) {
         ++count;
         char code[8] = {};
         cab::formatSlotMetaCode(rec.wheels[i].slotMeta, code);
-        if (std::strcmp(code, "P1-L") == 0) {
+        if (std::strcmp(code, "P2-L") == 0) {
             TEST_ASSERT_EQUAL_UINT8(0U, rec.wheels[i].sev); // Canonical GREEN = 0
-        } else if (std::strcmp(code, "P1-R") == 0) {
+        } else if (std::strcmp(code, "P2-R") == 0) {
             TEST_ASSERT_EQUAL_UINT8(2U, rec.wheels[i].sev); // Open sensor -> canonical WARN = 2
             TEST_ASSERT_EQUAL_INT16(0, rec.wheels[i].tempDeciC); // No bogus 25.0 C dummy leaked
             TEST_ASSERT_TRUE((rec.wheels[i].flags & blelr2::WHL_FLAG_TEMP_OPEN) != 0U);
@@ -2527,11 +2560,11 @@ void test_cab_whole_axle_alarm_shows_axle_difference_and_one_press_confirms_it(v
     blelr2::ModulePayloadV3 body{};
     body.role           = blelr2::ROLE_TRAILER;
     std::snprintf(body.assetId, sizeof(body.assetId), "TL_042");
-    body.axleTotalCount = 3U; body.axle1Num = 1U; body.axle2Num = 3U;
+    body.axleTotalCount = 3U; body.axle1Num = 2U; body.axle2Num = 3U;
     body.driverSeverity = rules::SEV_RED;
     body.alarmId        = 21U;
     body.reasonCode     = blelr2::REASON_AXLE_TEMP_HIGH;
-    std::snprintf(body.wheelCode, sizeof(body.wheelCode), "P1-R");
+    std::snprintf(body.wheelCode, sizeof(body.wheelCode), "P2-R");
     const int16_t deciC[4] = {980, 1000, 300, 320};
     for (int i = 0; i < 4; ++i) {
         body.wheels[i].tempDeciC  = deciC[i];
@@ -2563,7 +2596,7 @@ void test_cab_holds_red_and_yellow_alarm_on_module_silence_until_driver_ack(void
     blelr2::ModulePayloadV3 bodyTl{};
     bodyTl.role           = blelr2::ROLE_TRAILER;
     std::snprintf(bodyTl.assetId, sizeof(bodyTl.assetId), "TL_042");
-    bodyTl.axleTotalCount = 3U; bodyTl.axle1Num = 1U; bodyTl.axle2Num = 3U;
+    bodyTl.axleTotalCount = 3U; bodyTl.axle1Num = 2U; bodyTl.axle2Num = 3U;
     bodyTl.driverSeverity = rules::SEV_RED;
     bodyTl.alarmId        = 15U;
     bodyTl.reasonCode     = blelr2::REASON_TEMP_CRITICAL_BRAKE;
@@ -2692,7 +2725,7 @@ void test_cab_multiple_red_wheels_each_sound_and_track_ack_independently(void) {
     blelr2::ModulePayloadV3 bodyTl{};
     bodyTl.role           = blelr2::ROLE_TRAILER;
     std::snprintf(bodyTl.assetId, sizeof(bodyTl.assetId), "TL_042");
-    bodyTl.axleTotalCount = 3U; bodyTl.axle1Num = 1U; bodyTl.axle2Num = 3U;
+    bodyTl.axleTotalCount = 3U; bodyTl.axle1Num = 2U; bodyTl.axle2Num = 3U;
     bodyTl.driverSeverity = rules::SEV_RED;
     bodyTl.alarmId        = 2U;
     bodyTl.reasonCode     = blelr2::REASON_TEMP_CRITICAL_BRAKE;
@@ -2717,17 +2750,17 @@ void test_cab_multiple_red_wheels_each_sound_and_track_ack_independently(void) {
     TEST_ASSERT_TRUE(st.snapshot().redAcked);
     TEST_ASSERT_EQUAL_UINT8(cab::BUZ_OFF, st.snapshot().buzzerPattern);
 
-    // 3. Third RED wheel (P1-R on the SAME trailer module as P3-L) -> MUST sound fresh!
+    // 3. Third RED wheel (P2-R on the SAME trailer module as P3-L) -> MUST sound fresh!
     hdrTl.seq = 2U;
     bodyTl.alarmId = 3U;
-    std::snprintf(bodyTl.wheelCode, sizeof(bodyTl.wheelCode), "P1-R");
+    std::snprintf(bodyTl.wheelCode, sizeof(bodyTl.wheelCode), "P2-R");
     bodyTl.wheels[1].tempDeciC  = 1010;
     bodyTl.wheels[1].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_ALARM_HOT | blelr2::WHL_FLAG_ALARM_RED;
     st.onModulePacket(hdrTl, bodyTl, -68, 5000U);
     snap = st.snapshot();
     TEST_ASSERT_FALSE(snap.redAcked);
     TEST_ASSERT_EQUAL_UINT8(cab::BUZ_RED_CONTINUOUS, snap.buzzerPattern);
-    TEST_ASSERT_EQUAL_STRING("P1-R", snap.alarmWheelCode);
+    TEST_ASSERT_EQUAL_STRING("P2-R", snap.alarmWheelCode);
     TEST_ASSERT_GREATER_THAN_UINT32(seq2, snap.buzzerTriggerSeq);
     const uint32_t seq3 = snap.buzzerTriggerSeq;
 
@@ -3401,17 +3434,17 @@ void test_cab_unit_v2_protocol_v3_axle_population(void) {
     txBody.reasonCode     = blelr2::REASON_TEMP_CRITICAL_BRAKE;
     std::snprintf(txBody.wheelCode, sizeof(txBody.wheelCode), "P3-R");
     txBody.axleTotalCount = 3U;
-    txBody.axle1Num       = 1U;
+    txBody.axle1Num       = 2U;
     txBody.axle2Num       = 3U;
     txBody.vinDeciV       = 274U;
     txBody.moduleFlags    = blelr2::MOD_FLAG_TRUCK_CLASS;
     txBody.uptimeSec      = 420U;
 
-    // Axle 1 (P1): P1-L has YELLOW (ALARM_HOT), P1-R normal
+    // Channel 1 (axle 2): P2-L has YELLOW (ALARM_HOT), P2-R normal
     txBody.wheels[0] = {720, 210, 32, 18, 190,
                         static_cast<uint8_t>(blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_ALARM_HOT)};
     txBody.wheels[1] = {410, 105, 29, 14, 180, blelr2::WHL_FLAG_TEMP_OK};
-    // Axle 2 (P3): P3-R has RED (ALARM_HOT | ALARM_RED)
+    // Channel 2 (axle 3): P3-R has RED (ALARM_HOT | ALARM_RED)
     txBody.wheels[2] = {430, 110, 30, 15, 185, blelr2::WHL_FLAG_TEMP_OK};
     txBody.wheels[3] = {1085, 680, 64, 52, 950,
                         static_cast<uint8_t>(blelr2::WHL_FLAG_TEMP_OK |
@@ -3431,7 +3464,7 @@ void test_cab_unit_v2_protocol_v3_axle_population(void) {
     TEST_ASSERT_TRUE(ax1.used);
     TEST_ASSERT_TRUE(ax1.online);
     TEST_ASSERT_TRUE(ax1.fromTrailer);
-    TEST_ASSERT_EQUAL_UINT8(rules::SLOT_TRAILER_A1, ax1.slot);
+    TEST_ASSERT_EQUAL_UINT8(rules::SLOT_TRAILER_A2, ax1.slot);
     TEST_ASSERT_FALSE(ax1.redLatched);
     TEST_ASSERT_TRUE(ax1.yellowLatched);
     TEST_ASSERT_FLOAT_WITHIN(0.1f, 72.0f, ax1.telemetry.tempLeftC);
@@ -3488,7 +3521,8 @@ int main(int argc, char** argv) {
     RUN_TEST(test_cab_full_upload_batch_fits_the_json_buffer);
     RUN_TEST(test_cab_gnss_stamped_slightly_later_than_now_is_fresh);
     RUN_TEST(test_cab_quick_knob_turn_moves_the_menu_by_every_click);
-    RUN_TEST(test_cab_knob_wheel_traversal_skips_unsensed_middle_axle);
+    RUN_TEST(test_cab_knob_wheel_traversal_skips_the_lift_axle);
+    RUN_TEST(test_cab_trailer_layout_starts_with_the_lift_axle_and_cycles_in_the_menu);
     RUN_TEST(test_v1_vibration_only_mode_ignores_temperature_and_detects_bearing_fault);
     RUN_TEST(test_e2e_encrypted_v3_pipeline_main_module_to_cab_screen_and_ingest_json);
     RUN_TEST(test_cab_unbound_foreign_alarm_isolated_and_deduped);

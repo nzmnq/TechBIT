@@ -141,7 +141,7 @@ export function setupPath() {
 }
 
 export function drawPath(s) {
-  if (AXLES[axleOf(app.sel)].slot == null) return select(4 + (app.sel & 1));
+  if (AXLES[axleOf(app.sel)].slot == null) return select(6 + (app.sel & 1));
   const c = context(s), l = LINKS[link];
   $('pname').textContent = wheelName(app.sel);
   $('paxle').value = axleOf(app.sel);

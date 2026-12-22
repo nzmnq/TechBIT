@@ -572,6 +572,7 @@
     }
 
     const plan = buildAxlePlan(wheelMap);
+    const trailerHeard = Object.keys(wheelMap).some((code) => code.startsWith("P"));
     const stepY = 50;
     const tStartY = 26;
     const tEndY = tStartY + (plan.tractor.length - 1) * stepY;
@@ -629,8 +630,8 @@
       const hasLeft = Boolean(wheelMap[prefix + "-L"]);
       const hasRight = Boolean(wheelMap[prefix + "-R"]);
 
-      // Middle trailer axle P2 with no sensors renders as dashed unsensed outline
-      if (row.trailer && row.axle === 2 && !hasLeft && !hasRight) {
+      // An axle without sensors renders as a dashed outline: any the trailer does not report, or the lift axle P1 when it is silent
+      if (row.trailer && !hasLeft && !hasRight && (trailerHeard || row.axle === 1)) {
         for (const mx of [56, 142]) {
           svg.appendChild(
             svgEl("rect", {

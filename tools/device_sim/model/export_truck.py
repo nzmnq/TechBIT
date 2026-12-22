@@ -48,7 +48,34 @@ GHOST = {
 }
 MATS = [*SOLID, *GHOST]
 
-inv = bpy.data.objects["TRUCK"].matrix_world.inverted()
+OB = bpy.data.objects
+inv = OB["TRUCK"].matrix_world.inverted()
+
+
+def fit_lift_axle() -> None:
+    """Trailer axle 1 lifts and has no sensors, but the .blend was drawn with sensors on axles 1 and 3 and the
+    module between them. Move the front pair to axle 2 and the module between axles 2 and 3, cables included."""
+    step, shift = T[1] - T[0], 1.10  # the module goes two gaps between the trailer cross members to the rear
+    a, b = 11.82, 12.03  # where the cables enter the module: front side, rear side
+    knots = {"Cable 1": ([0, T[0], a], [step, T[1], a + shift]), "Cable 2": ([b, T[2], 99], [b + shift, T[2], 99]),
+             "Antenna": ([0, 9, a], [0, 9, a + shift])}
+    for o in bpy.context.scene.objects:
+        col, m = o.users_collection[0].name, inv @ o.matrix_world
+        x = (m @ (sum((Vector(c) for c in o.bound_box), Vector()) / 8)).x
+        if col == "Sensors" and abs(x - T[0]) < .3:
+            o.matrix_world = inv.inverted() @ Matrix.Translation((step, 0, 0)) @ m
+        elif col == "Modules" and abs(x - (a + b) / 2) < .2:
+            o.matrix_world = inv.inverted() @ Matrix.Translation((shift, 0, 0)) @ m
+        elif col == "Cables" and "trailer" in o.name:  # stretched along the truck, both ends stay plugged in
+            for q in (q for s in o.data.splines for q in s.points):
+                v = m @ q.co.xyz
+                v.x = np.interp(v.x, *knots[o.name[:7]])
+                q.co.xyz = m.inverted() @ v
+    bpy.context.view_layer.update()
+
+
+if abs((inv @ OB["Sensor 1L trailer"].matrix_world @ Vector(OB["Sensor 1L trailer"].bound_box[0])).x - T[0]) < .3:
+    fit_lift_axle()
 
 
 def lighten(o) -> None:
@@ -168,7 +195,6 @@ def rings(rows, mat, segs=48):
     return np.array(p), np.array(q), np.full(len(p) // 3, MATS.index(mat))
 
 
-OB = bpy.data.objects
 kinds = {
     "tyreS": tyre(RT, .300, 3, 84), "tyreD": tyre(RT, .270, 3, 72), "tyreT": tyre(RR, .385, 3, 84),
     "rimF": local(OB["Rim front L"], .45), "rimO": local(OB["Rim drive out L"], .45), "rimI": local(OB["Rim drive in L"], .25), "rimT": local(OB["Rim trailer 1L"], .45),

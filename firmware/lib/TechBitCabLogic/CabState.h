@@ -30,7 +30,7 @@ static constexpr uint16_t kMovingRedSpeedX10      = 100U;    // 10.0 km/h
 static constexpr uint32_t kStateRecordPeriodMs    = 60000U;  // Spec 9.2: 1 state record / min
 
 enum WheelVisualState : uint8_t {
-    WHL_NO_SENSOR   = 0, // Middle unsensed axle of 3-axle trailer (thin outline, no text)
+    WHL_NO_SENSOR   = 0, // Axle without sensors, e.g. the lift axle of a trailer (thin outline, no text)
     WHL_NO_DATA     = 1, // Module silent > 2 min or never heard (outline, "—")
     WHL_STALE       = 2, // Module silent 15 s..2 min (dim temp with "~")
     WHL_OK          = 3, // Healthy green

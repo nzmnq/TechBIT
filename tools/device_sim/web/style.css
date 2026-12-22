@@ -23,7 +23,9 @@ a:hover,.link:hover{text-decoration:underline;text-underline-offset:3px}
 
 .stage{position:relative;overflow:clip}
 .top{position:absolute;left:32px;top:20px;right:32px;display:flex;align-items:center;gap:20px;z-index:4}
-.top strong{font-size:20px;font-weight:800;font-stretch:110%}
+.logo{font-size:27px;font-weight:800;line-height:1;letter-spacing:.005em;white-space:nowrap}
+.logo svg{width:.54em;height:.54em;margin:0 .015em;vertical-align:-.015em}
+.logo svg+svg{color:var(--heat)}
 .top nav{display:flex}
 .top nav button{padding:8px 12px}
 .top nav button:hover:not(.on){background:#ffffff80}
