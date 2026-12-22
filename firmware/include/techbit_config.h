@@ -57,10 +57,20 @@ namespace techbit {
 static constexpr bool     kDefaultVehicleIsCrossover   = (TECHBIT_DEFAULT_VEHICLE_CROSSOVER != 0);
 
 // --- 2. ЗАКЛИНИВШІ ГАЛЬМА ТА ПЕРЕГРІВ (ТЕМПЕРАТУРА, °C) --------------------
-static constexpr float    kDefaultTempWarnC            = 70.0f;  // Абсолютна температура колеса -> ЖОВТИЙ (попередження)
-static constexpr float    kDefaultTempCritC            = 95.0f;  // Критична температура колеса -> ЧЕРВОНИЙ + зумер
+// Нагріте колесо саме по собі ще не поломка: на довгому спуску гарячі всі. Тому колесо порівнюється
+// з парою на осі, а вісь з іншою віссю того самого тягача чи причепа.
+static constexpr float    kDefaultTempWarnC            = 70.0f;  // Поріг ЖОВТОГО, коли порівняти нема з чим (працює одна термопара)
+static constexpr float    kDefaultTempCritC            = 95.0f;  // ЧЕРВОНИЙ: колесо таке гаряче І помітно гарячіше за інші (або порівняти нема з чим)
 static constexpr float    kDefaultAxleTempDeltaWarnC   = 18.0f;  // Різниця ΔT між лівим і правим колесом -> ЖОВТИЙ (15..20°C)
 static constexpr float    kDefaultAxleTempDeltaCritC   = 35.0f;  // Критична різниця ΔT ліве vs праве -> ЧЕРВОНИЙ + зумер
+static constexpr float    kDefaultCrossAxleDeltaWarnC  = 30.0f;  // Уся вісь гарячіша за іншу вісь -> ЖОВТИЙ (клинять обидва колеса осі)
+static constexpr float    kDefaultCrossAxleDeltaCritC  = 50.0f;  // Те саме -> ЧЕРВОНИЙ, якщо вісь ще й гарячіша за kDefaultTempCritC
+static constexpr float    kDefaultEvenHeatWarnC        = 120.0f; // Рівно гарячі всі колеса -> ЖОВТИЙ (від ~121°C ризик для підшипника)
+static constexpr float    kDefaultEvenHeatCritC        = 140.0f; // Рівно гарячі всі колеса -> ЧЕРВОНИЙ
+static constexpr uint32_t kEvenHeatLongMs              = 1800000U; // Усі колеса понад kDefaultTempCritC пів години -> ЖОВТИЙ (на спуск уже не схоже)
+static constexpr float    kTempGapGrowth               = 0.35f;  // Що гарячіші колеса, то більша різниця нормальна: +0.35°C на кожен градус...
+static constexpr float    kTempGapGrowthStartC         = 40.0f;  // ...понад 40°C холоднішого колеса чи осі
+static constexpr float    kTempHoldFactor              = 0.88f;  // Тривога тримається, доки температура не впаде нижче 0.88 порогу
 static constexpr float    kTempHotSideWinDeltaC        = 3.0f;   // Якщо ΔT >= 3°C, гарячіше колесо визначається по температурі (інакше по вібрації)
 static constexpr float    kShadowTempDeltaFactor       = 0.65f;  // Множник ΔT для тихого Shadow Mode (0.65 * 18°C = 11.7°C)
 
@@ -84,6 +94,9 @@ static constexpr float    kTruckSideVibFloorMmS        = 0.60f;  // Підлог
 // --- 5. АДАПТИВНИЙ ДЕТЕКТОР РУХУ ТА СЛАБКОГО/ВІДКЛЕЄНОГО ДАТЧИКА -----------
 // Автоматично вивчає рівень шуму датчика на стоянці (idleFloor) і перевіряє,
 // чи колесо реально котиться, а також чи не "глухий" один із п'єзодатчиків.
+// Якщо відома швидкість з кабіни (GPS), рух визначається за нею, а не за вібрацією.
+static constexpr float    kMovingSpeedKmh              = 5.0f;   // Від цієї швидкості колесо котиться
+static constexpr float    kBaselineMinSpeedKmh         = 30.0f;  // Норма вчиться лише від цієї швидкості
 static constexpr float    kMotionRatio                 = 1.60f;  // Рух: RMS >= 1.6x від власного шуму стоянки (idleFloor)
 static constexpr float    kMotionMarginCrossMmS        = 0.12f;  // Або приріст вище idleFloor на +0.12 мм/с (кросовер)
 static constexpr float    kMotionMarginTruckMmS        = 0.30f;  // Або приріст вище idleFloor на +0.30 мм/с (фура)
@@ -103,6 +116,8 @@ static constexpr float    kShadowHfEnergyMin           = 0.74f;  // Поріг �
 // --- 7. САМОНАВЧАННЯ НОРМИ КОЛЕСА (AUTO-BASELINE WELFORD Z-SCORE) ----------
 static constexpr bool     kDefaultAutoBaselineEnabled  = true;   // Увімкнути самонавчання норми під конкретне авто
 static constexpr uint32_t kDefaultBaselineMinSamples   = 120U;   // Скільки секунд РУХУ треба, щоб норма колеса стала готовою (2 хв)
+static constexpr uint32_t kBaselineMatureSamples       = 3600U;  // Після години РУХУ норма більше не змінюється: інакше вона звикає до зносу
+static constexpr float    kBaselineRoadRiseMaxRatio    = 1.25f;  // Обидва колеса голосніші разом (< 1.25x між ними) -> це дорога чи швидкість, вчимось далі
 static constexpr float    kBaselineMinSampleRmsMmS     = 0.08f;  // Абсолютний мінімум RMS (додатково до адаптивного прапора moving)
 static constexpr float    kDefaultZScoreWarn           = 3.50f;  // Відхилення +3.5σ вище власної норми (з підтвердженням пари) -> ЖОВТИЙ
 static constexpr float    kDefaultZScoreCrit           = 6.00f;  // Критичний стрибок +6.0σ вище норми -> ЧЕРВОНИЙ
@@ -120,6 +135,9 @@ static constexpr float    kCalmFrameMaxTempDeltaC      = 12.0f;  // Кадр с�
 // --- 9. ТАЙМЕРИ ПІДТВЕРДЖЕННЯ ТРИВОГ ТА ТИХИЙ РЕЖИМ ------------------------
 static constexpr uint32_t kDefaultYellowConfirmMs      = 60000;  // Тривалість аномалії для ЖОВТОГО (60 с; для тестів можна 5000..10000)
 static constexpr uint32_t kDefaultRedConfirmMs         = 5000;   // Тривалість критики для ЧЕРВОНОГО + зумера (5 с)
+static constexpr uint32_t kAlarmClearMs                = 60000U; // Тривога гасне після стількох мс спокою поспіль, щоб «Стій» не блимало
+static constexpr uint32_t kAlarmAckCalmMs              = 10000U; // Після стількох мс спокою тривогу можна зняти кнопкою, не чекаючи решти
+static constexpr uint32_t kAlarmClearParkedDiv         = 10U;    // Вібрацію на стоянці не почути: там спокій рахується в 10 разів повільніше
 static constexpr bool     kDefaultShadowModeEnabled    = true;   // Тихий режим Shadow Mode (пише події у Чорну скриньку без тривоги водію)
 
 // ============================================================================

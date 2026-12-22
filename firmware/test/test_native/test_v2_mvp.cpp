@@ -2134,6 +2134,226 @@ void test_s3_health_json_serialization_full_12_nodes_and_buffer_safety(void) {
 
 // ---- Pre-road-test safety regressions (items 2-7) ----
 
+// ---- Alarm rules on a two-axle module: the wheels are compared, heat alone is not a fault ----
+constexpr int kCoolDownSec = static_cast<int>(kAlarmClearMs / 1000U) + 8; // An alarm goes out only after this much calm
+
+struct RoadWheel {
+    float tempC;
+    float rms;
+    float kurt = 3.0f;
+    float hf   = 0.62f;
+};
+
+struct TwoAxleTrip {
+    rules::RuleEngine e;
+    uint32_t t    = 1000U;
+    int      reds = 0;    // How many times STOP came on
+    int      yellows = 0;
+    int      prev = 0;
+
+    TwoAxleTrip() {
+        e.init();
+        e.config().vehicleClass = rules::VEHICLE_TRUCK;
+        e.assignNodeSlot(0x770010U, rules::SLOT_TRACTOR_A1, rules::SIDE_BOTH);
+        e.assignNodeSlot(0x770011U, rules::SLOT_TRACTOR_A2, rules::SIDE_BOTH);
+    }
+    static can2::AxleTelemetry frame(uint32_t id, const RoadWheel& l, const RoadWheel& r, uint8_t flags) {
+        can2::AxleTelemetry f{};
+        f.nodeId = id;
+        f.tempLeftC = l.tempC;          f.tempRightC = r.tempC;
+        f.vibRmsLeft = l.rms;           f.vibRmsRight = r.rms;
+        f.vibPeakLeft = l.rms * 4.0f;   f.vibPeakRight = r.rms * 4.0f;
+        f.crestLeft = 4.0f;             f.crestRight = 4.0f;
+        f.kurtosisLeft = l.kurt;        f.kurtosisRight = r.kurt;
+        f.hfEnergyLeft = l.hf;          f.hfEnergyRight = r.hf;
+        f.statusFlags = flags;
+        return f;
+    }
+    void sec(const RoadWheel& a1l, const RoadWheel& a1r, const RoadWheel& a2l, const RoadWheel& a2r,
+             uint8_t flags1 = can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OK) {
+        t += 1000U;
+        e.onAxleTelemetry(frame(0x770010U, a1l, a1r, flags1), false, t);
+        e.onAxleTelemetry(frame(0x770011U, a2l, a2r, can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OK), false, t);
+        e.update(t);
+        const int sev = e.indicator().driverSeverity;
+        if (sev == rules::SEV_RED && prev != rules::SEV_RED) ++reds;
+        if (sev == rules::SEV_YELLOW && prev < rules::SEV_YELLOW) ++yellows;
+        prev = sev;
+    }
+};
+
+void test_rules_long_descent_heats_all_wheels_without_false_stop(void) {
+    // All four wheels climb evenly to 112 C, with the usual spread between brakes, and cool down again
+    TwoAxleTrip trip;
+    for (int i = 0; i < 1500; ++i) {
+        const float up = std::min(1.0f, static_cast<float>(i) / 600.0f);
+        const float down = std::max(0.0f, static_cast<float>(i - 900) / 600.0f);
+        const float heat = 90.0f * (up - down * 0.7f);
+        trip.sec({22 + heat, 1.4f}, {20 + heat * 0.9f, 1.4f}, {20 + heat * 0.85f, 1.4f}, {21 + heat * 0.8f, 1.4f});
+        TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, trip.e.indicator().driverSeverity);
+    }
+
+    // Too hot for a bearing is still an alarm, even when it is even
+    TwoAxleTrip hot;
+    for (int i = 0; i < 70; ++i) hot.sec({125, 1.4f}, {123, 1.4f}, {121, 1.4f}, {122, 1.4f});
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_YELLOW, hot.e.indicator().driverSeverity);
+    TEST_ASSERT_EQUAL_STRING("ALL_WHEELS_HOT", hot.e.nodes()[0].lastReason);
+    // A thermocouple that opens now does not turn an even heat into STOP
+    for (int i = 0; i < 30; ++i) {
+        hot.sec({25, 1.4f}, {123, 1.4f}, {121, 1.4f}, {122, 1.4f}, can2::FLAG_LEFT_OPEN | can2::FLAG_RIGHT_OK);
+    }
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_YELLOW, hot.e.indicator().driverSeverity);
+    for (int i = 0; i < 8; ++i) hot.sec({145, 1.4f}, {143, 1.4f}, {141, 1.4f}, {142, 1.4f});
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, hot.e.indicator().driverSeverity);
+
+    // All brakes dragging a little: 100 C does not go away for half an hour -> the driver is told
+    TwoAxleTrip longHeat;
+    for (int i = 0; i < 1700; ++i) longHeat.sec({100, 1.4f}, {99, 1.4f}, {98, 1.4f}, {97, 1.4f});
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, longHeat.e.indicator().driverSeverity);
+    for (int i = 0; i < 200; ++i) longHeat.sec({100, 1.4f}, {99, 1.4f}, {98, 1.4f}, {97, 1.4f});
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_YELLOW, longHeat.e.indicator().driverSeverity);
+
+    // One wheel standing out on the same descent is found at once
+    TwoAxleTrip one;
+    for (int i = 0; i < 8; ++i) one.sec({130, 1.4f}, {88, 1.4f}, {86, 1.4f}, {85, 1.4f});
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, one.e.indicator().driverSeverity);
+    TEST_ASSERT_EQUAL_STRING("T1-L", one.e.indicator().wheelCode);
+}
+
+void test_rules_whole_axle_dragging_is_compared_with_the_other_axle(void) {
+    TwoAxleTrip trip;
+    for (int i = 0; i < 70; ++i) trip.sec({25, 1.4f}, {25, 1.4f}, {65, 1.4f}, {64, 1.4f});
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_YELLOW, trip.e.indicator().driverSeverity);
+    TEST_ASSERT_EQUAL_STRING("AXLE_TEMP_HIGH", trip.e.nodes()[1].lastReason);
+    TEST_ASSERT_EQUAL_STRING("NORMAL", trip.e.nodes()[0].lastReason);
+    for (int i = 0; i < 8; ++i) trip.sec({30, 1.4f}, {30, 1.4f}, {99, 1.4f}, {97, 1.4f});
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, trip.e.indicator().driverSeverity);
+    TEST_ASSERT_EQUAL_STRING("AXLE_TEMP_HIGH", trip.e.nodes()[1].lastReason);
+    TEST_ASSERT_EQUAL_STRING("AXLE_TEMP_HIGH",
+                             blelr2::decodeReasonCode(blelr2::encodeReasonCode("AXLE_TEMP_HIGH")));
+    TEST_ASSERT_EQUAL_STRING("ALL_WHEELS_HOT",
+                             blelr2::decodeReasonCode(blelr2::encodeReasonCode("ALL_WHEELS_HOT")));
+
+    // A trailer axle is never compared with a tractor axle
+    rules::RuleEngine apart;
+    apart.init();
+    apart.assignNodeSlot(0x770010U, rules::SLOT_TRACTOR_A1, rules::SIDE_BOTH);
+    apart.assignNodeSlot(0x770012U, rules::SLOT_TRAILER_A1, rules::SIDE_BOTH);
+    uint32_t t = 1000U;
+    for (int i = 0; i < 90; ++i) {
+        t += 1000U;
+        const uint8_t ok = can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OK;
+        apart.onAxleTelemetry(TwoAxleTrip::frame(0x770010U, {25, 1.4f}, {25, 1.4f}, ok), false, t);
+        apart.onAxleTelemetry(TwoAxleTrip::frame(0x770012U, {62, 1.4f}, {61, 1.4f}, ok), true, t);
+        apart.update(t);
+    }
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, apart.indicator().driverSeverity);
+}
+
+void test_rules_stop_does_not_blink_on_the_edge_of_a_limit(void) {
+    // A caliper that keeps the wheel around 95 C: one STOP for the whole time
+    TwoAxleTrip trip;
+    for (int i = 0; i < 900; ++i) {
+        trip.sec({95.0f + 1.5f * std::sin(static_cast<float>(i) / 12.0f), 1.4f}, {40, 1.4f}, {38, 1.4f}, {38, 1.4f});
+    }
+    TEST_ASSERT_EQUAL_INT(1, trip.reds);
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, trip.e.indicator().driverSeverity);
+    TEST_ASSERT_FALSE(trip.e.acknowledgeHeldAlarms());
+
+    // Vibration that comes and goes: 7 s bad, 5 s better
+    TwoAxleTrip vib;
+    vib.e.setVehicleSpeed(true, 80.0f);
+    for (int i = 0; i < 300; ++i) {
+        vib.sec({30, (i % 12 < 7) ? 9.5f : 5.5f}, {30, 1.4f}, {30, 1.4f}, {30, 1.4f});
+        if (i % 12 == 11) TEST_ASSERT_FALSE(vib.e.acknowledgeHeldAlarms());
+    }
+    TEST_ASSERT_EQUAL_INT(1, vib.reds);
+
+    // Real calm on the road ends the alarm by itself after a minute, not after a few seconds
+    for (int i = 0; i < 50; ++i) vib.sec({30, 1.4f}, {30, 1.4f}, {30, 1.4f}, {30, 1.4f});
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, vib.e.indicator().driverSeverity);
+    TEST_ASSERT_EQUAL_STRING("VIB_SPIKE", vib.e.nodes()[0].lastReason);
+    for (int i = 50; i < kCoolDownSec; ++i) vib.sec({30, 1.4f}, {30, 1.4f}, {30, 1.4f}, {30, 1.4f});
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, vib.e.indicator().driverSeverity);
+
+    // Parked, a broken bearing is silent: silence is no proof, but the mechanic may clear the alarm
+    TwoAxleTrip parked;
+    parked.e.setVehicleSpeed(true, 80.0f);
+    for (int i = 0; i < 20; ++i) parked.sec({30, 9.5f}, {30, 1.4f}, {30, 1.4f}, {30, 1.4f});
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, parked.e.indicator().driverSeverity);
+    parked.e.setVehicleSpeed(true, 0.0f);
+    for (int i = 0; i < 300; ++i) parked.sec({30, 0.1f}, {30, 0.1f}, {30, 0.1f}, {30, 0.1f});
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, parked.e.indicator().driverSeverity);
+    TEST_ASSERT_TRUE(parked.e.acknowledgeHeldAlarms());
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, parked.e.indicator().driverSeverity);
+}
+
+void test_rules_saved_wheel_norm_catches_wear_over_many_trips(void) {
+    // The left wheel gets a little louder on every trip. The module is switched off in between.
+    auto drive = [](TwoAxleTrip& trip, float wear, int seconds) {
+        trip.e.setVehicleSpeed(true, 80.0f);
+        for (int i = 0; i < seconds; ++i) {
+            const float road = 1.4f + 0.15f * std::sin(static_cast<float>(i) / 5.0f);
+            trip.sec({30, road * wear}, {30, road}, {30, road}, {30, road});
+        }
+    };
+    constexpr uint32_t kId = 0x770010U;
+    rules::SavedAxleNorm saved{};
+    bool haveNorm = false;
+    int  warnedWithNorm = 0, warnedWithout = 0;
+    for (int day = 0; day < 10; ++day) {
+        const float wear = 1.0f + 1.2f * static_cast<float>(day) / 9.0f;
+        TwoAxleTrip kept;
+        if (haveNorm) TEST_ASSERT_TRUE(kept.e.importNorm(kId, saved));
+        drive(kept, wear, 1200);
+        haveNorm = kept.e.exportNorm(kId, saved);
+        TEST_ASSERT_TRUE(haveNorm);
+        warnedWithNorm += (kept.yellows > 0) ? 1 : 0;
+
+        TwoAxleTrip fresh;
+        drive(fresh, wear, 1200);
+        warnedWithout += (fresh.yellows > 0) ? 1 : 0;
+    }
+    TEST_ASSERT_EQUAL_INT(0, warnedWithout);
+    TEST_ASSERT_TRUE(warnedWithNorm >= 1);
+    TEST_ASSERT_TRUE(saved.wheel[0].samples <= kBaselineMatureSamples);
+
+    // Nonsense in flash is refused and the wheel simply learns anew
+    rules::SavedAxleNorm bad = saved;
+    bad.wheel[1].meanRms = NAN;
+    TwoAxleTrip fresh;
+    TEST_ASSERT_FALSE(fresh.e.importNorm(kId, bad));
+    TEST_ASSERT_FALSE(fresh.e.importNorm(0x123456U, saved));
+    TEST_ASSERT_FALSE(fresh.e.exportNorm(kId, bad));
+    TEST_ASSERT_FALSE(fresh.e.nodes()[0].baseLeft.ready);
+}
+
+void test_rules_cab_speed_decides_whether_the_wheel_rolls(void) {
+    // Engine idling shakes a parked tractor: with the speed known nothing is learned from it
+    TwoAxleTrip idle;
+    idle.e.setVehicleSpeed(true, 0.0f);
+    for (int i = 0; i < 20; ++i)  idle.sec({25, 0.1f}, {25, 0.1f}, {25, 0.1f}, {25, 0.1f});
+    for (int i = 0; i < 200; ++i) idle.sec({25, 0.6f}, {25, 0.6f}, {25, 0.6f}, {25, 0.6f});
+    TEST_ASSERT_EQUAL_UINT32(0U, idle.e.nodes()[0].baseLeft.samples);
+    // Creeping in a yard is rolling, but not a speed to learn the norm at
+    idle.e.setVehicleSpeed(true, 12.0f);
+    for (int i = 0; i < 50; ++i)  idle.sec({25, 0.6f}, {25, 0.6f}, {25, 0.6f}, {25, 0.6f});
+    TEST_ASSERT_TRUE(idle.e.nodes()[0].baseLeft.moving);
+    TEST_ASSERT_EQUAL_UINT32(0U, idle.e.nodes()[0].baseLeft.samples);
+
+    // Switched on at 85 km/h: no idle floor was ever seen, the wheel still counts as rolling
+    TwoAxleTrip onRoad;
+    onRoad.e.setVehicleSpeed(true, 85.0f);
+    for (int i = 0; i < 130; ++i) onRoad.sec({25, 1.4f}, {25, 1.4f}, {25, 1.4f}, {25, 1.4f});
+    TEST_ASSERT_TRUE(onRoad.e.nodes()[0].baseLeft.ready);
+
+    // Speed lost (no GPS): back to judging by vibration
+    onRoad.e.setVehicleSpeed(false, 0.0f);
+    onRoad.sec({25, 1.4f}, {25, 1.4f}, {25, 1.4f}, {25, 1.4f});
+    onRoad.sec({25, 0.1f}, {25, 0.1f}, {25, 0.1f}, {25, 0.1f});
+    TEST_ASSERT_FALSE(onRoad.e.nodes()[0].baseLeft.moving);
+}
+
 void test_rule_engine_holds_alarm_when_thermocouple_opens_or_node_goes_offline(void) {
     // 1. Active thermal RED must NOT vanish if the thermocouple melts / opens
     rules::RuleEngine engine;
@@ -2165,7 +2385,7 @@ void test_rule_engine_holds_alarm_when_thermocouple_opens_or_node_goes_offline(v
     }
 
     // Reconnecting a cooled thermocouple lets the alarm decay naturally
-    for (int i = 0; i < 10; ++i) {
+    for (int i = 0; i < kCoolDownSec; ++i) {
         t += 1000U;
         can2::AxleTelemetry cool{0x550010U, 35.0f, 36.0f, 1.2f, 1.2f, 3.0f, 3.0f, 2.5f, 2.5f, 220, 220,
                                  can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OK, static_cast<uint8_t>(i + 40)};
@@ -2243,7 +2463,7 @@ void test_rule_engine_holds_alarm_when_thermocouple_opens_or_node_goes_offline(v
         loneC3.update(t);
     }
     TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, loneC3.indicator().driverSeverity);
-    for (int i = 0; i < 10; ++i) {
+    for (int i = 0; i < kCoolDownSec; ++i) {
         t += 1000U;
         loneC3.onAxleTelemetry(singleSensorFrame(0xAA3001U, 35.0f, 1.0f), false, t);
         loneC3.update(t);
@@ -2269,7 +2489,7 @@ void test_rule_engine_holds_alarm_when_thermocouple_opens_or_node_goes_offline(v
     TEST_ASSERT_FALSE(preOpen.acknowledgeHeldAlarms());
     TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, preOpen.indicator().driverSeverity);
     // Once LEFT cools down on its own live sensor, alarm decays cleanly to GREEN
-    for (int i = 0; i < 10; ++i) {
+    for (int i = 0; i < kCoolDownSec; ++i) {
         t += 1000U;
         can2::AxleTelemetry coolL{0x550099U, 35.0f, 25.0f, 1.2f, 1.2f, 3.0f, 3.0f, 2.6f, 2.6f, 200, 200,
                                   can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OPEN, static_cast<uint8_t>(i + 20)};
@@ -2277,6 +2497,39 @@ void test_rule_engine_holds_alarm_when_thermocouple_opens_or_node_goes_offline(v
         preOpen.update(t);
     }
     TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, preOpen.indicator().driverSeverity);
+}
+
+void test_cab_whole_axle_alarm_shows_axle_difference_and_one_press_confirms_it(void) {
+    cab::CabState st;
+    st.init(0xA1B2C3U, 10U, "3.1.0");
+    st.setPairedTrailer(0x200042U, "TL_042");
+    blelr2::PacketHeaderV3 hdr{};
+    hdr.senderId24 = 0x200042U; hdr.bootCount = 1U; hdr.seq = 1U;
+    blelr2::ModulePayloadV3 body{};
+    body.role           = blelr2::ROLE_TRAILER;
+    std::snprintf(body.assetId, sizeof(body.assetId), "TL_042");
+    body.axleTotalCount = 3U; body.axle1Num = 1U; body.axle2Num = 3U;
+    body.driverSeverity = rules::SEV_RED;
+    body.alarmId        = 21U;
+    body.reasonCode     = blelr2::REASON_AXLE_TEMP_HIGH;
+    std::snprintf(body.wheelCode, sizeof(body.wheelCode), "P1-R");
+    const int16_t deciC[4] = {980, 1000, 300, 320};
+    for (int i = 0; i < 4; ++i) {
+        body.wheels[i].tempDeciC  = deciC[i];
+        body.wheels[i].wheelFlags = blelr2::WHL_FLAG_TEMP_OK;
+        if (i < 2) body.wheels[i].wheelFlags |= blelr2::WHL_FLAG_ALARM_HOT | blelr2::WHL_FLAG_ALARM_RED;
+    }
+    st.onModulePacket(hdr, body, -70, 1000U);
+    st.update(1100U);
+    auto snap = st.snapshot();
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_RED_FULL, snap.screen);
+    TEST_ASSERT_TRUE(snap.alarmDeltaC > 60.0f); // against the other axle, not "2" against the partner wheel
+
+    st.onKnobPress(2000U);
+    st.update(2100U);
+    snap = st.snapshot();
+    TEST_ASSERT_TRUE(snap.redAcked);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_OFF, snap.buzzerPattern);
 }
 
 void test_cab_holds_red_and_yellow_alarm_on_module_silence_until_driver_ack(void) {
@@ -3225,6 +3478,12 @@ int main(int argc, char** argv) {
     RUN_TEST(test_s3_link_health_seq_loss_uptime_resync_and_offline_seconds);
     RUN_TEST(test_s3_health_json_serialization_full_12_nodes_and_buffer_safety);
     RUN_TEST(test_rule_engine_holds_alarm_when_thermocouple_opens_or_node_goes_offline);
+    RUN_TEST(test_rules_long_descent_heats_all_wheels_without_false_stop);
+    RUN_TEST(test_rules_whole_axle_dragging_is_compared_with_the_other_axle);
+    RUN_TEST(test_rules_stop_does_not_blink_on_the_edge_of_a_limit);
+    RUN_TEST(test_rules_saved_wheel_norm_catches_wear_over_many_trips);
+    RUN_TEST(test_rules_cab_speed_decides_whether_the_wheel_rolls);
+    RUN_TEST(test_cab_whole_axle_alarm_shows_axle_difference_and_one_press_confirms_it);
     RUN_TEST(test_cab_holds_red_and_yellow_alarm_on_module_silence_until_driver_ack);
     RUN_TEST(test_cab_multiple_red_wheels_each_sound_and_track_ack_independently);
     RUN_TEST(test_rule_engine_side_does_not_bounce_while_alarm_active_and_newest_red_wins);

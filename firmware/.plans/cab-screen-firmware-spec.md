@@ -308,6 +308,8 @@ tools/cab_provision/                    скрипт монтажника
 | `BASELINE_ZSCORE_DRIFT` | Вібрація вища, ніж зазвичай |
 | `VIB_SPIKE` | Сильна вібрація |
 | `SENSOR_WEAK_SIGNAL` | Датчик не чути. Перевір кабель |
+| `AXLE_TEMP_HIGH` | Уся вісь гарячіша за іншу. Перевір гальма |
+| `ALL_WHEELS_HOT` | Усі колеса гарячі. Дай гальмам охолонути |
 
 `COBBLESTONE_FILTERED` і `POTHOLE_GUARD` водієві не показуємо.
 

@@ -76,7 +76,9 @@ enum ReasonCode : uint8_t {
     REASON_VIB_SPIKE            = 5,
     REASON_COBBLESTONE_FILTERED = 6,
     REASON_POTHOLE_GUARD        = 7,
-    REASON_SENSOR_WEAK_SIGNAL   = 8
+    REASON_SENSOR_WEAK_SIGNAL   = 8,
+    REASON_AXLE_TEMP_HIGH       = 9,  // Both wheels of an axle much hotter than the other axle
+    REASON_ALL_WHEELS_HOT       = 10  // Every wheel evenly hot (long descent)
 };
 
 inline ReasonCode encodeReasonCode(const char* reason) {
@@ -89,6 +91,8 @@ inline ReasonCode encodeReasonCode(const char* reason) {
     if (std::strcmp(reason, "COBBLESTONE_FILTERED") == 0) return REASON_COBBLESTONE_FILTERED;
     if (std::strcmp(reason, "POTHOLE_GUARD") == 0)        return REASON_POTHOLE_GUARD;
     if (std::strcmp(reason, "SENSOR_WEAK_SIGNAL") == 0)   return REASON_SENSOR_WEAK_SIGNAL;
+    if (std::strcmp(reason, "AXLE_TEMP_HIGH") == 0)       return REASON_AXLE_TEMP_HIGH;
+    if (std::strcmp(reason, "ALL_WHEELS_HOT") == 0)       return REASON_ALL_WHEELS_HOT;
     return REASON_NORMAL;
 }
 
@@ -102,6 +106,8 @@ inline const char* decodeReasonCode(uint8_t code) {
         case REASON_COBBLESTONE_FILTERED: return "COBBLESTONE_FILTERED";
         case REASON_POTHOLE_GUARD:        return "POTHOLE_GUARD";
         case REASON_SENSOR_WEAK_SIGNAL:   return "SENSOR_WEAK_SIGNAL";
+        case REASON_AXLE_TEMP_HIGH:       return "AXLE_TEMP_HIGH";
+        case REASON_ALL_WHEELS_HOT:       return "ALL_WHEELS_HOT";
         default:                          return "NORMAL";
     }
 }

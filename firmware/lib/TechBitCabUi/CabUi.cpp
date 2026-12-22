@@ -955,7 +955,9 @@ void CabUi::updateRightPanel(const cab::CabSnapshot& snap) {
         }
 
         char met[64];
-        if (snap.alarmTempValid) {
+        if (snap.alarmTempValid && snap.alarmReasonCode == blelr2::REASON_ALL_WHEELS_HOT) {
+            std::snprintf(met, sizeof(met), "%.0f°C", snap.alarmTempC); // Evenly hot: a difference says nothing
+        } else if (snap.alarmTempValid) {
             std::snprintf(met, sizeof(met), "%.0f°C  ·  Δ %.0f°", snap.alarmTempC, snap.alarmDeltaC);
         } else {
             std::snprintf(met, sizeof(met), "%s", tr(STR_TEMP_SENSOR_FAULT));
@@ -1061,6 +1063,8 @@ void CabUi::updateRedScreen(const cab::CabSnapshot& snap, uint32_t nowMs) {
     } else if (alarmUnitLost) {
         std::snprintf(met, sizeof(met), tr(STR_RED_METRICS_LOST_FMT),
                       snap.alarmTempC, snap.alarmDeltaC);
+    } else if (snap.alarmReasonCode == blelr2::REASON_ALL_WHEELS_HOT) {
+        std::snprintf(met, sizeof(met), "%.0f°C", snap.alarmTempC);
     } else {
         std::snprintf(met, sizeof(met), tr(STR_RED_METRICS_FMT), snap.alarmTempC, snap.alarmDeltaC);
     }

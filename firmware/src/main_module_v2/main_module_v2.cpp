@@ -107,6 +107,20 @@ bool                   g_clip[4]        = {};
 uint16_t               g_winCount       = 0;
 FourWheelTempsV2       g_temps{};
 
+// Learned wheel norms live in NVS: trailer power comes and goes with the ignition, and a norm learned
+// anew on every trip would accept a wheel that is already failing.
+struct NormBlob {
+    uint32_t            version;
+    uint8_t             role;
+    uint8_t             axle1Num;
+    uint8_t             axle2Num;
+    uint8_t             vehicleClass;
+    rules::SavedAxleNorm axle[2];
+};
+static constexpr uint32_t kNormBlobVersion  = 1U;  // Raise when kMvToMmS or the analog gain changes: old norms are then wrong
+static constexpr uint32_t kNormSaveSamples  = 240U; // One sample per wheel per second: a write each minute of driving. Learning ends after an hour, so do the writes
+uint32_t               g_normSavedSamples = 0;
+
 uint32_t               g_lastEvalMs     = 0;
 uint32_t               g_lastBleTxMs    = 0;
 uint32_t               g_lastSdRetryMs  = 0;
@@ -183,6 +197,61 @@ void applyDefaultAxlesForRole(blelr2::ModuleRole role) {
     }
 }
 
+uint32_t axleNodeId(uint8_t axleIdx) {
+    return (g_moduleId24 & 0xFFFFFEU) | (axleIdx & 1U);
+}
+
+// Fills the blob with what has been learned so far; returns the number of samples in it.
+uint32_t collectNorm(NormBlob& blob) {
+    blob = NormBlob{};
+    blob.version      = kNormBlobVersion;
+    blob.role         = static_cast<uint8_t>(g_role);
+    blob.axle1Num     = g_axle1Num;
+    blob.axle2Num     = g_axle2Num;
+    blob.vehicleClass = static_cast<uint8_t>(g_rules.config().vehicleClass);
+    uint32_t samples = 0U;
+    for (uint8_t a = 0; a < (g_axle2Num > 0U ? 2U : 1U); ++a) {
+        if (!g_rules.exportNorm(axleNodeId(a), blob.axle[a])) continue;
+        samples += blob.axle[a].wheel[0].samples + blob.axle[a].wheel[1].samples;
+    }
+    return samples;
+}
+
+void saveNormIfLearned() {
+    static NormBlob blob;
+    const uint32_t samples = collectNorm(blob);
+    if (samples < g_normSavedSamples + kNormSaveSamples) return;
+    g_prefs.begin("tb_m2", false);
+    if (g_prefs.putBytes("norm", &blob, sizeof(blob)) == sizeof(blob)) g_normSavedSamples = samples;
+    g_prefs.end();
+}
+
+// g_prefs must be open. A norm from another role, axle layout or firmware scale is not ours.
+void loadNormFromOpenPrefs() {
+    static NormBlob blob;
+    g_normSavedSamples = 0U;
+    if (g_prefs.getBytesLength("norm") != sizeof(blob) ||
+        g_prefs.getBytes("norm", &blob, sizeof(blob)) != sizeof(blob) ||
+        blob.version != kNormBlobVersion || blob.role != static_cast<uint8_t>(g_role) ||
+        blob.axle1Num != g_axle1Num || blob.axle2Num != g_axle2Num ||
+        blob.vehicleClass != static_cast<uint8_t>(g_rules.config().vehicleClass)) {
+        return;
+    }
+    for (uint8_t a = 0; a < (g_axle2Num > 0U ? 2U : 1U); ++a) {
+        if (!g_rules.importNorm(axleNodeId(a), blob.axle[a])) continue;
+        g_normSavedSamples += blob.axle[a].wheel[0].samples + blob.axle[a].wheel[1].samples;
+    }
+}
+
+// Sensors moved to other wheels, or a wheel was repaired: what was learned no longer applies.
+void forgetNorm() {
+    g_rules.resetBaselines();
+    g_normSavedSamples = 0U;
+    g_prefs.begin("tb_m2", false);
+    g_prefs.remove("norm");
+    g_prefs.end();
+}
+
 void loadStateFromNvs() {
     g_prefs.begin("tb_m2", false);
     g_role = (g_prefs.getUChar("role", 0) == 1) ? blelr2::ROLE_TRAILER : blelr2::ROLE_TRACTOR;
@@ -224,6 +293,10 @@ void loadStateFromNvs() {
     cfg.tempCritC           = g_prefs.getFloat("t_crit", cfg.tempCritC);
     cfg.axleTempDeltaWarnC  = g_prefs.getFloat("dt_warn", cfg.axleTempDeltaWarnC);
     cfg.axleTempDeltaCritC  = g_prefs.getFloat("dt_crit", cfg.axleTempDeltaCritC);
+    cfg.crossAxleDeltaWarnC = g_prefs.getFloat("ax_warn", cfg.crossAxleDeltaWarnC);
+    cfg.crossAxleDeltaCritC = g_prefs.getFloat("ax_crit", cfg.crossAxleDeltaCritC);
+    cfg.evenHeatWarnC       = g_prefs.getFloat("ev_warn", cfg.evenHeatWarnC);
+    cfg.evenHeatCritC       = g_prefs.getFloat("ev_crit", cfg.evenHeatCritC);
     cfg.vibWarnRmsMmS       = g_prefs.getFloat("v_warn", cfg.vibWarnRmsMmS);
     cfg.vibCritRmsMmS       = g_prefs.getFloat("v_crit", cfg.vibCritRmsMmS);
     cfg.vibDeltaRatioWarn   = g_prefs.getFloat("v_rat", cfg.vibDeltaRatioWarn);
@@ -242,9 +315,10 @@ void loadStateFromNvs() {
     // Spec 5.3: increment & commit bootCount BEFORE transmitting any AES-CCM packet!
     g_bootId = g_prefs.getUInt("boot_n", 0) + 1U;
     g_prefs.putUInt("boot_n", g_bootId);
-    g_prefs.end();
 
     assignModuleAxleSlots();
+    loadNormFromOpenPrefs();
+    g_prefs.end();
 }
 
 void saveConfigToNvs() {
@@ -260,6 +334,10 @@ void saveConfigToNvs() {
     g_prefs.putFloat("t_crit", cfg.tempCritC);
     g_prefs.putFloat("dt_warn", cfg.axleTempDeltaWarnC);
     g_prefs.putFloat("dt_crit", cfg.axleTempDeltaCritC);
+    g_prefs.putFloat("ax_warn", cfg.crossAxleDeltaWarnC);
+    g_prefs.putFloat("ax_crit", cfg.crossAxleDeltaCritC);
+    g_prefs.putFloat("ev_warn", cfg.evenHeatWarnC);
+    g_prefs.putFloat("ev_crit", cfg.evenHeatCritC);
     g_prefs.putFloat("v_warn", cfg.vibWarnRmsMmS);
     g_prefs.putFloat("v_crit", cfg.vibCritRmsMmS);
     g_prefs.putFloat("v_rat", cfg.vibDeltaRatioWarn);
@@ -337,7 +415,7 @@ can2::AxleTelemetry buildAxleTelemetry(uint8_t axleIdx, float invN) {
     const int r = axleIdx * 2 + 1;
 
     can2::AxleTelemetry t{};
-    t.nodeId     = (g_moduleId24 & 0xFFFFFEU) | (axleIdx & 1U);
+    t.nodeId     = axleNodeId(axleIdx);
     t.tempLeftC  = g_temps.tempC[l];
     t.tempRightC = g_temps.tempC[r];
 
@@ -443,7 +521,8 @@ bool buildAndSealModulePacketV3(uint32_t nowMs, uint8_t outWire[blelr2::kModuleW
         if (b.silent)                wf |= blelr2::WHL_FLAG_SILENT;
         if (b.ready)                 wf |= blelr2::WHL_FLAG_BASE_READY;
         if (!g_rules.config().silentPilotMode &&
-            (ax->yellowLatched || ax->redLatched) && (ax->rightIsHotSide == right)) {
+            (ax->yellowLatched || ax->redLatched) &&
+            (ax->rightIsHotSide == right || ax->thermalAxleLatched)) { // a whole hot axle marks both its wheels
             wf |= blelr2::WHL_FLAG_ALARM_HOT;
             if (ax->redLatched) {
                 wf |= blelr2::WHL_FLAG_ALARM_RED;
@@ -679,12 +758,14 @@ void handleCli(const char* line) {
         applyDefaultAxlesForRole(g_role);
         assignModuleAxleSlots();
         saveConfigToNvs();
+        forgetNorm();
         Serial.println("[M2] Role -> TRACTOR (axles 2: 1,2)");
     } else if (std::strcmp(line, "role trailer") == 0) {
         g_role = blelr2::ROLE_TRAILER;
         applyDefaultAxlesForRole(g_role);
         assignModuleAxleSlots();
         saveConfigToNvs();
+        forgetNorm();
         Serial.println("[M2] Role -> TRAILER (axles 3: 1,3)");
     } else if (std::strncmp(line, "asset ", 6) == 0) {
         const char* id = line + 6;
@@ -705,6 +786,7 @@ void handleCli(const char* line) {
             g_axle2Num       = static_cast<uint8_t>(a2);
             assignModuleAxleSlots();
             saveConfigToNvs();
+            forgetNorm();
             Serial.printf("[M2] Axles -> total=%u ch1=%u ch2=%u\n", tot, a1, a2);
         } else {
             Serial.println("[M2] ERR usage: set axles <total 1..4> <ax1 1..tot> <ax2 0..tot>");
@@ -733,12 +815,12 @@ void handleCli(const char* line) {
         Serial.printf("[M2 SELFTEST] AES-128-CCM RFC 3610: %s\n", ok ? "PASS" : "FAIL");
     } else if (std::strcmp(line, "vehicle crossover") == 0) {
         g_rules.config().vehicleClass = rules::VEHICLE_CROSSOVER;
-        g_rules.resetBaselines();
+        forgetNorm();
         saveConfigToNvs();
         Serial.println("[M2] Vehicle class -> CROSSOVER");
     } else if (std::strcmp(line, "vehicle truck") == 0) {
         g_rules.config().vehicleClass = rules::VEHICLE_TRUCK;
-        g_rules.resetBaselines();
+        forgetNorm();
         saveConfigToNvs();
         Serial.println("[M2] Vehicle class -> TRUCK");
     } else if (std::strcmp(line, "shadow on") == 0 || std::strcmp(line, "shadow off") == 0) {
@@ -757,8 +839,8 @@ void handleCli(const char* line) {
         updateActiveAlarmId();
         Serial.printf("[M2] Held alarms acknowledged (cleared=%s).\n", cleared ? "YES" : "NO");
     } else if (std::strcmp(line, "relearn") == 0) {
-        g_rules.resetBaselines();
-        Serial.println("[M2] Auto-Baseline reset.");
+        forgetNorm();
+        Serial.println("[M2] Auto-Baseline reset, saved norm erased.");
     } else if (std::strncmp(line, "cfg ", 4) == 0) {
         if (rules::applyJsonConfigUpdate(line + 4, g_rules.config())) {
             saveConfigToNvs();
@@ -957,8 +1039,10 @@ void loop() {
             g_blackBox.pushSample(utcSec, ax2);
         }
 
+        g_rules.setVehicleSpeed(g_cabSpeedValid, g_cabSpeedKmh);
         const rules::BurstTriggerEvent trig = g_rules.update(nowMs);
         updateActiveAlarmId();
+        saveNormIfLearned();
         if (trig.triggered) {
             saveBlackBoxEvent(trig, nowMs);
         }

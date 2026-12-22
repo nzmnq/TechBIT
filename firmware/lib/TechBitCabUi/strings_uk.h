@@ -166,6 +166,10 @@ inline const char* trReason(uint8_t reasonCode) {
             return "Сильна вібрація";
         case blelr2::REASON_SENSOR_WEAK_SIGNAL:
             return "Датчик не чути. Перевір кабель";
+        case blelr2::REASON_AXLE_TEMP_HIGH:
+            return "Уся вісь гарячіша за іншу. Перевір гальма";
+        case blelr2::REASON_ALL_WHEELS_HOT:
+            return "Усі колеса гарячі. Дай гальмам охолонути";
         default:
             return "";
     }
