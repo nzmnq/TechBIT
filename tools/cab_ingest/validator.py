@@ -36,6 +36,8 @@ REASON_UK: Dict[str, str] = {
     "BASELINE_ZSCORE_DRIFT": "Вібрація вища, ніж зазвичай",
     "VIB_SPIKE": "Сильна вібрація",
     "SENSOR_WEAK_SIGNAL": "Датчик не чути. Перевірте кабель",
+    "AXLE_TEMP_HIGH": "Уся вісь гарячіша за іншу. Перевірте гальма",
+    "ALL_WHEELS_HOT": "Усі колеса гарячі. Дайте гальмам охолонути",
     "COBBLESTONE_FILTERED": "Бруківка / нерівна дорога (відфільтровано)",
     "POTHOLE_GUARD": "Одиночний удар об яму (відфільтровано)",
     "NORMAL": "Норма",
@@ -228,6 +230,13 @@ def _compute_wheel_metrics(
             d = abs(temps[0] - temps[1])
             if d > max_delta:
                 max_delta = round(d, 1)
+
+    # Both wheels of one axle are hot: the number that matters is how far the axle is above the others
+    alarm_axle = alarm_wheel[:2]
+    others = [t for k, ts in axle_temps.items() if k[0] == alarm_axle[:1] and k != alarm_axle for t in ts]
+    if reason == "AXLE_TEMP_HIGH" and axle_temps.get(alarm_axle) and others:
+        own = axle_temps[alarm_axle]
+        max_delta = round(max(max_delta, sum(own) / len(own) - sum(others) / len(others)), 1)
 
     if rec_type == "moving_with_red":
         highest_sev = 3
