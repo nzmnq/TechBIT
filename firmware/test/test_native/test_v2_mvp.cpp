@@ -1366,6 +1366,24 @@ void test_cab_queue_codec_binary_json_and_corrupt_rejection(void) {
     TEST_ASSERT_FALSE(cab::parseIngestAckContainsId("{\"ack\":[\"17-4210\"],\"cfg\":3}", "17-4211"));
 }
 
+// Regression: the modem task stamps GNSS a few ms after the BLE/UI task took its own nowMs, so the age is negative
+void test_cab_gnss_stamped_slightly_later_than_now_is_fresh(void) {
+    cab::CabState st;
+    st.init(0xA1B2C3U, 5U, "3.0.0");
+    cab::GnssTelemetry g{};
+    g.quality = 2U; g.speedKmhX10 = 750U; g.utcSec = 1797674400UL; g.utcMs = 250U; g.latDeg = 49.84; g.lonDeg = 24.03;
+    st.onGnssUpdate(g, 1003U);
+
+    const blelr2::CabPayloadV3 early = st.buildCabPayload(1000U);
+    TEST_ASSERT_EQUAL_UINT16(750U, early.speedKmhX10);
+    TEST_ASSERT_EQUAL_UINT32(1797674400UL, early.utcSec);
+    TEST_ASSERT_EQUAL_UINT16(250U, early.utcMs);
+
+    // Still fresh at 10 s, stale right after
+    TEST_ASSERT_EQUAL_UINT16(750U, st.buildCabPayload(11003U).speedKmhX10);
+    TEST_ASSERT_EQUAL_UINT16(blelr2::kSpeedUnknown, st.buildCabPayload(11004U).speedKmhX10);
+}
+
 void test_cab_knob_wheel_traversal_skips_unsensed_middle_axle(void) {
     cab::CabState st;
     cab::DemoScript demo;
@@ -1959,6 +1977,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_cab_packet_builder_monotonic_nonce_across_reboot);
     RUN_TEST(test_cab_sun_clock_lviv_and_kyiv_solstices_and_equinoxes);
     RUN_TEST(test_cab_queue_codec_binary_json_and_corrupt_rejection);
+    RUN_TEST(test_cab_gnss_stamped_slightly_later_than_now_is_fresh);
     RUN_TEST(test_cab_knob_wheel_traversal_skips_unsensed_middle_axle);
     RUN_TEST(test_v1_vibration_only_mode_ignores_temperature_and_detects_bearing_fault);
     RUN_TEST(test_e2e_encrypted_v3_pipeline_main_module_to_cab_screen_and_ingest_json);
