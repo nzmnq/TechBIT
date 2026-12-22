@@ -447,7 +447,8 @@ void SimcomA7670Uplink::step(uint32_t nowMs, bool allowPower) {
                     pollNetworkClock(nowMs);
                 }
             }
-            if (nowMs - lastAtOkMs_ >= kModemSilenceResetMs) {
+            // sendAt() above stores a later millis() than nowMs, so nowMs - lastAtOkMs_ would wrap around
+            if (millis() - lastAtOkMs_ >= kModemSilenceResetMs) {
                 triggerRecovery(nowMs);
             }
             break;

@@ -14,6 +14,14 @@ static constexpr uint8_t kMainMenuCount    = 7U; // Причіп, Тема, Яс
 static constexpr uint8_t kServiceMenuCount = 6U; // Тягач, Осі причепа, Сигнал, Модем і GNSS, Вібрація, Самоперевірка
 static constexpr uint32_t kSelftestDurMs   = 4000U;
 
+// The modem task stamps GNSS with its own millis(), often a few ms after the caller took nowMs. A plain unsigned
+// age would wrap around to 2^32 then, so updates up to a second "in the future" count as fresh.
+bool gnssIsRecent(uint32_t nowMs, uint32_t updatedMs) {
+    static constexpr uint32_t kMaxAgeMs = 10000U;
+    static constexpr uint32_t kSkewMs   = 1000U;
+    return nowMs + kSkewMs - updatedMs <= kMaxAgeMs + kSkewMs;
+}
+
 void initDefaultUnit(UnitTelemetryState& u, bool isTrailer) {
     std::memset(&u, 0, sizeof(u));
     u.link           = MOD_LINK_NONE;
@@ -351,7 +359,7 @@ void CabState::onVbusSample(float vbusVolts, bool modemActive, uint32_t nowMs) {
 uint16_t CabState::computeEffectiveSpeedX10(uint32_t nowMs) const {
     const bool gnssFresh = (gnss_.quality >= 1U) &&
                            (gnss_.speedKmhX10 != blelr2::kSpeedUnknown) &&
-                           (nowMs - gnss_.lastUpdateMs <= 10000U);
+                           gnssIsRecent(nowMs, gnss_.lastUpdateMs);
     if (gnssFresh) {
         return gnss_.speedKmhX10;
     }
@@ -646,7 +654,7 @@ void CabState::evaluateAlarmsAndBuzzer(uint32_t nowMs) {
 void CabState::evaluateParkingAndBacklight(uint32_t nowMs) {
     const uint16_t speedX10 = computeEffectiveSpeedX10(nowMs);
     const bool gnssFresh = (gnss_.quality >= 1U) && (gnss_.speedKmhX10 != blelr2::kSpeedUnknown) &&
-                           (nowMs - gnss_.lastUpdateMs <= 10000U);
+                           gnssIsRecent(nowMs, gnss_.lastUpdateMs);
 
     // Spec 6.4: Speed > 5 km/h wakes screen
     if (speedX10 > kWakeSpeedX10) {
@@ -1146,9 +1154,10 @@ bool CabState::consumeSelftestRequest() {
 
 blelr2::CabPayloadV3 CabState::buildCabPayload(uint32_t nowMs) const {
     blelr2::CabPayloadV3 p{};
-    const bool gnssFresh = (gnss_.quality >= 1U) && (nowMs - gnss_.lastUpdateMs <= 10000U);
+    const bool gnssFresh = (gnss_.quality >= 1U) && gnssIsRecent(nowMs, gnss_.lastUpdateMs);
     if (gnssFresh && gnss_.utcSec >= 1700000000UL) {
-        const uint32_t elapsedMs = nowMs - gnss_.lastUpdateMs;
+        const int32_t ageMs = static_cast<int32_t>(nowMs - gnss_.lastUpdateMs);
+        const uint32_t elapsedMs = ageMs > 0 ? static_cast<uint32_t>(ageMs) : 0U;
         p.utcSec      = gnss_.utcSec + (elapsedMs / 1000U);
         p.utcMs       = static_cast<uint16_t>((gnss_.utcMs + (elapsedMs % 1000U)) % 1000U);
         p.gnssQuality = gnss_.quality;
