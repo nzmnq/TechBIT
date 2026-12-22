@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <atomic>
 #include <cstring>
 #include "esp_now.h"
 #include "esp_wifi.h"
@@ -11,6 +12,7 @@
 #include "BlackBoxBuffer.h"
 #include "CanBusManager.h"
 #include "InstallerBleService.h"
+#include "LinkHealth.h"
 #include "OtaManager.h"
 #include "RoundDisplayGc9a01.h"
 #include "RuleConfig.h"
@@ -72,40 +74,29 @@ struct EspNowRxItem {
 // Reassembly cache for incoming Tractor CAN extended frames (two frames per node)
 can2::AxleTelemetry     g_tractorNodes[kMaxTrackedNodes];
 
-// Per-node link accounting, done where the frames are received, so that a gap on CAN can be told
-// apart from a gap on USB (Serial lines carry their own counter "n"). Same index as g_tractorNodes.
-struct NodeLinkDiag {
-    uint32_t rxFrames;      // All CAN frames accepted from this node
-    uint32_t lostTelemetry; // Telemetry sets missing by the node's own sequence number
-    uint32_t resyncs;       // Sequence restarted, i.e. the node rebooted
-    uint32_t lastSeqRxMs;
-    uint8_t  lastSeq;
-    bool     haveSeq;
-};
-NodeLinkDiag            g_nodeDiag[kMaxTrackedNodes];
+// Stage 2 health accounting (Spec 4.1): queue drops (written from Core 0 canRxTask),
+// peak active loop() duration per second, and per-node link/uptime diagnostics.
+std::atomic<uint32_t>   g_canQueueDropped{0U};
+uint32_t                g_maxLoopMs         = 0U;
+uint32_t                g_lastMaxLoopMs     = 0U;
+health::NodeLinkDiag    g_nodeDiag[kMaxTrackedNodes];
 
-void noteTelemetrySeq(NodeLinkDiag& d, uint8_t seq, uint32_t nowMs) {
-    if (d.haveSeq) {
-        const uint8_t gap = static_cast<uint8_t>(seq - d.lastSeq - 1U);
-        if (gap != 0U) {
-            // A node sends one telemetry set per second. More missing numbers than seconds elapsed
-            // means its counter restarted (reboot), not that this many frames were lost.
-            const uint32_t elapsedS = (nowMs - d.lastSeqRxMs + 500U) / 1000U;
-            if (gap <= elapsedS + 1U) {
-                d.lostTelemetry += gap;
-            } else {
-                ++d.resyncs;
-            }
+health::NodeLinkDiag* findOrCreateNodeDiag(uint32_t nodeId) {
+    if (nodeId == 0U) return nullptr;
+    for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+        if (g_nodeDiag[i].nodeId == nodeId) return &g_nodeDiag[i];
+        if (g_nodeDiag[i].nodeId == 0U) {
+            health::resetNodeDiag(g_nodeDiag[i], nodeId);
+            return &g_nodeDiag[i];
         }
     }
-    d.lastSeq     = seq;
-    d.lastSeqRxMs = nowMs;
-    d.haveSeq     = true;
+    return nullptr;
 }
 
-const NodeLinkDiag* findNodeDiag(uint32_t nodeId) {
+const health::NodeLinkDiag* findNodeDiag(uint32_t nodeId) {
+    if (nodeId == 0U) return nullptr;
     for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
-        if (g_tractorNodes[i].nodeId == nodeId && nodeId != 0U) return &g_nodeDiag[i];
+        if (g_nodeDiag[i].nodeId == nodeId) return &g_nodeDiag[i];
     }
     return nullptr;
 }
@@ -321,7 +312,9 @@ void canRxTask(void* /*param*/) {
     for (;;) {
         while (g_can.receiveFrame(frame)) {
             if (g_canRxQueue != nullptr) {
-                xQueueSend(g_canRxQueue, &frame, 0);
+                if (xQueueSend(g_canRxQueue, &frame, 0) != pdTRUE) {
+                    g_canQueueDropped.fetch_add(1U, std::memory_order_relaxed);
+                }
             }
         }
         g_can.serviceRecovery();
@@ -408,8 +401,21 @@ void publishS3WorkbenchJson(uint32_t nowMs) {
                           ? "RED"
                           : (ind.driverSeverity == rules::SEV_YELLOW ? "YELLOW" : "GREEN");
     const char* veh = (g_rules.config().vehicleClass == rules::VEHICLE_TRUCK) ? "truck" : "crossover";
-    static char buf[1900]; // main's SD/CAN fields + esp-code's vehicle class and per-node ML fields
-    size_t pos = static_cast<size_t>(std::snprintf(
+    const uint32_t canRxSnap = g_can.rxCount();
+    static char buf[4608]; // Summary + up to 12 nodes + Stage 2 health block
+    size_t pos = 0U;
+    auto appendChecked = [&](int n) {
+        if (pos >= sizeof(buf) - 1U) return;
+        if (n < 0) {
+            buf[pos] = '\0';
+            return;
+        }
+        const size_t avail = (sizeof(buf) - 1U) - pos;
+        const size_t wrote = (static_cast<size_t>(n) < avail) ? static_cast<size_t>(n) : avail;
+        pos += wrote;
+    };
+
+    appendChecked(std::snprintf(
         buf, sizeof(buf),
         "{\"type\":\"techbit_s3_master\",\"n\":%lu,\"boot\":%lu,\"tMs\":%lu,\"utc\":%lu,\"timeSet\":%s,"
         "\"fw\":\"%s\",\"mcu\":\"ESP32-S3\",\"deviceId\":\"%s\","
@@ -440,15 +446,16 @@ void publishS3WorkbenchJson(uint32_t nowMs) {
         g_rules.config().silentPilotMode ? "true" : "false",
         g_sd.isMounted() ? "true" : "false",
         static_cast<unsigned long>(g_sd.savedEvents()),
-        static_cast<unsigned long>(g_can.rxCount())));
+        static_cast<unsigned long>(canRxSnap)));
 
     bool first = true;
     const auto* nodes = g_rules.nodes();
-    for (uint8_t i = 0; i < kMaxTrackedNodes && pos + 170 < sizeof(buf); ++i) {
+    // Reserve ~1400 bytes at tail for the Stage 2 "health" block so it never truncates.
+    for (uint8_t i = 0; i < kMaxTrackedNodes && pos + 1620U < sizeof(buf); ++i) {
         if (!nodes[i].used) continue;
         char nid[12];
         can2::formatNodeIdString(nodes[i].telemetry.nodeId, nid);
-        pos += static_cast<size_t>(std::snprintf(
+        appendChecked(std::snprintf(
             buf + pos, sizeof(buf) - pos,
             "%s{\"id\":\"%s\",\"slot\":%u,\"online\":%s,\"trailer\":%s,"
             "\"tL\":%.1f,\"tR\":%.1f,\"vL\":%.2f,\"vR\":%.2f,\"fL\":%u,\"fR\":%u,"
@@ -473,7 +480,20 @@ void publishS3WorkbenchJson(uint32_t nowMs) {
             (nodes[i].baseLeft.ready || nodes[i].baseRight.ready) ? "true" : "false"));
         first = false;
     }
-    std::snprintf(buf + pos, sizeof(buf) - pos, "]}");
+    appendChecked(std::snprintf(buf + pos, sizeof(buf) - pos, "]"));
+
+    health::BusHealthSnapshot hSnap{};
+    hSnap.canRx        = canRxSnap;
+    hSnap.canDropped   = g_canQueueDropped.load(std::memory_order_relaxed);
+    hSnap.canBusOff    = g_can.busOffRecoveries();
+    hSnap.canRxMissed  = g_can.rxMissed();
+    hSnap.canRxOverrun = g_can.rxOverrun();
+    hSnap.maxLoopMs    = g_lastMaxLoopMs;
+    hSnap.freeHeap     = ESP.getFreeHeap();
+    hSnap.sdMounted    = g_sd.isMounted();
+
+    pos = health::appendHealthJson(buf, sizeof(buf) - 1U, pos, hSnap, g_nodeDiag, kMaxTrackedNodes);
+    appendChecked(std::snprintf(buf + pos, sizeof(buf) - pos, "}"));
     Serial.println(buf);
 }
 
@@ -487,7 +507,7 @@ void publishAxleLines(uint32_t nowMs) {
         const rules::TrackedAxleNode& nd = nodes[i];
         if (!nd.used) continue;
         const can2::AxleTelemetry& t = nd.telemetry;
-        const NodeLinkDiag* diag = findNodeDiag(t.nodeId);
+        const health::NodeLinkDiag* diag = findNodeDiag(t.nodeId);
         char nid[12];
         can2::formatNodeIdString(t.nodeId, nid);
         const char* side = (nd.side == rules::SIDE_LEFT) ? "L" : ((nd.side == rules::SIDE_RIGHT) ? "R" : "B");
@@ -499,7 +519,7 @@ void publishAxleLines(uint32_t nowMs) {
             "\"fL\":%u,\"fR\":%u,\"kL\":%.2f,\"kR\":%.2f,\"hfL\":%.3f,\"hfR\":%.3f,"
             "\"tonL\":%.2f,\"tonR\":%.2f,\"lowL\":%.3f,\"lowR\":%.3f,"
             "\"zL\":%.2f,\"zR\":%.2f,\"bL\":%s,\"bR\":%s,\"mvL\":%s,\"mvR\":%s,\"silL\":%s,\"silR\":%s,\"yMs\":%lu,\"rMs\":%lu,\"yLatch\":%s,\"rLatch\":%s,"
-            "\"hotR\":%s,\"reason\":\"%s\",\"rx\":%lu,\"lost\":%lu,\"resync\":%lu}",
+            "\"hotR\":%s,\"reason\":\"%s\",\"rx\":%lu,\"lost\":%lu,\"resync\":%lu,\"offlineSec\":%lu}",
             static_cast<unsigned long>(++g_lineSeq),
             static_cast<unsigned long>(g_bootId),
             static_cast<unsigned long>(nowMs),
@@ -532,7 +552,8 @@ void publishAxleLines(uint32_t nowMs) {
             nd.lastReason[0] ? nd.lastReason : "NORMAL",
             static_cast<unsigned long>(diag ? diag->rxFrames : 0U),
             static_cast<unsigned long>(diag ? diag->lostTelemetry : 0U),
-            static_cast<unsigned long>(diag ? diag->resyncs : 0U));
+            static_cast<unsigned long>(diag ? diag->resyncs : 0U),
+            static_cast<unsigned long>(diag ? diag->offlineSec : 0U));
         Serial.println(buf);
     }
 }
@@ -556,7 +577,7 @@ void printStatus() {
                   cfg.shadowModeEnabled ? "ON" : "OFF",
                   cfg.silentPilotMode ? "ON" : "OFF",
                   static_cast<unsigned long>(cfg.configVersion));
-    Serial.printf("Boot=%lu TFT=%s(%s) SD=%s(%lu/%luMB rows=%lu events=%lu) CAN_RX=%lu\n",
+    Serial.printf("Boot=%lu TFT=%s(%s) SD=%s(%lu/%luMB rows=%lu events=%lu) CAN_RX=%lu drop=%lu busOff=%lu miss=%lu ovr=%lu loopMax=%lums heap=%luB\n",
                   static_cast<unsigned long>(g_bootId),
                   g_display.isReady() ? "OK" : "ERR",
                   g_display.usingPsram() ? "PSRAM" : "BAND",
@@ -565,7 +586,13 @@ void printStatus() {
                   static_cast<unsigned long>(g_sd.totalMb()),
                   static_cast<unsigned long>(g_sd.loggedRows()),
                   static_cast<unsigned long>(g_sd.savedEvents()),
-                  static_cast<unsigned long>(g_can.rxCount()));
+                  static_cast<unsigned long>(g_can.rxCount()),
+                  static_cast<unsigned long>(g_canQueueDropped.load(std::memory_order_relaxed)),
+                  static_cast<unsigned long>(g_can.busOffRecoveries()),
+                  static_cast<unsigned long>(g_can.rxMissed()),
+                  static_cast<unsigned long>(g_can.rxOverrun()),
+                  static_cast<unsigned long>(g_lastMaxLoopMs),
+                  static_cast<unsigned long>(ESP.getFreeHeap()));
 #if TECHBIT_ENABLE_TEMP
     Serial.printf("Class=%s tWarn=%.0fC dtWarn=%.0fC kurt=%.1f hf=%.2f z=%.1f/%.1f blMin=%lus yMs=%lu\n",
                   (cfg.vehicleClass == rules::VEHICLE_TRUCK) ? "TRUCK" : "CROSSOVER",
@@ -788,7 +815,7 @@ void setup() {
 #endif
     pinMode(PIN_BTN_SERVICE, INPUT_PULLUP);
 
-    Serial.setTxBufferSize(4096);
+    Serial.setTxBufferSize(6144);
     Serial.begin(115200);
     delay(350);
 
@@ -832,6 +859,7 @@ void setup() {
     g_espNowQueue = xQueueCreate(16, sizeof(EspNowRxItem));
     xTaskCreatePinnedToCore(canRxTask, "can_rx_task", 4096, nullptr, 3, nullptr, 0);
 
+    g_lastEvalMs = millis();
     printStatus();
 }
 
@@ -850,24 +878,25 @@ void loop() {
             hb.nodeId = nodeId;
             can2::unpackHeartbeatFrame(canRx.data, hb);
             g_rules.onNodeHeartbeat(hb, false, nowMs);
-            const can2::AxleTelemetry* slotEntry = getOrCreateCanNode(nodeId);
-            if (slotEntry) {
-                ++g_nodeDiag[slotEntry - g_tractorNodes].rxFrames;
+            getOrCreateCanNode(nodeId);
+            if (health::NodeLinkDiag* diag = findOrCreateNodeDiag(nodeId)) {
+                ++diag->rxFrames;
+                health::noteHeartbeatUptime(*diag, hb.uptimeSec, nowMs);
             }
         } else if (type == can2::MSG_AXLE_VIB ||
                    type == can2::MSG_AXLE_ML_FEATURES ||
                    type == can2::MSG_AXLE_TEMP_META) {
             can2::AxleTelemetry* t = getOrCreateCanNode(nodeId);
             if (t) {
-                NodeLinkDiag& diag = g_nodeDiag[t - g_tractorNodes];
-                ++diag.rxFrames;
+                health::NodeLinkDiag* diag = findOrCreateNodeDiag(nodeId);
+                if (diag) ++diag->rxFrames;
                 if (type == can2::MSG_AXLE_VIB) {
                     can2::unpackAxleVibFrame(canRx.data, *t);
                 } else if (type == can2::MSG_AXLE_ML_FEATURES) {
                     can2::unpackAxleMlFeaturesFrame(canRx.data, *t);
                 } else {
                     can2::unpackAxleTempFrame(canRx.data, *t);
-                    noteTelemetrySeq(diag, t->seq, nowMs);
+                    if (diag) health::noteTelemetrySeq(*diag, t->seq, nowMs);
                     g_rules.onAxleTelemetry(*t, false, nowMs);
                 }
             }
@@ -880,6 +909,20 @@ void loop() {
         espnow2::TrailerTelemetryPacket tp{};
         if (espnow2::validateTelemetryPacket(espRx.data, espRx.len, tp)) {
             g_rules.onTrailerEspNowPacket(tp, nowMs);
+            const uint8_t cnt = (tp.nodeCount <= espnow2::kMaxNodesPerBridgePacket)
+                                    ? tp.nodeCount
+                                    : espnow2::kMaxNodesPerBridgePacket;
+            for (uint8_t i = 0; i < cnt; ++i) {
+                const uint32_t nid = tp.nodes[i].nodeId;
+                if (nid == 0U) continue;
+                if (health::NodeLinkDiag* diag = findOrCreateNodeDiag(nid)) {
+                    // Trailer bridge re-sends cached records with unchanged seq for up to 5s after a node drops
+                    if (!diag->haveSeq || tp.nodes[i].seq != diag->lastSeq) {
+                        ++diag->rxFrames;
+                        health::noteTelemetrySeq(*diag, tp.nodes[i].seq, nowMs);
+                    }
+                }
+            }
         } else if (espRx.len == sizeof(espnow2::TrailerDiscoveryPacket) &&
                    espRx.data[0] == espnow2::kMagicByte0 &&
                    espRx.data[3] == espnow2::PKT_DISCOVERY) {
@@ -912,8 +955,13 @@ void loop() {
 
     // 4. Periodic 1-Hz Black Box Snapshot + Rule Engine Evaluation + Cabin LED
     if (nowMs - g_lastEvalMs >= 1000U) {
-        g_lastEvalMs = nowMs;
-        g_dispDirty  = true;
+        const uint32_t elapsedSec = (nowMs - g_lastEvalMs) / 1000U;
+        g_lastEvalMs += elapsedSec * 1000U;
+        g_dispDirty   = true;
+
+        // Snapshot and reset per-second peak active loop duration unconditionally (works in both json and human modes)
+        g_lastMaxLoopMs = g_maxLoopMs;
+        g_maxLoopMs     = 0U;
 
         const uint32_t utcSec = currentUtcEpoch(nowMs);
         can2::AxleTelemetry sums[kMaxTrackedNodes];
@@ -925,6 +973,14 @@ void loop() {
         const rules::BurstTriggerEvent trig = g_rules.update(nowMs);
         if (trig.triggered) {
             triggerBlackBoxUpload(trig, nowMs);
+        }
+        // Account cumulative offline seconds only for nodes that have actually transmitted at least once
+        const auto* trackedNodes = g_rules.nodes();
+        for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+            if (!trackedNodes[i].used || trackedNodes[i].lastRxMs == 0U) continue;
+            if (health::NodeLinkDiag* diag = findOrCreateNodeDiag(trackedNodes[i].telemetry.nodeId)) {
+                health::tickNodeOffline(*diag, trackedNodes[i].online, elapsedSec);
+            }
         }
         if (sCnt > 0U) {
             char tsUtc[24];
@@ -989,6 +1045,12 @@ void loop() {
     }
     g_lte.service(nowMs);
 #endif
+
+    // Record active iteration duration (excluding the intentional idle delay) for Stage 2 health
+    const uint32_t loopWorkMs = millis() - nowMs;
+    if (loopWorkMs > g_maxLoopMs) {
+        g_maxLoopMs = loopWorkMs;
+    }
 
     delay(5);
 }
