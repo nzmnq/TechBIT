@@ -2,7 +2,6 @@ import Link from 'next/link';
 import {
   buildBreadcrumbJsonLd,
   buildPageMetadata,
-  buildProductJsonLd,
 } from '@/lib/seo';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { JsonLd } from '@/components/JsonLd';
@@ -24,13 +23,10 @@ export default function HowItWorksUkPage() {
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
       <JsonLd
-        data={[
-          buildBreadcrumbJsonLd([
-            { name: 'Головна', path: '/' },
-            { name: 'Як працює WheelGuard', path: '/yak-pratsiuie/' },
-          ]),
-          buildProductJsonLd('uk'),
-        ]}
+        data={buildBreadcrumbJsonLd([
+          { name: 'Головна', path: '/' },
+          { name: 'Як працює WheelGuard', path: '/yak-pratsiuie/' },
+        ])}
       />
 
       <Breadcrumbs items={[{ name: 'Головна', href: '/' }, { name: 'Як працює' }]} />

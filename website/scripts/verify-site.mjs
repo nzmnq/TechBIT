@@ -173,8 +173,8 @@ for (const { route, lang, expectHreflang } of EXPECTED_ROUTES) {
     for (const m of ldMatches) {
       try {
         const parsed = JSON.parse(m[1]);
-        if (parsed['@type'] === 'Product' && parsed.offers) {
-          fail(`${route}: Product JSON-LD must not include offers/price`);
+        if (parsed['@type'] === 'Product') {
+          fail(`${route}: Product JSON-LD must not be emitted without offers/review/aggregateRating (causes Google Search Console errors)`);
         }
         for (const pattern of FORBIDDEN_PATTERNS) {
           if (pattern.test(m[1])) {

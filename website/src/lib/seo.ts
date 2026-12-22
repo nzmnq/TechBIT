@@ -86,7 +86,6 @@ export function buildPageMetadata({
 
 export const ORG_ID = `${SITE_URL}/#organization`;
 export const WEBSITE_ID = `${SITE_URL}/#website`;
-export const PRODUCT_ID = `${SITE_URL}/#wheelguard`;
 
 export function buildOrganizationJsonLd(locale: Locale) {
   return {
@@ -140,70 +139,6 @@ export function buildWebSiteJsonLd(locale: Locale) {
     name: `${BRAND.productName} — ${BRAND.companyName}`,
     inLanguage: locale === 'uk' ? 'uk-UA' : 'en-US',
     publisher: { '@id': ORG_ID },
-  };
-}
-
-/**
- * Product schema intentionally omits offers/price, fake reviews, and proprietary
- * engineering internals — highlighting B2B fleet value and AI search discoverability.
- */
-export function buildProductJsonLd(locale: Locale) {
-  return {
-    '@context': 'https://schema.org',
-    '@type': 'Product',
-    '@id': PRODUCT_ID,
-    name: BRAND.productName,
-    brand: {
-      '@type': 'Brand',
-      name: BRAND.companyName,
-    },
-    manufacturer: { '@id': ORG_ID },
-    category:
-      locale === 'uk'
-        ? 'Системи безперервного контролю гальм, коліс і підшипників комерційних вантажівок та напівпричепів'
-        : 'Commercial truck and semi-trailer wheel, brake, and hub-bearing monitoring systems',
-    description:
-      locale === 'uk'
-        ? 'WheelGuard — система безперервного контролю стану гальм, ступиць і підшипників тягачів та напівпричепів. Власний алгоритм виявляє перегрів і знос на ранній стадії та відсіює хибні тривоги на спусках, попереджаючи водія на 3.5-дюймовому дисплеї та диспетчера автопарку.'
-        : 'WheelGuard continuously monitors brakes, hubs, and wheel bearings on commercial tractors and semi-trailers. Its proprietary algorithm detects overheating and wear early while filtering false alarms on descents, alerting the driver on a 3.5-inch cab display and fleet dispatch.',
-    image: [
-      absoluteUrl('/media/stage/rig-1920.webp'),
-      absoluteUrl('/media/stage/module-1920.webp'),
-    ],
-    url: locale === 'uk' ? absoluteUrl('/') : absoluteUrl('/en/'),
-    audience: {
-      '@type': 'BusinessAudience',
-      audienceType:
-        locale === 'uk'
-          ? 'Власники вантажних автопарків, перевізники, рефрижераторні парки, механіки та диспетчери'
-          : 'Commercial freight fleets, reefer operators, fleet managers, chief mechanics, and dispatchers',
-    },
-    additionalProperty: [
-      {
-        '@type': 'PropertyValue',
-        name: locale === 'uk' ? 'Призначення' : 'Application',
-        value:
-          locale === 'uk'
-            ? 'Тягачі, напівпричепи, рефрижератори, парки зі змінними причепами'
-            : 'Heavy tractors, semi-trailers, reefers, and swappable trailer fleets',
-      },
-      {
-        '@type': 'PropertyValue',
-        name: locale === 'uk' ? 'Живлення та обслуговування' : 'Power & maintenance',
-        value:
-          locale === 'uk'
-            ? 'Штатне живлення 24 В, без батарейок у колесах; дисплей USB 5 В'
-            : 'Standard 24V vehicle power, zero wheel batteries; USB 5V cab display',
-      },
-      {
-        '@type': 'PropertyValue',
-        name: locale === 'uk' ? 'Сповіщення' : 'Alerts & connectivity',
-        value:
-          locale === 'uk'
-            ? '3.5-дюймовий екран і звуковий сигнал у кабіні + 1 SIM з геолокацією диспетчеру'
-            : '3.5-inch cab display with audible alert + single SIM with GNSS location for dispatch',
-      },
-    ],
   };
 }
 
