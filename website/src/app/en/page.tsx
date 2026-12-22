@@ -1,10 +1,6 @@
 import Link from 'next/link';
 import { BRAND, CONTACTS, TEAM_MEMBERS, VERIFIED_STATS } from '@/lib/site-config';
-import {
-  buildPageMetadata,
-  buildProductJsonLd,
-} from '@/lib/seo';
-import { JsonLd } from '@/components/JsonLd';
+import { buildPageMetadata } from '@/lib/seo';
 import { BlackStage } from '@/components/BlackStage';
 import { WheelGuardSchematic } from '@/components/WheelGuardSchematic';
 import { STAGE_SHOTS } from '@/lib/stage-shots';
@@ -53,12 +49,6 @@ const KEY_METRICS = [
 export default function EnHomePage() {
   return (
     <>
-      <JsonLd
-        data={[
-          buildProductJsonLd('en'),
-        ]}
-      />
-
       {/* ================= HERO: HEADLINE + BLACK STAGE WITH THE RENDERS ================= */}
       <BlackStage
         title={['Wheel overheating', 'spotted']}

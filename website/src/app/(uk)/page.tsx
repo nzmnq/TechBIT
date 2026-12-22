@@ -3,7 +3,6 @@ import { BRAND, CONTACTS, TEAM_MEMBERS, VERIFIED_STATS } from '@/lib/site-config
 import {
   buildFaqJsonLd,
   buildPageMetadata,
-  buildProductJsonLd,
 } from '@/lib/seo';
 import { getAllArticles } from '@/lib/articles';
 import { FAQ_HOME_PREVIEW } from '@/lib/faq-data';
@@ -58,12 +57,7 @@ export default function HomePage() {
 
   return (
     <>
-      <JsonLd
-        data={[
-          buildProductJsonLd('uk'),
-          buildFaqJsonLd(FAQ_HOME_PREVIEW),
-        ]}
-      />
+      <JsonLd data={buildFaqJsonLd(FAQ_HOME_PREVIEW)} />
 
       {/* ================= HERO: HEADLINE + BLACK STAGE WITH THE RENDERS ================= */}
       <BlackStage
