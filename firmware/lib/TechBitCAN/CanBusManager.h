@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 
 namespace techbit {
@@ -30,18 +31,22 @@ public:
     void serviceRecovery();
 
     bool     isReady() const { return ready_; }
-    uint32_t txCount() const { return txCount_; }
-    uint32_t rxCount() const { return rxCount_; }
-    uint32_t txErrors() const { return txErrorCount_; }
-    uint32_t busOffRecoveries() const { return busOffRecoveries_; }
+    uint32_t txCount() const { return txCount_.load(std::memory_order_relaxed); }
+    uint32_t rxCount() const { return rxCount_.load(std::memory_order_relaxed); }
+    uint32_t txErrors() const { return txErrorCount_.load(std::memory_order_relaxed); }
+    uint32_t busOffRecoveries() const { return busOffRecoveries_.load(std::memory_order_relaxed); }
+    uint32_t rxMissed() const { return rxMissedCount_.load(std::memory_order_relaxed); }
+    uint32_t rxOverrun() const { return rxOverrunCount_.load(std::memory_order_relaxed); }
 
 private:
-    bool     ready_;
-    bool     recovering_;
-    uint32_t txCount_;
-    uint32_t rxCount_;
-    uint32_t txErrorCount_;
-    uint32_t busOffRecoveries_;
+    bool                  ready_;
+    bool                  recovering_;
+    std::atomic<uint32_t> txCount_;
+    std::atomic<uint32_t> rxCount_;
+    std::atomic<uint32_t> txErrorCount_;
+    std::atomic<uint32_t> busOffRecoveries_;
+    std::atomic<uint32_t> rxMissedCount_;
+    std::atomic<uint32_t> rxOverrunCount_;
 };
 
 } // namespace techbit

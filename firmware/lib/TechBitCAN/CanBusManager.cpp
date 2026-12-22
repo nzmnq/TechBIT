@@ -15,7 +15,9 @@ CanBusManager::CanBusManager()
       txCount_(0),
       rxCount_(0),
       txErrorCount_(0),
-      busOffRecoveries_(0) {}
+      busOffRecoveries_(0),
+      rxMissedCount_(0),
+      rxOverrunCount_(0) {}
 
 bool CanBusManager::begin(int txPin, int rxPin, bool noAckLoopback) {
     if (ready_) {
@@ -73,11 +75,11 @@ bool CanBusManager::sendFrame(uint32_t stdId, const uint8_t data[8], uint8_t dlc
     std::memcpy(msg.data, data, msg.data_length_code);
 
     if (twai_transmit(&msg, 0) == ESP_OK) {
-        ++txCount_;
+        txCount_.fetch_add(1U, std::memory_order_relaxed);
         return true;
     }
 
-    ++txErrorCount_;
+    txErrorCount_.fetch_add(1U, std::memory_order_relaxed);
     return false;
 }
 
@@ -93,11 +95,11 @@ bool CanBusManager::sendExtendedFrame(uint32_t extId, const uint8_t data[8], uin
     std::memcpy(msg.data, data, msg.data_length_code);
 
     if (twai_transmit(&msg, 0) == ESP_OK) {
-        ++txCount_;
+        txCount_.fetch_add(1U, std::memory_order_relaxed);
         return true;
     }
 
-    ++txErrorCount_;
+    txErrorCount_.fetch_add(1U, std::memory_order_relaxed);
     return false;
 }
 
@@ -122,7 +124,7 @@ bool CanBusManager::receiveFrame(CanFrame& outFrame) {
         std::memcpy(outFrame.data, msg.data, copyLen);
     }
 
-    ++rxCount_;
+    rxCount_.fetch_add(1U, std::memory_order_relaxed);
     return true;
 }
 
@@ -134,6 +136,9 @@ void CanBusManager::serviceRecovery() {
         return;
     }
 
+    rxMissedCount_.store(st.rx_missed_count, std::memory_order_relaxed);
+    rxOverrunCount_.store(st.rx_overrun_count, std::memory_order_relaxed);
+
     if (st.state == TWAI_STATE_BUS_OFF && !recovering_) {
         if (twai_initiate_recovery() == ESP_OK) {
             recovering_ = true;
@@ -141,7 +146,7 @@ void CanBusManager::serviceRecovery() {
     } else if (st.state == TWAI_STATE_STOPPED) {
         if (twai_start() == ESP_OK) {
             recovering_ = false;
-            ++busOffRecoveries_;
+            busOffRecoveries_.fetch_add(1U, std::memory_order_relaxed);
         }
     } else if (st.state == TWAI_STATE_RUNNING) {
         recovering_ = false;

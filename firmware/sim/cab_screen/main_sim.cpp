@@ -220,7 +220,7 @@ int runEmitSmokeJson(const char* devId) {
         ++bootSeed;
         if (n == 0U) continue;
 
-        char jsonBuf[4096] = {};
+        char jsonBuf[techbit::cab::kIngestBatchJsonCap] = {};
         const size_t len = techbit::cab::formatIngestBatchJson(
             useDevId, "3.1.0", recs, n, jsonBuf, sizeof(jsonBuf));
         if (len == 0U) {
@@ -321,7 +321,7 @@ public:
             }
             techbit::cab::finalizeIngestRecord(recs[i]);
         }
-        char jsonBuf[3072] = {};
+        char jsonBuf[techbit::cab::kIngestBatchJsonCap] = {};
         const size_t len = techbit::cab::formatIngestBatchJson(
             devId_.c_str(), "3.1.0", recs, n, jsonBuf, sizeof(jsonBuf));
         if (len == 0U) return;

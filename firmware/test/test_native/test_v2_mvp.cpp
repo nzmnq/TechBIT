@@ -4,6 +4,7 @@
 #include <unity.h>
 
 #include "BlackBoxBuffer.h"
+#include "LinkHealth.h"
 #include "RuleConfig.h"
 #include "RuleEngine.h"
 #include "TypeKThermocouple.h"
@@ -1978,6 +1979,158 @@ void test_rule_engine_silent_pilot_mode_records_events_while_keeping_cab_green(v
     TEST_ASSERT_EQUAL_STRING("P2-L", engine.indicator().detectedWheelCode);
 }
 
+void test_s3_link_health_seq_loss_uptime_resync_and_offline_seconds(void) {
+    health::NodeLinkDiag d{};
+    health::resetNodeDiag(d, 0x9FA080U);
+
+    // Normal 1 Hz cadence + monotonic heartbeat
+    health::noteHeartbeatUptime(d, 10U, 1000U);
+    health::noteTelemetrySeq(d, 10U, 1000U);
+    health::noteTelemetrySeq(d, 11U, 2000U);
+    health::noteHeartbeatUptime(d, 12U, 3000U);
+    TEST_ASSERT_EQUAL_UINT32(0U, d.lostTelemetry);
+    TEST_ASSERT_EQUAL_UINT32(0U, d.resyncs);
+
+    // Drop 2 telemetry frames across 3 seconds -> lostTelemetry += 2, no resync
+    health::noteTelemetrySeq(d, 14U, 5000U);
+    TEST_ASSERT_EQUAL_UINT32(2U, d.lostTelemetry);
+    TEST_ASSERT_EQUAL_UINT32(0U, d.resyncs);
+
+    // Case 1: reboot detected by telemetry seq first, then heartbeat uptime rollback 2s later -> count ONCE
+    health::noteHeartbeatUptime(d, 60U, 50000U);
+    health::noteTelemetrySeq(d, 50U, 50000U);
+    health::noteTelemetrySeq(d, 1U, 52000U); // seq jump > elapsed -> resync #1
+    TEST_ASSERT_EQUAL_UINT32(1U, d.resyncs);
+    health::noteHeartbeatUptime(d, 2U, 54000U); // same reboot seen on heartbeat -> deduped
+    TEST_ASSERT_EQUAL_UINT32(1U, d.resyncs);
+
+    // Normal progression clears dedup state
+    health::noteHeartbeatUptime(d, 30U, 82000U);
+    health::noteTelemetrySeq(d, 30U, 82000U);
+
+    // Case 2: reboot detected by heartbeat uptime rollback first, then telemetry seq jump 1s later -> count ONCE
+    health::noteHeartbeatUptime(d, 1U, 85000U); // uptime dropped 30 -> 1 -> resync #2
+    TEST_ASSERT_EQUAL_UINT32(2U, d.resyncs);
+    health::noteTelemetrySeq(d, 2U, 86000U); // seq jumped 30 -> 2 -> deduped
+    TEST_ASSERT_EQUAL_UINT32(2U, d.resyncs);
+
+    // Case 2b: heartbeat-first reboot where first post-reboot seq has small gap <= elapsedS + 1 (250 -> 1 over 6s)
+    // Must re-anchor cleanly with ZERO false lostTelemetry, ZERO double resync, and clear uptimeResyncPending
+    health::NodeLinkDiag hbFirst{};
+    health::resetNodeDiag(hbFirst, 0x778899U);
+    health::noteHeartbeatUptime(hbFirst, 70U, 200000U);
+    health::noteTelemetrySeq(hbFirst, 250U, 200000U);
+    health::noteHeartbeatUptime(hbFirst, 1U, 205000U); // reboot detected by heartbeat first -> resync #1
+    TEST_ASSERT_EQUAL_UINT32(1U, hbFirst.resyncs);
+    TEST_ASSERT_TRUE(hbFirst.uptimeResyncPending);
+    health::noteTelemetrySeq(hbFirst, 1U, 206000U); // uint8 gap = 6 <= elapsed(6)+1 -> must NOT add lostTelemetry!
+    TEST_ASSERT_EQUAL_UINT32(0U, hbFirst.lostTelemetry);
+    TEST_ASSERT_EQUAL_UINT32(1U, hbFirst.resyncs);
+    TEST_ASSERT_FALSE(hbFirst.uptimeResyncPending);
+
+    // Case 3: reboot where seq happens to continue seamlessly, only heartbeat uptime drops -> resync #3
+    health::noteHeartbeatUptime(d, 40U, 125000U);
+    health::noteTelemetrySeq(d, 40U, 125000U);
+    health::noteTelemetrySeq(d, 41U, 126000U);
+    health::noteHeartbeatUptime(d, 1U, 127000U);
+    TEST_ASSERT_EQUAL_UINT32(3U, d.resyncs);
+
+    // Case 4: uint8 seq wraparound 255 -> 0 (normal) and 254 -> 1 across 3s (2 lost)
+    health::NodeLinkDiag wrap{};
+    health::resetNodeDiag(wrap, 0x112233U);
+    health::noteTelemetrySeq(wrap, 255U, 1000U);
+    health::noteTelemetrySeq(wrap, 0U, 2000U);
+    TEST_ASSERT_EQUAL_UINT32(0U, wrap.lostTelemetry);
+    TEST_ASSERT_EQUAL_UINT32(0U, wrap.resyncs);
+
+    health::NodeLinkDiag wrapLoss{};
+    health::resetNodeDiag(wrapLoss, 0x112234U);
+    health::noteTelemetrySeq(wrapLoss, 254U, 300000U);
+    health::noteTelemetrySeq(wrapLoss, 1U, 303000U);
+    TEST_ASSERT_EQUAL_UINT32(2U, wrapLoss.lostTelemetry);
+    TEST_ASSERT_EQUAL_UINT32(0U, wrapLoss.resyncs);
+
+    // Offline second accumulation
+    health::tickNodeOffline(d, true, 1U);
+    TEST_ASSERT_EQUAL_UINT32(0U, d.offlineSec);
+    health::tickNodeOffline(d, false, 1U);
+    health::tickNodeOffline(d, false, 3U);
+    TEST_ASSERT_EQUAL_UINT32(4U, d.offlineSec);
+
+    // Unused slot (nodeId == 0) never accumulates offline seconds
+    health::NodeLinkDiag empty{};
+    health::tickNodeOffline(empty, false, 5U);
+    TEST_ASSERT_EQUAL_UINT32(0U, empty.offlineSec);
+}
+
+void test_s3_health_json_serialization_full_12_nodes_and_buffer_safety(void) {
+    health::NodeLinkDiag diags[kMaxTrackedNodes] = {};
+    for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+        health::resetNodeDiag(diags[i], 0xA1B200U + i);
+        diags[i].rxFrames      = 0xFFFFFFFFU - i;
+        diags[i].lostTelemetry = 4000000000U + i;
+        diags[i].resyncs       = 1000000000U + i;
+        diags[i].offlineSec    = 2000000000U + i;
+    }
+
+    health::BusHealthSnapshot bus{};
+    bus.canRx        = 4294967295U;
+    bus.canDropped   = 3U;
+    bus.canBusOff    = 1U;
+    bus.canRxMissed  = 2U;
+    bus.canRxOverrun = 0U;
+    bus.maxLoopMs    = 17U;
+    bus.freeHeap     = 204800U;
+    bus.sdMounted    = true;
+
+    // Worst-case realistic 2900-byte prefix + 12 max-uint32 health nodes inside 4608-byte buffer
+    char buf[4608] = {};
+    size_t pos = static_cast<size_t>(std::snprintf(buf, sizeof(buf), "{\"type\":\"techbit_s3_master\",\"pad\":\""));
+    std::memset(buf + pos, 'x', 2860U);
+    pos += 2860U;
+    buf[pos++] = '"';
+    buf[pos]   = '\0';
+
+    const size_t after = health::appendHealthJson(buf, sizeof(buf) - 1U, pos, bus, diags, kMaxTrackedNodes);
+    std::snprintf(buf + after, sizeof(buf) - after, "}");
+
+    TEST_ASSERT_TRUE(after > pos);
+    TEST_ASSERT_TRUE(after < sizeof(buf) - 1U);
+    TEST_ASSERT_NOT_NULL(std::strstr(buf, "\"health\":{\"can\":{\"rx\":4294967295,\"dropped\":3,\"busOff\":1,\"rxMissed\":2,\"rxOverrun\":0}"));
+    TEST_ASSERT_NOT_NULL(std::strstr(buf, "\"maxLoopMs\":17,\"freeHeap\":204800,\"sd\":\"OK\",\"nodes\":{"));
+    TEST_ASSERT_NOT_NULL(std::strstr(buf, "\"C3_A1B200\":"));
+    TEST_ASSERT_NOT_NULL(std::strstr(buf, "\"C3_A1B20B\":"));
+    int depth = 0;
+    for (const char* p = buf; *p; ++p) {
+        if (*p == '{') ++depth;
+        else if (*p == '}') --depth;
+    }
+    TEST_ASSERT_EQUAL_INT(0, depth);
+
+    // Mid-loop truncation: buffer fits header + ~2 nodes, stops cleanly with balanced braces
+    char mid[420] = "{\"ok\":true";
+    const size_t midStart = std::strlen(mid);
+    const size_t midEnd   = health::appendHealthJson(mid, sizeof(mid) - 1U, midStart, bus, diags, kMaxTrackedNodes);
+    std::snprintf(mid + midEnd, sizeof(mid) - midEnd, "}");
+    TEST_ASSERT_TRUE(midEnd > midStart);
+    TEST_ASSERT_NOT_NULL(std::strstr(mid, "\"C3_A1B200\":"));
+    TEST_ASSERT_NULL(std::strstr(mid, "\"C3_A1B20B\":"));
+    int midDepth = 0;
+    for (const char* p = mid; *p; ++p) {
+        if (*p == '{') ++midDepth;
+        else if (*p == '}') --midDepth;
+    }
+    TEST_ASSERT_EQUAL_INT(0, midDepth);
+
+    // Small buffer (< 220 bytes remaining): omits health cleanly rather than emitting broken JSON
+    char tiny[128] = "{\"ok\":true";
+    const size_t tinyStart = std::strlen(tiny);
+    const size_t tinyEnd   = health::appendHealthJson(tiny, sizeof(tiny) - 1U, tinyStart, bus, diags, kMaxTrackedNodes);
+    TEST_ASSERT_EQUAL_UINT32(tinyStart, tinyEnd);
+    std::snprintf(tiny + tinyEnd, sizeof(tiny) - tinyEnd, "}");
+    TEST_ASSERT_EQUAL_STRING("{\"ok\":true}", tiny);
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_c3_edge_dsp_256pt_fft_1000hz_sine);
@@ -2021,5 +2174,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_cab_canonical_wheel_sev_and_sensor_open_encoding);
     RUN_TEST(test_ota_offer_parser_semver_url_resolver_and_safety_gates);
     RUN_TEST(test_rule_engine_silent_pilot_mode_records_events_while_keeping_cab_green);
+    RUN_TEST(test_s3_link_health_seq_loss_uptime_resync_and_offline_seconds);
+    RUN_TEST(test_s3_health_json_serialization_full_12_nodes_and_buffer_safety);
     return UNITY_END();
 }
