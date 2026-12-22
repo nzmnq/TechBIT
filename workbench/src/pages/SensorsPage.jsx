@@ -82,6 +82,8 @@ export default function SensorsPage() {
     setSelectedWheel,
     serialSupported,
     toggleSerialPort,
+    loggerMeta,
+    toggleLogger,
     postCommand,
   } = useWorkbench();
 
@@ -239,6 +241,20 @@ export default function SensorsPage() {
               <p className="notice" role="note">
                 <AlertIcon />
                 <span>Цей браузер не працює з COM-портом. Відкрийте панель у Chrome або Edge на комп&apos;ютері.</span>
+              </p>
+            )}
+
+            <button
+              className="btn"
+              type="button"
+              onClick={toggleLogger}
+            >
+              <PlugIcon />
+              <span>{loggerMeta.connecting ? 'Підключення до логера…' : 'Логер на цьому ПК (127.0.0.1)'}</span>
+            </button>
+            {loggerMeta.error && (
+              <p className="small muted" role="alert" style={{ margin: 0 }}>
+                {loggerMeta.error}
               </p>
             )}
 
@@ -432,21 +448,52 @@ export default function SensorsPage() {
                     <dt>Чорна скринька</dt>
                     <dd className="num">{fmtInt(s3.blackBoxRecs)} записів</dd>
                   </div>
+                  {s3.health && (
+                    <>
+                      <div>
+                        <dt>Цикл loop()</dt>
+                        <dd className="num">{fmtInt(s3.health.maxLoopMs)} мс</dd>
+                      </div>
+                      <div>
+                        <dt>Вільна пам&apos;ять</dt>
+                        <dd className="num">{fmtInt(Math.round((s3.health.freeHeap || 0) / 1024))} КБ</dd>
+                      </div>
+                    </>
+                  )}
                 </dl>
 
                 <ul className="modules" aria-label="Модулі блоку">
-                  <li data-available={totalCanRx > 0 ? 'true' : 'false'}>
-                    <CanIcon />
-                    <div>
-                      <b>Шина CAN</b>
-                      <span className="num">
-                        {totalCanRx > 0 ? `${fmtInt(totalCanRx)} кадрів прийнято` : 'Кадрів ще не зафіксовано'}
-                      </span>
-                    </div>
-                    <span className="tag" data-sev={totalCanRx > 0 ? 'ok' : 'off'}>
-                      {totalCanRx > 0 ? 'Працює' : 'Немає'}
-                    </span>
-                  </li>
+                  {(() => {
+                    const hCan = s3.health?.can || null;
+                    const canWarn = Boolean(
+                      hCan &&
+                        (hCan.dropped > 0 || hCan.busOff > 0 || hCan.rxMissed > 0 || hCan.rxOverrun > 0)
+                    );
+                    const hasCanInfo = totalCanRx > 0 || Boolean(hCan);
+                    const canDesc = hCan
+                      ? `${fmtInt(totalCanRx)} кадрів · drop ${fmtInt(hCan.dropped)} · bus-off ${fmtInt(hCan.busOff)}${
+                          hCan.rxMissed > 0 || hCan.rxOverrun > 0
+                            ? ` · miss ${fmtInt(hCan.rxMissed)} / ovr ${fmtInt(hCan.rxOverrun)}`
+                            : ''
+                        }`
+                      : totalCanRx > 0
+                        ? `${fmtInt(totalCanRx)} кадрів прийнято`
+                        : 'Кадрів ще не зафіксовано';
+                    const canTagText = canWarn ? 'Помилки' : totalCanRx > 0 ? 'Працює' : 'Немає';
+                    const canTagSev = canWarn ? 'warn' : totalCanRx > 0 ? 'ok' : 'off';
+                    return (
+                      <li data-available={hasCanInfo ? 'true' : 'false'}>
+                        <CanIcon />
+                        <div>
+                          <b>Шина CAN</b>
+                          <span className="num">{canDesc}</span>
+                        </div>
+                        <span className="tag" data-sev={canTagSev}>
+                          {canTagText}
+                        </span>
+                      </li>
+                    );
+                  })()}
 
                   <li data-available={s3.bleActive ? 'true' : 'false'}>
                     <BleIcon />

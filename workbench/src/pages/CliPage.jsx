@@ -73,6 +73,10 @@ export default function CliPage() {
     state,
     hasLiveConnection,
     localLogs,
+    loggerUrl,
+    loggerMeta,
+    connectLogger,
+    disconnectLogger,
     postCommand,
     updateConfig,
     sendCliCommand,
@@ -160,7 +164,12 @@ export default function CliPage() {
 
   // Console state
   const [cliTarget, setCliTarget] = useState('all');
+  const [loggerUrlDraft, setLoggerUrlDraft] = useState(loggerUrl || 'ws://127.0.0.1:8765/ws');
   const [rawInput, setRawInput] = useState('');
+
+  useEffect(() => {
+    if (loggerUrl) setLoggerUrlDraft(loggerUrl);
+  }, [loggerUrl]);
   const [cmdHistory, setCmdHistory] = useState([]);
   const [histCursor, setHistCursor] = useState(-1);
   const consoleRef = useRef(null);
@@ -205,13 +214,17 @@ export default function CliPage() {
 
   const handlePushToS3 = async () => {
     await updateConfig(formState);
-    const s3Payload = {
+    // Split into 2 compact cfg commands (each < 160 bytes) so every line stays strictly under
+    // firmware g_cmdBuf[256] (255 bytes + NUL) and drive_logger live_server MAX_CMD_LEN (255).
+    const part1 = {
       temp_warn_c: Number(formState.tempWarnC),
       temp_crit_c: Number(formState.tempCritC),
       axle_temp_delta_warn_c: Number(formState.axleTempDeltaWarnC),
       axle_temp_delta_crit_c: Number(formState.axleTempDeltaCritC),
       vib_warn_rms: Number(formState.vibWarnRmsMmS),
       vib_warn_ratio: Number(formState.vibDeltaRatioWarn),
+    };
+    const part2 = {
       kurtosis_warn: Number(formState.kurtosisWarn),
       hf_energy_warn: Number(formState.hfEnergyWarn),
       z_score_warn: Number(formState.zScoreWarn),
@@ -219,7 +232,8 @@ export default function CliPage() {
       yellow_confirm_sec: Number(formState.yellowConfirmSec),
       shadow_mode_enabled: Boolean(formState.shadowModeEnabled),
     };
-    await sendCliCommand(`cfg ${JSON.stringify(s3Payload)}`, cliTarget);
+    await sendCliCommand(`cfg ${JSON.stringify(part1)}`, cliTarget);
+    await sendCliCommand(`cfg ${JSON.stringify(part2)}`, cliTarget);
   };
 
   const handleAssignNode = async (nodeId) => {
@@ -892,13 +906,54 @@ export default function CliPage() {
                 value={cliTarget}
                 onChange={(e) => setCliTarget(e.target.value)}
               >
-                <option value="all">Усі USB + Wi-Fi</option>
+                <option value="all">Усі (USB + Логер + Wi-Fi)</option>
+                <option value="logger">Тільки Логер (127.0.0.1)</option>
                 <option value="1">Тільки USB 1</option>
                 <option value="2">Тільки USB 2</option>
               </select>
               <p>Текстові повідомлення блоку й ручні команди. Стрілки ↑ / ↓ гортають історію.</p>
             </div>
             <div className="panel-body">
+              <div
+                className="inline-row"
+                style={{ flexWrap: 'wrap', marginBottom: 12, gap: 8, alignItems: 'center' }}
+              >
+                <label className="small muted" htmlFor="logger-ws-url">
+                  Логер (127.0.0.1):
+                </label>
+                <input
+                  id="logger-ws-url"
+                  className="input mono"
+                  style={{ maxWidth: 260 }}
+                  value={loggerUrlDraft}
+                  onChange={(e) => setLoggerUrlDraft(e.target.value)}
+                  placeholder="ws://127.0.0.1:8765/ws"
+                  autoComplete="off"
+                  spellCheck="false"
+                />
+                {loggerMeta.connected || loggerMeta.connecting ? (
+                  <button className="btn btn-sm" type="button" onClick={() => disconnectLogger()}>
+                    Відключити логер
+                  </button>
+                ) : (
+                  <button
+                    className="btn btn-sm btn-primary"
+                    type="button"
+                    onClick={() => connectLogger(loggerUrlDraft)}
+                  >
+                    Підключити логер
+                  </button>
+                )}
+                <span className="tag" data-sev={loggerMeta.connected ? 'ok' : loggerMeta.error ? 'warn' : 'off'}>
+                  {loggerMeta.connected
+                    ? `Онлайн · ${loggerMeta.rxCount} рядків`
+                    : loggerMeta.connecting
+                      ? 'Підключення…'
+                      : 'Вимкнено'}
+                </span>
+                {loggerMeta.error && <span className="small muted">{loggerMeta.error}</span>}
+              </div>
+
               <pre className="console" ref={consoleRef} tabIndex={0} aria-label="Вивід блоку">
                 {mergedLogs.length === 0 ? (
                   <span className="t">Очікування повідомлень блоку або команд…</span>

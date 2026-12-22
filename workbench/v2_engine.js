@@ -105,6 +105,9 @@ function createEmptySide(code, side) {
   return {
     code,
     side,
+    nodeId: null,
+    rxCount: 0,
+    lostCount: 0,
     online: false,
     lastRxMs: 0,
     rmsMv: 0,
@@ -268,6 +271,7 @@ class TechBitV2Engine {
 
     this.axles = AXLE_SLOTS.map((d) => createEmptyAxle(d));
     this.nodeIdToSlot = new Map();
+    this.nodeMeta = new Map(); // nodeId -> { side: 'L'|'R'|'B', lastAxleMs: number }
 
     this.bridge = {
       online: false,
@@ -296,6 +300,7 @@ class TechBitV2Engine {
       pendingQueue: 0,
       blackBoxRecs: 0,
       buzzerMuted: false,
+      health: null,
     };
 
     this.indicator = {
@@ -643,6 +648,40 @@ class TechBitV2Engine {
       this.s3Master.pendingQueue = Number(pkt.pendingQueue ?? 0);
       this.s3Master.blackBoxRecs = Number(pkt.blackBoxRecs ?? this.blackBoxRing.length);
 
+      if (pkt.health && typeof pkt.health === 'object') {
+        const hCan = pkt.health.can && typeof pkt.health.can === 'object' ? pkt.health.can : {};
+        const hNodes = pkt.health.nodes && typeof pkt.health.nodes === 'object' ? pkt.health.nodes : {};
+        const cleanNodes = Object.create(null);
+        for (const [nid, nd] of Object.entries(hNodes)) {
+          if (!nd || typeof nd !== 'object') continue;
+          const safeKey = String(nid).slice(0, 24);
+          if (safeKey === '__proto__' || safeKey === 'constructor' || safeKey === 'prototype') continue;
+          cleanNodes[safeKey] = {
+            rx: Number(nd.rx ?? 0) || 0,
+            lost: Number(nd.lost ?? 0) || 0,
+            resync: Number(nd.resync ?? 0) || 0,
+            offlineSec: Number(nd.offlineSec ?? 0) || 0,
+          };
+        }
+        this.s3Master.health = {
+          can: {
+            rx: Number(hCan.rx ?? this.s3Master.canRx) || 0,
+            dropped: Number(hCan.dropped ?? 0) || 0,
+            busOff: Number(hCan.busOff ?? 0) || 0,
+            rxMissed: Number(hCan.rxMissed ?? 0) || 0,
+            rxOverrun: Number(hCan.rxOverrun ?? 0) || 0,
+          },
+          maxLoopMs: Number(pkt.health.maxLoopMs ?? 0) || 0,
+          freeHeap: Number(pkt.health.freeHeap ?? 0) || 0,
+          sd: typeof pkt.health.sd === 'string'
+            ? pkt.health.sd.slice(0, 16)
+            : (this.s3Master.sdMounted ? 'OK' : 'ABSENT'),
+          nodes: cleanNodes,
+        };
+      } else {
+        this.s3Master.health = null;
+      }
+
       // Auto-adapt vehicleClass & axle profile from live S3 telemetry (when S3 reports them)
       const reportedVeh = VEHICLE_CLASSES.includes(pkt.vehicleClass) ? pkt.vehicleClass : null;
       const reportedNodes = Array.isArray(pkt.nodes) ? pkt.nodes : null;
@@ -680,34 +719,48 @@ class TechBitV2Engine {
       if (Array.isArray(pkt.nodes)) {
         for (const n of pkt.nodes) {
           if (!n.online) continue;
-          this.ingestPacket(
-            {
-              type: 'techbit_c3_node',
-              _fromS3Master: true,
-              nodeId: n.id,
-              slot: n.slot,
-              fromTrailer: Boolean(n.trailer),
-              left: {
-                rmsMmS: n.vL,
-                rmsMv: Number((n.vL / 0.045).toFixed(1)),
-                tempC: n.tL,
-                shtOk: true,
-                fDomHz: n.fL || 0,
-                kurtosis: n.kL ?? 3.0,
-                hfEnergy: n.hfL ?? 0.25,
-              },
-              right: {
-                rmsMmS: n.vR,
-                rmsMv: Number((n.vR / 0.045).toFixed(1)),
-                tempC: n.tR,
-                shtOk: true,
-                fDomHz: n.fR || 0,
-                kurtosis: n.kR ?? 3.0,
-                hfEnergy: n.hfR ?? 0.25,
-              },
-            },
-            nowMs
-          );
+          // If techbit_axle is actively streaming for this node, let the full-precision per-side
+          // techbit_axle line own wheel updates so single-sensor L/R mirrors never overwrite partners
+          // or resurrect offline wheels.
+          const meta = n.id ? this.nodeMeta.get(String(n.id)) : null;
+          if (meta && nowMs - meta.lastAxleMs <= this.config.nodeTimeoutMs) {
+            continue;
+          }
+          const sideHint = n.side === 'L' || n.side === 'R' ? n.side : (meta?.side || 'B');
+          const chL = {
+            rmsMmS: n.vL,
+            rmsMv: Number((n.vL / 0.045).toFixed(1)),
+            tempC: n.tL,
+            shtOk: true,
+            fDomHz: n.fL || 0,
+            kurtosis: n.kL ?? 3.0,
+            hfEnergy: n.hfL ?? 0.25,
+          };
+          const chR = {
+            rmsMmS: n.vR,
+            rmsMv: Number((n.vR / 0.045).toFixed(1)),
+            tempC: n.tR,
+            shtOk: true,
+            fDomHz: n.fR || 0,
+            kurtosis: n.kR ?? 3.0,
+            hfEnergy: n.hfR ?? 0.25,
+          };
+          const synth = {
+            type: 'techbit_c3_node',
+            _fromS3Master: true,
+            nodeId: n.id,
+            slot: n.slot,
+            fromTrailer: Boolean(n.trailer),
+          };
+          if (sideHint === 'L') {
+            synth.left = chL;
+          } else if (sideHint === 'R') {
+            synth.right = chL;
+          } else {
+            synth.left = chL;
+            synth.right = chR;
+          }
+          this.ingestPacket(synth, nowMs);
         }
       }
       return true;
@@ -744,44 +797,169 @@ class TechBitV2Engine {
     }
 
     if (pkt.type === 'techbit_axle') {
+      const nodeId = pkt.nodeId || pkt.id ? String(pkt.nodeId || pkt.id) : null;
       const slot = this.resolveSlot(
-        pkt.nodeId || pkt.id,
+        nodeId,
         override.slot !== null ? override.slot : pkt.slot,
         Boolean(pkt.trailer) || Number(pkt.slot) >= 3
       );
-      const ok = this.ingestPacket(
-        {
-          type: 'techbit_c3_node',
-          nodeId: pkt.nodeId || pkt.id || `C3_SLOT${slot}`,
-          slot,
-          fromTrailer: Boolean(pkt.trailer) || slot >= 3,
-          left: {
-            rmsMmS: pkt.vL ?? 0,
-            rmsMv: Number(((pkt.vL ?? 0) / 0.045).toFixed(1)),
-            tempC: pkt.tL,
-            shtOk: true,
-            fDomHz: pkt.fL || 0,
-            kurtosis: pkt.kL ?? 3.0,
-            hfEnergy: pkt.hfL ?? 0.25,
-          },
-          right: {
-            rmsMmS: pkt.vR ?? 0,
-            rmsMv: Number(((pkt.vR ?? 0) / 0.045).toFixed(1)),
-            tempC: pkt.tR,
-            shtOk: true,
-            fDomHz: pkt.fR || 0,
-            kurtosis: pkt.kR ?? 3.0,
-            hfEnergy: pkt.hfR ?? 0.25,
-          },
-        },
-        nowMs,
-        slotOverride
-      );
-      if (ok && this.axles[slot - 1]) {
-        if (pkt.rx !== undefined) this.axles[slot - 1].rxCount = Number(pkt.rx) || this.axles[slot - 1].rxCount;
-        if (pkt.lost !== undefined) this.axles[slot - 1].lostCount = Number(pkt.lost) || 0;
+      const axObj = this.axles[slot - 1];
+      const sideFlag = pkt.side === 'L' || pkt.side === 'R' ? pkt.side : 'B';
+
+      if (nodeId) {
+        this.nodeMeta.set(nodeId, { side: sideFlag, lastAxleMs: nowMs });
+      }
+
+      const syncAxleAggregates = () => {
+        if (!axObj) return;
+        const lId = axObj.left.nodeId;
+        const rId = axObj.right.nodeId;
+        if (lId && rId && lId !== rId) {
+          axObj.nodeId = `${lId} / ${rId}`;
+          axObj.rxCount = (axObj.left.rxCount || 0) + (axObj.right.rxCount || 0);
+          axObj.lostCount = (axObj.left.lostCount || 0) + (axObj.right.lostCount || 0);
+        } else if (lId) {
+          axObj.nodeId = lId;
+          axObj.rxCount = axObj.left.rxCount || 0;
+          axObj.lostCount = axObj.left.lostCount || 0;
+        } else if (rId) {
+          axObj.nodeId = rId;
+          axObj.rxCount = axObj.right.rxCount || 0;
+          axObj.lostCount = axObj.right.lostCount || 0;
+        }
+      };
+
+      const updateSideCounters = (sideObj) => {
+        if (!sideObj) return;
+        if (nodeId) sideObj.nodeId = nodeId;
+        if (pkt.rx !== undefined && Number.isFinite(Number(pkt.rx))) {
+          sideObj.rxCount = Number(pkt.rx);
+        }
+        if (pkt.lost !== undefined && Number.isFinite(Number(pkt.lost))) {
+          sideObj.lostCount = Number(pkt.lost);
+        }
+      };
+
+      if (pkt.online === false) {
+        if (axObj) {
+          if (sideFlag === 'L' || sideFlag === 'B') {
+            axObj.left.online = false;
+            axObj.left.lastRxMs = 0;
+            updateSideCounters(axObj.left);
+          }
+          if (sideFlag === 'R' || sideFlag === 'B') {
+            axObj.right.online = false;
+            axObj.right.lastRxMs = 0;
+            updateSideCounters(axObj.right);
+          }
+          syncAxleAggregates();
+        }
+        return true;
+      }
+
+      const chLeft = {
+        rmsMmS: pkt.vL ?? 0,
+        rmsMv: Number(((pkt.vL ?? 0) / 0.045).toFixed(1)),
+        ...(pkt.pkL !== undefined ? { peakMmS: pkt.pkL } : {}),
+        ...(pkt.crL !== undefined ? { crest: pkt.crL } : {}),
+        ...(pkt.tonL !== undefined ? { tonality: pkt.tonL } : {}),
+        ...(pkt.lowL !== undefined ? { bandLow: pkt.lowL } : {}),
+        tempC: pkt.tL,
+        shtOk: true,
+        fDomHz: pkt.fL || 0,
+        kurtosis: pkt.kL ?? 3.0,
+        hfEnergy: pkt.hfL ?? 0.25,
+      };
+      const chRight = {
+        rmsMmS: pkt.vR ?? 0,
+        rmsMv: Number(((pkt.vR ?? 0) / 0.045).toFixed(1)),
+        ...(pkt.pkR !== undefined ? { peakMmS: pkt.pkR } : {}),
+        ...(pkt.crR !== undefined ? { crest: pkt.crR } : {}),
+        ...(pkt.tonR !== undefined ? { tonality: pkt.tonR } : {}),
+        ...(pkt.lowR !== undefined ? { bandLow: pkt.lowR } : {}),
+        tempC: pkt.tR,
+        shtOk: true,
+        fDomHz: pkt.fR || 0,
+        kurtosis: pkt.kR ?? 3.0,
+        hfEnergy: pkt.hfR ?? 0.25,
+      };
+
+      const synthetic = {
+        type: 'techbit_c3_node',
+        nodeId: nodeId || `C3_SLOT${slot}`,
+        slot,
+        fromTrailer: Boolean(pkt.trailer) || slot >= 3,
+      };
+      if (sideFlag === 'L') {
+        synthetic.left = chLeft;
+      } else if (sideFlag === 'R') {
+        // Single-sensor R module always sends its own sensor on the left channel (tL/vL)
+        synthetic.right = chLeft;
+      } else {
+        synthetic.left = chLeft;
+        synthetic.right = chRight;
+      }
+
+      const ok = this.ingestPacket(synthetic, nowMs, slotOverride);
+      if (ok && axObj) {
+        if (sideFlag === 'L' || sideFlag === 'B') updateSideCounters(axObj.left);
+        if (sideFlag === 'R' || sideFlag === 'B') updateSideCounters(axObj.right);
+        syncAxleAggregates();
       }
       return ok;
+    }
+
+    if (pkt.type === 'techbit_main_v2') {
+      this.s3Master.seenEver = true;
+      this.s3Master.online = true;
+      this.s3Master.lastRxMs = nowMs;
+      if (pkt.deviceId) {
+        this.s3Master.deviceId = String(pkt.deviceId).slice(0, 24);
+        this.deviceId = this.s3Master.deviceId;
+      }
+      if (pkt.fw) this.s3Master.fw = String(pkt.fw).slice(0, 32);
+      if (pkt.sd !== undefined) this.s3Master.sdMounted = Boolean(pkt.sd);
+      if (pkt.asset) {
+        if (pkt.role === 'trailer') this.trailerId = String(pkt.asset).slice(0, 24);
+        else this.tractorId = String(pkt.asset).slice(0, 24);
+      }
+      const axlesArr = Array.isArray(pkt.axles) ? pkt.axles : [];
+      for (let i = 0; i < axlesArr.length; i++) {
+        const ax = axlesArr[i];
+        if (!ax || typeof ax !== 'object') continue;
+        const slot = Number(ax.slot) >= 1 && Number(ax.slot) <= 5 ? Number(ax.slot) : i + 1;
+        this.ingestPacket(
+          {
+            type: 'techbit_c3_node',
+            nodeId: `${this.s3Master.deviceId}_A${i + 1}`,
+            slot,
+            fromTrailer: pkt.role === 'trailer' || slot >= 3,
+            left: {
+              rmsMmS: ax.vL ?? 0,
+              rmsMv: Number(((ax.vL ?? 0) / 0.045).toFixed(1)),
+              tempC: ax.tL,
+              shtOk: true,
+              kurtosis: ax.kL ?? 3.0,
+              hfEnergy: ax.hfL ?? 0.25,
+            },
+            right: {
+              rmsMmS: ax.vR ?? 0,
+              rmsMv: Number(((ax.vR ?? 0) / 0.045).toFixed(1)),
+              tempC: ax.tR,
+              shtOk: true,
+              kurtosis: ax.kR ?? 3.0,
+              hfEnergy: ax.hfR ?? 0.25,
+            },
+          },
+          nowMs
+        );
+      }
+      return true;
+    }
+
+    if (pkt.type === 'techbit_time') {
+      this.s3Master.timeSet = true;
+      return true;
     }
 
     return false;
@@ -1227,6 +1405,13 @@ class TechBitV2Engine {
       bridge: { ...this.bridge },
       s3Master: {
         ...this.s3Master,
+        health: this.s3Master.health
+          ? {
+              ...this.s3Master.health,
+              can: { ...this.s3Master.health.can },
+              nodes: { ...this.s3Master.health.nodes },
+            }
+          : null,
         blackBoxRecs: Math.max(this.s3Master.blackBoxRecs, this.blackBoxRing.length),
       },
       axles: this.axles.map((ax) => ({
