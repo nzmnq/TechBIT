@@ -29,9 +29,6 @@ a:hover,.link:hover{text-decoration:underline;text-underline-offset:3px}
 .top nav button:hover:not(.on){background:#ffffff80}
 .top nav .on{background:var(--ink);color:#fff;font-weight:600}
 .top .note{margin-left:auto;color:var(--soft)}
-.fwbox{position:absolute;right:32px;top:66px;width:420px;background:#fff;padding:20px;z-index:6;border:1px solid var(--ink)}
-.fwbox ul{padding:0;list-style:none;margin:12px 0 16px}
-.fwbox li{padding:10px 0;border-top:1px solid var(--line)}
 .view{position:absolute;inset:0}
 
 .rig{position:absolute;aspect-ratio:16/9;width:max(128%,calc((100vh - 208px)*2.04));left:-29%;top:50%;transform:translateY(-53%)}
@@ -148,7 +145,7 @@ pre{font:500 12.5px/1.6 "JetBrains Mono",monospace;white-space:pre-wrap;overflow
 .edit th{font-weight:600}
 .dead{position:fixed;left:0;right:0;top:0;background:var(--stop);color:#fff;padding:12px 32px;z-index:20}
 
-@media (max-width:1280px){.top .note{display:none}.top #fw{margin-left:auto}.tr .add span{display:none}.tr .clk{font-size:22px}}
+@media (max-width:1280px){.top .note{display:none}.top #restart{margin-left:auto}.tr .add span{display:none}.tr .clk{font-size:22px}}
 @media (max-height:890px) and (min-width:981px){
   body{grid-template-rows:minmax(0,1fr) 172px}
   .rig{width:112%;left:-12%;transform:translateY(-57%)}
@@ -162,7 +159,7 @@ pre{font:500 12.5px/1.6 "JetBrains Mono",monospace;white-space:pre-wrap;overflow
   .stage{height:680px}.road{height:230px}.tr{flex-wrap:wrap;left:16px;right:16px}.dock{overflow:visible}
   .rig{width:136%;left:-35%;top:120px;transform:none}
   .ax button{font-size:13px;padding:1px 3px}.ax small{display:none}.ax:nth-of-type(4){display:none}
-  .top,.insp{left:16px;right:16px}.top{flex-wrap:wrap;gap:10px}.top #fw{margin-left:0}.insp{width:auto}
+  .top,.insp{left:16px;right:16px}.top{flex-wrap:wrap;gap:10px}.top #restart{margin-left:0}.insp{width:auto}
   .path,.edit{position:static;padding:130px 16px 24px}.stage:has(.path:not([hidden])),.stage:has(.edit:not([hidden])){height:auto}
   .path .hd{flex-wrap:wrap}.path .hd select{margin-left:0}
   .chain{grid-template-columns:1fr 1fr}.detail,.ctl{grid-template-columns:minmax(0,1fr)}

@@ -19,7 +19,6 @@ HERE = Path(__file__).resolve().parents[1]
 RUN = "0 warm 15\n0 drive on\n"
 SCENARIOS = {  # name: (seconds, script)
     "normal": (1500, RUN),
-    "original": (400, "0 fw original\n" + RUN),
     "same_a": (150, RUN),
     "same_b": (150, RUN),
     "brake_caliper": (1300, RUN + "60 wheel 5 stuck 0.5\n60 wheel 5 pos 0.05\n60 wheel 4 pos 0.05\n"),
@@ -101,10 +100,9 @@ class Normal(unittest.TestCase):
     def test_same_seed_same_trip(self):
         self.assertEqual(OUT["same_a"].digest, OUT["same_b"].digest)
 
-    def test_firmware_as_in_the_repository_starts_and_talks(self):
-        h = OUT["original"].hist[-1]
+    def test_cab_hears_both_modules(self):
+        h = OUT["normal"].at(400)
         self.assertEqual((h["cab"]["tractor"]["link"], h["cab"]["trailer"]["link"]), (1, 1))
-        self.assertIsNone(OUT["original"].sev(2))
 
 
 class Faults(unittest.TestCase):

@@ -154,7 +154,7 @@ public:
         return ".so";
 #endif
     }
-    std::string image(const char* what) const { return build_ + "/" + what + (fixedFw ? "_fixed" : "") + ext(); }
+    std::string image(const char* what) const { return build_ + "/" + what + ext(); }
     std::vector<Device*> devices() { return {tractor.get(), trailer[0].get(), trailer[1].get(), cab.get()}; }
     double t() const { return static_cast<double>(sched.global() - t0_) * 1e-6; }
     uint64_t t0() const { return t0_; }
@@ -186,7 +186,6 @@ public:
     int port = 0;
     int watchWheel = 5;
     bool roadChanged = true;
-    bool fixedFw = true; // firmware with fixes/ applied, or exactly as in the repository
 
 private:
     // Installation on the bench: the same console commands an installer types
@@ -426,7 +425,7 @@ std::string World::state() {
                         static_cast<double>(truck.retarderKw), static_cast<double>(truck.ambientC), truck.ignition, truck.engine, truck.crank > 0,
                         truck.wantDrive, static_cast<double>(truck.cruiseKmh), hitched, foreign, truck.road.elevation(truck.pos),
                         static_cast<double>(truck.roughness()));
-    o += fmt("\"fixed\":%d,\"wheels\":[", fixedFw);
+    o += "\"wheels\":[";
     for (int i = 0; i < kWheels; ++i) o += (i ? "," : "") + wheelJson(truck, i);
     o += "],\"bat\":" + num(battery.volts - battery.sagV) + ",\"batSag\":" + num(battery.sagV) + fmt(",\"batCut\":%d", battery.cut);
     o += ",\"dev\":{";
@@ -573,12 +572,6 @@ bool World::command(const std::string& line) {
                 if (it == q.end()) return false;
                 *it->second = v * (b == "cf_pf" ? 1e-12f : b == "rf_mohm" ? 1e6f : b == "cin_uf" ? 1e-6f : b == "r55_k" ? 1e3f : 1.0f);
             }
-        }
-    } else if (a == "fw") { // "flash" the other firmware: every board restarts
-        fixedFw = b == "fixed";
-        for (Device* d : devices()) {
-            d->setImage(image(d == cab.get() ? "cab" : "module"));
-            if (d->running()) { d->powerOff(); d->powerOn(); }
         }
     } else if (a == "watch") watchWheel = std::clamp(std::atoi(b.c_str()), 0, kWheels - 1);
     else return false;

@@ -389,18 +389,6 @@ function drawTransport(s) {
   $('engine').textContent = s.truck.eng || s.truck.crank ? 'Заглушити' : 'Завести';
 }
 
-// ---- Firmware variant ------------------------------------------------------------------------------
-const FIXES = [
-  ['Модем перезапускається кожні 10 секунд', 'Без виправлення LTE і GPS не працюють зовсім.'],
-  ['Вібрація читається з нулями', 'Рівень занижений, а «ударність» завищена майже до порога.'],
-  ['Швидкість губиться', 'Кабіна часом каже модулям «швидкість невідома».'],
-  ['Черга на сервер застрягає', 'Після 4 хвилин без LTE звичайні записи більше не доходять, лише тривоги.'],
-];
-$('fw').onclick = () => { $('fwbox').hidden = !$('fwbox').hidden; $('fw').setAttribute('aria-expanded', !$('fwbox').hidden); };
-$('fwbox').innerHTML = `<h2>Яка прошивка в модулях і кабіні</h2><div class="seg two"><button data-fw="original">Як у репозиторії</button><button data-fw="fixed">З ${FIXES.length} виправленнями</button></div>
-<ul>${FIXES.map(([a, b]) => `<li><b>${a}.</b> ${b}</li>`).join('')}</ul><p>Перемикання перезавантажує всі пристрої. Самі виправлення лежать у <span class="m">tools/device_sim/fixes</span>, прошивку вони не змінюють.</p>`;
-$('fwbox').onclick = e => { const f = e.target.dataset?.fw; if (f) cmd(`fw ${f}`); };
-
 // ---- Loop ------------------------------------------------------------------------------------------
 document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => show(b.dataset.view));
 export function show(v) {
@@ -420,8 +408,6 @@ function render() {
   drawRoad(s);
   drawTransport(s);
   sound(!!s.dev.cab.buz);
-  $('fw').textContent = s.fixed ? 'Прошивка: з виправленнями' : 'Прошивка: як у репозиторії';
-  document.querySelectorAll('[data-fw]').forEach(b => b.classList.toggle('on', (b.dataset.fw === 'fixed') === !!s.fixed));
 }
 async function load() {
   const t = await (await fetch('/trip')).json();
