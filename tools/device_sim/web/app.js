@@ -620,7 +620,7 @@ function connect() {
   es.addEventListener('log', e => app.events.push(JSON.parse(e.data)));
   es.addEventListener('restart', () => { app.air = []; app.at = []; bursts.clear(); load(); });
 }
-app.sel = Math.min(9, Math.max(0, +(store('wheel') ?? 5)));
+app.sel = Math.min(9, Math.max(0, +(store('wheel') ?? app.sel)));
 setupPath();
 setupEdit();
 if (['path', 'edit'].includes(location.hash.slice(1))) show(location.hash.slice(1));
