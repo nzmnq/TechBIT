@@ -90,6 +90,9 @@ struct TrackedAxleNode {
     uint32_t          redAccumMs;
     bool              yellowLatched;
     bool              redLatched;
+    bool              thermalAlarmLatched; // Latched from temperature -> held if hot thermocouple opens
+    bool              thermalDeltaLatched; // Latched from L-vs-R ΔT -> held if either axle thermocouple opens
+    uint32_t          redLatchOrder;       // Monotonic order so newly latched RED wheel wins wheelCode
     bool              shadowTriggered;
     bool              rightIsHotSide;
     char              lastReason[32];
@@ -135,6 +138,8 @@ public:
     void onTrailerEspNowPacket(const espnow2::TrailerTelemetryPacket& pkt, uint32_t nowMs);
 
     BurstTriggerEvent update(uint32_t nowMs);
+    // Clears latched alarms that are only being held because a node went offline or a thermocouple opened.
+    bool acknowledgeHeldAlarms();
 
     const CabinIndicatorState& indicator() const { return indicator_; }
     uint8_t collectSummaries(can2::AxleTelemetry* outArr, uint8_t maxCount) const;
@@ -153,6 +158,7 @@ private:
     TrackedAxleNode     nodes_[kMaxTrackedNodes];
     CabinIndicatorState indicator_;
     uint32_t            lastUpdateMs_;
+    uint32_t            nextRedOrder_;
 };
 
 } // namespace rules

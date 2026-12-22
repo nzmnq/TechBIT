@@ -61,6 +61,8 @@ uint32_t                g_clockBaseEpoch = 0;
 uint32_t                g_clockBaseMs   = 0;
 uint32_t                g_lastBtnMs     = 0;
 uint32_t                g_ledTestEndMs  = 0;
+bool                    g_buzzerMuted   = false;
+char                    g_lastRedWheel[8] = "";
 char                    g_cmdBuf[256];
 size_t                  g_cmdLen        = 0;
 
@@ -333,7 +335,7 @@ void updateCabinMiniLedIndicator(const rules::CabinIndicatorState& ind, uint32_t
     switch (ind.driverSeverity) {
         case rules::SEV_RED:
             setStatusLeds(false, false, true);
-            setBuzzer((nowMs % 600U) < 250U);
+            setBuzzer(!g_buzzerMuted && ((nowMs % 600U) < 250U));
             break;
         case rules::SEV_YELLOW:
             setStatusLeds(false, true, false);
@@ -621,12 +623,17 @@ void printStatus() {
                       nodes[i].pairedNow ? " paired L+R" : "",
                       nodes[i].online ? "ONLINE" : "OFFLINE");
     }
-    Serial.println("CLI: status | time <epoch> | map <nodeId> <1..5> [L|R] | shadow on|off | pilot silent on|off | ble on | ble off | cfg <json> | sd | disp | sim | dump\n");
+    Serial.println("CLI: status | ack | time <epoch> | map <nodeId> <1..5> [L|R] | shadow on|off | pilot silent on|off | ble on | ble off | cfg <json> | sd | disp | sim | dump\n");
 }
 
 void handleSerialCmd(const char* line) {
     if (std::strcmp(line, "status") == 0) {
         printStatus();
+    } else if (std::strcmp(line, "ack") == 0) {
+        const bool cleared = g_rules.acknowledgeHeldAlarms();
+        g_buzzerMuted = true;
+        g_dispDirty   = true;
+        Serial.printf("[S3 Master] Alarm acknowledged (heldCleared=%s).\n", cleared ? "YES" : "NO");
     } else if (std::strcmp(line, "json") == 0) {
         g_serialJson = true;
     } else if (std::strcmp(line, "human") == 0) {
@@ -934,10 +941,14 @@ void loop() {
         }
     }
 
-    // 3. enclosure Service Button -> 15 min BLE Installer Mode (strictly OFF otherwise!)
+    // 3. Enclosure Button: acknowledges active/held alarm first, otherwise toggles 15 min BLE Installer Mode
     if (digitalRead(PIN_BTN_SERVICE) == LOW && (nowMs - g_lastBtnMs > 400U)) {
         g_lastBtnMs = nowMs;
-        if (g_ble.isActive()) {
+        if (g_rules.indicator().driverSeverity >= rules::SEV_YELLOW) {
+            g_rules.acknowledgeHeldAlarms();
+            g_buzzerMuted = true;
+            g_dispDirty   = true;
+        } else if (g_ble.isActive()) {
             g_ble.disable();
         } else {
             g_ble.enableFor15Min(nowMs, &g_rules);
@@ -971,6 +982,16 @@ void loop() {
         }
 
         const rules::BurstTriggerEvent trig = g_rules.update(nowMs);
+        const auto& postInd = g_rules.indicator();
+        if (postInd.driverSeverity == rules::SEV_RED) {
+            if (std::strcmp(postInd.wheelCode, g_lastRedWheel) != 0) {
+                g_buzzerMuted = false; // Each new RED wheel re-enables the buzzer
+                std::snprintf(g_lastRedWheel, sizeof(g_lastRedWheel), "%.7s", postInd.wheelCode);
+            }
+        } else {
+            g_buzzerMuted     = false;
+            g_lastRedWheel[0] = '\0';
+        }
         if (trig.triggered) {
             triggerBlackBoxUpload(trig, nowMs);
         }

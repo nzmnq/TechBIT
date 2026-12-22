@@ -33,6 +33,8 @@
 
 using namespace techbit;
 
+static_assert(!kDefaultVehicleIsCrossover, "main_module_v2 must default to truck thresholds");
+
 namespace {
 
 Pcm1808DualI2s         g_i2s;
@@ -438,6 +440,9 @@ bool buildAndSealModulePacketV3(uint32_t nowMs, uint8_t outWire[blelr2::kModuleW
         if (!g_rules.config().silentPilotMode &&
             (ax->yellowLatched || ax->redLatched) && (ax->rightIsHotSide == right)) {
             wf |= blelr2::WHL_FLAG_ALARM_HOT;
+            if (ax->redLatched) {
+                wf |= blelr2::WHL_FLAG_ALARM_RED;
+            }
         }
         w.wheelFlags = wf;
     };
@@ -450,7 +455,9 @@ bool buildAndSealModulePacketV3(uint32_t nowMs, uint8_t outWire[blelr2::kModuleW
     }
 
     const rules::TrackedAxleNode* reasonSrc = ax1;
-    if (ax2 && (ax2->redLatched || (ax2->yellowLatched && (!ax1 || !ax1->redLatched)))) {
+    if (ax2 && ax2->redLatched && (!ax1 || !ax1->redLatched || ax2->redLatchOrder >= ax1->redLatchOrder)) {
+        reasonSrc = ax2;
+    } else if (ax2 && ax2->yellowLatched && (!ax1 || (!ax1->redLatched && !ax1->yellowLatched))) {
         reasonSrc = ax2;
     }
     body.reasonCode = static_cast<uint8_t>(
@@ -735,6 +742,10 @@ void handleCli(const char* line) {
         g_sd.logSystemEvent(millis(), g_rules.config().silentPilotMode ? "PILOT_SILENT_ON" : "PILOT_SILENT_OFF");
         Serial.printf("[M2] Silent Pilot mode (record-only, cab GREEN) -> %s\n",
                       g_rules.config().silentPilotMode ? "ON" : "OFF");
+    } else if (std::strcmp(line, "ack") == 0) {
+        const bool cleared = g_rules.acknowledgeHeldAlarms();
+        updateActiveAlarmId();
+        Serial.printf("[M2] Held alarms acknowledged (cleared=%s).\n", cleared ? "YES" : "NO");
     } else if (std::strcmp(line, "relearn") == 0) {
         g_rules.resetBaselines();
         Serial.println("[M2] Auto-Baseline reset.");

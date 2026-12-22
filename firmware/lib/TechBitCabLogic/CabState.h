@@ -197,6 +197,7 @@ struct CabSnapshot {
     float             alarmTempC;
     float             alarmDeltaC;
     float             alarmVibRmsMmS;
+    bool              alarmTempValid;
     bool              redAcked;
 
     // Buzzer command
@@ -247,6 +248,8 @@ public:
 
     // Snapshot & outputs
     CabSnapshot snapshot() const;
+    void fillSnapshot(CabSnapshot& out) const;
+    bool isDemoMode() const { return demoMode_; }
     blelr2::CabPayloadV3 buildCabPayload(uint32_t nowMs) const;
     bool consumeImmediateCabTxRequest();
     bool popPendingRecord(IngestRecordBin& out);
@@ -275,6 +278,23 @@ private:
     bool wakeFromParkedIfNeeded(uint32_t nowMs);
     void emitBuzzer(BuzzerPattern pat);
     uint8_t classifyVibLevel(float rmsMmS) const;
+
+    // Preserved per-unit alarm & last valid wheel metrics so an active alarm survives
+    // module silence (MOD_LINK_LOST) or open thermocouple until the driver confirms it.
+    struct HeldAlarmInfo {
+        bool     active;
+        bool     isTrailer;
+        uint8_t  severity;
+        uint8_t  reasonCode;
+        uint16_t alarmId;
+        char     wheelCode[8];
+        uint16_t redWheelMask;
+        float    wheelTempC[kMaxWheelsPerUnit];
+        float    wheelDeltaC[kMaxWheelsPerUnit];
+        float    wheelVibRms[kMaxWheelsPerUnit];
+        bool     wheelTempValid[kMaxWheelsPerUnit];
+    };
+    void refreshHeldAlarm(const UnitTelemetryState& u, bool isTrailer, HeldAlarmInfo& held);
 
     uint32_t            cabId24_;
     uint32_t            bootCount_;
@@ -331,11 +351,18 @@ private:
     float               alarmTempC_;
     float               alarmDeltaC_;
     float               alarmVibRmsMmS_;
+    bool                alarmTempValid_;
 
     bool                redActive_;
     bool                redAcked_;
     char                ackedRedWheel_[8];
     uint16_t            ackedRedAlarmId_;
+    uint16_t            ackedRedMask_;         // Per-wheel live siren ack mask across wheels_[0..15]
+    uint16_t            dismissedLostRedMask_; // Per-wheel confirmation mask for MOD_LINK_LOST held REDs
+    int8_t              activeRedWheelIdx_;    // Wheel index currently displayed on SCR_RED_FULL
+    int8_t              lastAlertedRedIdx_;    // Last wheel index that fired BUZ_RED_CONTINUOUS
+    HeldAlarmInfo       heldTractor_;
+    HeldAlarmInfo       heldTrailer_;
     bool                stoppedDuringRed_;
     uint32_t            redStopSinceMs_;
     uint32_t            lastRedReminderMs_;

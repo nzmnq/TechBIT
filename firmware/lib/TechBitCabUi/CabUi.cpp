@@ -872,14 +872,16 @@ void CabUi::updateSchematic(const cab::CabSnapshot& snap) {
 void CabUi::updateRightPanel(const cab::CabSnapshot& snap) {
     const ThemePalette& p = paletteFor(snap.isDayTheme);
 
-    const bool showWheel  = (snap.selectedWheelIdx >= 0 && snap.selectedWheelIdx < cab::kMaxTotalWheels &&
-                             snap.wheels[snap.selectedWheelIdx].exists);
-    const bool showYellow = !showWheel && (snap.highestSeverity == rules::SEV_YELLOW);
-    const bool showPrompt = !showWheel && !showYellow &&
-                            (snap.rehookPrompt.active || snap.lowVbusWarn ||
-                             (!snap.fleetKeySet && !snap.demoMode) ||
-                             (snap.trailer.moduleId24 != 0U && snap.trailer.link == cab::MOD_LINK_LOST));
-    const bool showCalm   = !showWheel && !showYellow && !showPrompt;
+    const bool showWheel   = (snap.selectedWheelIdx >= 0 && snap.selectedWheelIdx < cab::kMaxTotalWheels &&
+                              snap.wheels[snap.selectedWheelIdx].exists);
+    const bool showYellow  = !showWheel && (snap.highestSeverity == rules::SEV_YELLOW);
+    const bool tractorLost = (snap.tractor.moduleId24 != 0U && snap.tractor.link == cab::MOD_LINK_LOST);
+    const bool trailerLost = (snap.trailer.moduleId24 != 0U && snap.trailer.link == cab::MOD_LINK_LOST);
+    const bool showPrompt  = !showWheel && !showYellow &&
+                             (snap.rehookPrompt.active || snap.lowVbusWarn ||
+                              (!snap.fleetKeySet && !snap.demoMode) ||
+                              tractorLost || trailerLost);
+    const bool showCalm    = !showWheel && !showYellow && !showPrompt;
 
     setVisible(paneWheel_, showWheel);
     setVisible(paneYellow_, showYellow);
@@ -942,10 +944,20 @@ void CabUi::updateRightPanel(const cab::CabSnapshot& snap) {
         formatWheelLocationUk(snap.alarmIsTrailer, snap.alarmAxleNum, snap.alarmIsRight, loc, sizeof(loc));
         lv_label_set_text(lblYellowCode_, snap.alarmWheelCode);
         lv_label_set_text(lblYellowLoc_, loc);
-        lv_label_set_text(lblYellowReason_, trReason(snap.alarmReasonCode));
+        const bool yUnitLost =
+            (snap.alarmIsTrailer ? snap.trailer.link : snap.tractor.link) == cab::MOD_LINK_LOST;
+        if (yUnitLost) {
+            lv_label_set_text(lblYellowReason_, "Немає зв'язку · Натисни ручку");
+        } else {
+            lv_label_set_text(lblYellowReason_, trReason(snap.alarmReasonCode));
+        }
 
-        char met[48];
-        std::snprintf(met, sizeof(met), "%.0f°C  ·  Δ %.0f°", snap.alarmTempC, snap.alarmDeltaC);
+        char met[64];
+        if (snap.alarmTempValid) {
+            std::snprintf(met, sizeof(met), "%.0f°C  ·  Δ %.0f°", snap.alarmTempC, snap.alarmDeltaC);
+        } else {
+            std::snprintf(met, sizeof(met), "Датчик температури!");
+        }
         lv_label_set_text(lblYellowMetrics_, met);
     } else if (showPrompt) {
         if (snap.rehookPrompt.active) {
@@ -974,6 +986,12 @@ void CabUi::updateRightPanel(const cab::CabSnapshot& snap) {
             } else if (!snap.fleetKeySet && !snap.demoMode) {
                 lv_label_set_text(lblPromptTitle_, tr(STR_NO_KEY_TITLE));
                 lv_label_set_text(lblPromptHint_, tr(STR_NO_KEY_HINT));
+            } else if (tractorLost && trailerLost) {
+                lv_label_set_text(lblPromptTitle_, tr(STR_BOTH_LOST_TITLE));
+                lv_label_set_text(lblPromptHint_, tr(STR_BOTH_LOST_HINT));
+            } else if (tractorLost) {
+                lv_label_set_text(lblPromptTitle_, tr(STR_TRACTOR_LOST_TITLE));
+                lv_label_set_text(lblPromptHint_, tr(STR_TRAILER_LOST_HINT));
             } else {
                 lv_label_set_text(lblPromptTitle_, tr(STR_TRAILER_LOST_TITLE));
                 lv_label_set_text(lblPromptHint_, tr(STR_TRAILER_LOST_HINT));
@@ -1030,11 +1048,21 @@ void CabUi::updateRedScreen(const cab::CabSnapshot& snap, uint32_t nowMs) {
     const char* reason = trReason(snap.alarmReasonCode);
     lv_label_set_text(lblRedReason_, reason[0] ? reason : "Критична несправність колеса");
 
-    char met[64];
-    std::snprintf(met, sizeof(met), "%.0f°C  ·  різниця +%.0f°C", snap.alarmTempC, snap.alarmDeltaC);
+    const bool alarmUnitLost =
+        (snap.alarmIsTrailer ? snap.trailer.link : snap.tractor.link) == cab::MOD_LINK_LOST;
+    char met[80];
+    if (!snap.alarmTempValid) {
+        std::snprintf(met, sizeof(met), "%s",
+                      alarmUnitLost ? "Датчик! · Немає зв'язку" : "Датчик температури!");
+    } else if (alarmUnitLost) {
+        std::snprintf(met, sizeof(met), "%.0f°C  ·  Δ +%.0f°C  ·  Немає зв'язку",
+                      snap.alarmTempC, snap.alarmDeltaC);
+    } else {
+        std::snprintf(met, sizeof(met), "%.0f°C  ·  різниця +%.0f°C", snap.alarmTempC, snap.alarmDeltaC);
+    }
     lv_label_set_text(lblRedMetrics_, met);
 
-    lv_label_set_text(lblRedAck_, tr(snap.redAcked ? STR_ACKED_HINT : STR_PRESS_ACK));
+    lv_label_set_text(lblRedAck_, tr((snap.redAcked && !alarmUnitLost) ? STR_ACKED_HINT : STR_PRESS_ACK));
 
     // Spec 8.6: Before "почув", СТІЙ block pulses between two crimson tones once per second
     if (!snap.redAcked) {

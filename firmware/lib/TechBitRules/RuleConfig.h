@@ -40,6 +40,12 @@ struct RuleConfig {
     uint32_t configVersion       = 1;
 };
 
+inline RuleConfig makeDefaultRuleConfig(bool isMainModuleV2) {
+    RuleConfig cfg{};
+    cfg.vehicleClass = isMainModuleV2 ? VEHICLE_TRUCK : VEHICLE_CROSSOVER;
+    return cfg;
+}
+
 namespace detail {
 
 inline bool extractFloatField(const char* json, const char* key, float& outVal) {
