@@ -120,7 +120,7 @@ def assembly(art):
     for ref, (v, x, y, rot, back) in sorted(comp.items()):
         if back:
             v = v.replace(" C0G", "").replace(" 1%", "")
-            turn = 90 if ref[0] != "U" and rot % 180 == 90 and v != "BAV199" else 0
+            turn = 90 if ref[0] != "U" and rot % 180 == 90 and v != "BAT54S" else 0
             val.append(f'<text transform="translate({BW - x:.2f} {y:.2f}) rotate({turn})" y=".3" class="v" '
                        f'text-anchor="middle">{v}</text>')
     bot = (f'<g transform="translate({x0} 163) scale({k})">{edge}'
@@ -137,6 +137,7 @@ def fit(art):
     note = ("LM2596: на кожен вивід є два отвори. Познач пару, що збіглася з твоїм модулем, і свердли лише її.",
             "Полярність LM2596: вхід (IN) справа, вихід (OUT) зліва, плюси з боку ESP32.",
             "ESP32-C3 і модуль CAN стоять впритул. Поклади їх разом і перевір, що не впираються один в одного й у J4.",
+            "Під LM2596 лежать резистори товщиною 2,5 мм: модуль має стояти на 4-5 мм вище за плату.",
             "Не збіглося: не трави плату, спершу виправ посадкове місце.")
     return (f'<text x="{PX}" y="28" class="b">Вигляд згори 1:1. Приклади сюди LM2596, ESP32-C3, модуль CAN, клемники</text>{a}'
             + "".join(f'<text x="{PX}" y="{92 + 4 * i}" class="t">{t}</text>' for i, t in enumerate(note))
@@ -196,7 +197,7 @@ def main():
             "Fit_Check_and_Assembly_A4.pdf": [
                 page("Перевірка модулів на папері 1:1 (зробити до травлення)", fit(art) + ruler(), sx, sy),
                 page("Монтажна карта, збільшено в 2,3 раза", assembly(art), 1, 1,
-                     "Номінали підписані на деталях")]}
+                     "Номінали підписані на деталях. C3 - 10 мкФ, плюс з боку LM2596. Резистори зверху лягають до модулів")]}
         for f in [ex.submit(write, p, n, tmp) for n, p in jobs.items()]:
             print("saved", f.result())
 

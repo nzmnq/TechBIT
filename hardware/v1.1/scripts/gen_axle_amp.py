@@ -3,8 +3,9 @@
 
 Відмінності від v1 (hardware/archive/v1, Wheel_Sensor_Amplifier):
   - один модуль на вісь: два входи датчиків детонації, по одній MCP6022 на колесо;
-  - два каскади на колесо: зарядовий підсилювач (~3, як у v1) і підсилювач напруги (x3);
-  - LM2596 замість Mini360: вхід до 30 В, захист від переполюсовки й викидів;
+  - два каскади на колесо: зарядовий підсилювач (~3, як у v1) і підсилювач напруги (x2);
+  - LM2596 замість Mini360: вхід до 30 В;
+  - нові деталі лише MCP6022 і LM2596, решта номіналів і корпусів - зі специфікації v1;
   - без датчика температури;
   - шина CAN і живлення наскрізні: клемник зверху (J3) і знизу (J4);
   - двостороння плата під домашнє травлення.
@@ -34,7 +35,7 @@ g.NS = uuid.UUID("5b1f0c1e-6a55-4c35-9a0e-0f7d2f1d1c11")
 g.ROOT_UUID = g.uid("root")
 g.PARTS = {}
 g.RAILS.clear()
-g.STD_PWR.update({"+3V3": "power:+3V3", "+5V": "power:+5V", "+3.3VA": "power:+3.3VA"})
+g.STD_PWR.update({"+3V3": "power:+3V3", "+5V": "power:+5V"})
 
 R, C, CP = "Device:R", "Device:C", "Device:C_Polarized"
 g.V_OFF[CP] = g.V_OFF[C]
@@ -42,14 +43,15 @@ g.V_OFF[CP] = g.V_OFF[C]
 R1206 = "Resistor_SMD:R_1206_3216Metric"
 C0805 = "Capacitor_SMD:C_0805_2012Metric"
 C1206 = "Capacitor_SMD:C_1206_3216Metric"
-TANT = "Capacitor_Tantalum_SMD:CP_EIA-3216-18_Kemet-A_HandSolder"
+RTHT = "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal"
+ELCO = "Capacitor_THT:CP_Radial_D5.0mm_P2.50mm"
 SOIC8 = g.SOIC8
 MKDS = "TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-{n}-5.08_1x0{n}_P5.08mm_Horizontal"
 
 
 def build_custom():
     g.build_custom()
-    keep = {k: g.CUSTOM[k] for k in ("ESP32-C3_SuperMini", "BAV199")}
+    keep = {k: g.CUSTOM[k] for k in ("ESP32-C3_SuperMini",)}
     g.CUSTOM.clear()
     g.CUSTOM.update(keep)
     g.CUSTOM["LM2596_Module"] = g.mk_ic(
@@ -83,7 +85,7 @@ class Root(g.Sheet):
 
 
 def channel(s, Y, side, n, J, U):
-    """Один канал: датчик -> зарядовий каскад -> підсилювач x3 -> ФНЧ -> АЦП."""
+    """Один канал: датчик -> зарядовий каскад -> підсилювач x2 -> ФНЧ -> АЦП."""
     s.sym("Connector_Generic:Conn_01x02", J, f"KNOCK_{side}", (18, Y), mirror="y", fp=MKDS.format(n=2))
     s.wire((22, Y + 2), (25, Y + 2))
     s.pwr("GND", (25, Y + 2))
@@ -91,15 +93,15 @@ def channel(s, Y, side, n, J, U):
     s.lab(f"KNOCK_{side}", (24, Y))
     p = s.ser(C, f"C{n}1", "1n C0G", C0805, (36, Y))
     s.wire(p, (46, Y))
-    p = s.ser(R, f"R{n}1", "10k", R1206, (46, Y))
+    p = s.ser(R, f"R{n}1", "10k", RTHT, (46, Y))
     s.wire(p, (82, Y))
     s.lab(f"SUM_{side}", (54, Y))
-    s.sym(f"{LIB}:BAV199", f"D{n}1", "BAV199", (66, Y + 4), mirror="x", fp=g.SOT23,
+    s.sym("Diode:BAT54S", f"D{n}1", "BAT54S", (66, Y + 4), mirror="x", fp=g.SOT23,
           ref_at=(-5.5, -3.2), val_at=(0, 3.6))
     s.wire((60, Y + 4), (60, Y + 6))
     s.pwr("GND", (60, Y + 6))
     s.wire((72, Y + 4), (72, Y + 6))
-    s.pwr("+3.3VA", (72, Y + 6), rot=180)
+    s.pwr("+3V3", (72, Y + 6), rot=180)
     s.sym("Amplifier_Operational:MCP6022", U, "MCP6022", (88, Y + 2), mirror="x", unit=1, fp=SOIC8,
           ref_at=(2.5, 5.2), val_at=(4.5, 7.2))
     s.wire((76, Y), (76, Y - 7), (80, Y - 7))
@@ -110,25 +112,27 @@ def channel(s, Y, side, n, J, U):
     s.wire(p, (98, Y - 15), (98, Y - 7))
     s.wire((82, Y + 4), (78, Y + 4), (78, Y + 9))
     s.lab("VREF", (78, Y + 9), 270)
-    # другий каскад: неінвертувальний, 1 + R13/R14
-    s.wire((94, Y + 2), (116, Y + 2))
-    s.lab(f"AMP1_{side}", (102, Y + 2))
+    # другий каскад: неінвертувальний, 1 + R13/R14; C13 і R16 не пускають у нього зсув нуля першого
+    s.wire((94, Y + 2), (106, Y + 2))
+    s.lab(f"AMP1_{side}", (98, Y + 2))
+    p = s.ser(C, f"C{n}3", "100n", C1206, (106, Y + 2), ref_at=(-1.5, 3.4), val_at=(-1.5, 5.4))
+    s.wire(p, (116, Y + 2))
+    t = s.two(R, f"R{n}6", "100k", RTHT, (112, Y + 2), "1", "U", ref_at=(-4.5, -1.27), val_at=(-4.5, 1.27))
+    s.wire(t, (112, t[1] - 2), (116, t[1] - 2))
+    s.lab("VREF", (116, t[1] - 2))
     s.sym("Amplifier_Operational:MCP6022", U, "MCP6022", (122, Y + 4), unit=2, fp=SOIC8,
           ref_at=(2.5, -5.2), val_at=(4.5, -7.2))
-    s.wire((116, Y + 6), (112, Y + 6), (112, Y + 22))
+    s.wire((116, Y + 6), (112, Y + 6), (112, Y + 16))
     s.lab(f"INN2_{side}", (112, Y + 11), 90)
     s.wire((112, Y + 14), (118, Y + 14))
-    p = s.ser(R, f"R{n}3", "20k 1%", R1206, (118, Y + 14))
+    p = s.ser(R, f"R{n}3", "10k", RTHT, (118, Y + 14))
     s.wire(p, (134, Y + 14), (134, Y + 4))
-    s.wire((112, Y + 22), (118, Y + 22))
-    p = s.ser(C, f"C{n}3", "330p C0G", C0805, (118, Y + 22))
-    s.wire(p, (134, Y + 22), (134, Y + 14))
-    b = s.two(R, f"R{n}4", "10k 1%", R1206, (112, Y + 22), "1", "D", ref_at=(-4.5, -1.27), val_at=(-6, 1.27))
+    b = s.two(R, f"R{n}4", "10k", RTHT, (112, Y + 16), "1", "D", ref_at=(-4.5, -1.27), val_at=(-6, 1.27))
     s.wire(b, (112, b[1] + 1), (118, b[1] + 1))
     s.lab("VREF", (118, b[1] + 1))
     s.wire((128, Y + 4), (142, Y + 4))
     s.lab(f"AMP2_{side}", (136, Y + 4))
-    p = s.ser(R, f"R{n}5", "100R", R1206, (142, Y + 4))
+    p = s.ser(R, f"R{n}5", "100R", RTHT, (142, Y + 4))
     s.wire(p, (166, Y + 4))
     s.hang(C, f"C{n}4", "100n", C1206, (153, Y + 4))
     s.lab(f"ADC_{side}", (166, Y + 4))
@@ -136,7 +140,7 @@ def channel(s, Y, side, n, J, U):
     s.sym("Amplifier_Operational:MCP6022", U, "MCP6022", (150, Y - 12), unit=3, fp=SOIC8,
           ref_at=(-5.5, -1.3), val_at=(-7.5, 1.3))
     s.wire((148, Y - 18), (148, Y - 20), (160, Y - 20))
-    s.pwr("+3.3VA", (148, Y - 20))
+    s.pwr("+3V3", (148, Y - 20))
     s.pwr("GND", (148, Y - 6))
     s.hang(C, f"C{n}5", "100n", C1206, (160, Y - 20))
 
@@ -146,8 +150,8 @@ def draw():
     # ---------------------------------------------------------------- живлення
     y = 38
     s.text("ЖИВЛЕННЯ: 12/24 В (до 30 В) -> 5 В -> 3,3 В", (12, 16), 2.2, True)
-    s.text("LM2596 перед пайкою виставити на 5,0 В. D1 захищає від переполюсовки, D2 - від викидів бортмережі.\n"
-           "D3 не пускає 5 В з USB у LM2596.", (12, 23))
+    s.text("LM2596 перед пайкою виставити на 5,0 В. Захисту від переполюсовки й викидів немає, як і на v1: перевір полярність.\n"
+           "Не подавай 12/24 В і USB одночасно: для прошивки вийми ESP32 з колодок.", (12, 23))
     s.sym("Connector_Generic:Conn_01x04", "J3", "BUS_TOP", (18, y + 2), mirror="y", fp=MKDS.format(n=4))
     s.wire((22, y), (36, y))
     s.lab("VIN", (26, y))
@@ -167,49 +171,33 @@ def draw():
         else:
             s.pwr("GND", (26, yy))
     s.text("J3 і J4 з'єднані між собою: шина й живлення\nідуть крізь плату до наступної осі.", (12, y + 32))
-    p = s.ser("Device:D_Schottky", "D1", "SS34", g.SMA, (36, y), pin="2", ref_at=(0, -3.2), val_at=(0, 3.2))
-    s.wire(p, (62, y))
-    s.lab("VIN_P", (43, y))
-    s.pwr("PWR_FLAG", (50, y))
-    s.hang("Device:D_Zener", "D2", "SMBJ28A", g.SMB, (55, y))
+    s.wire((36, y), (62, y))
+    s.pwr("PWR_FLAG", (44, y))
     s.sym(f"{LIB}:LM2596_Module", "MOD1", "LM2596 5.0V", (72, y + 4))
     s.wire((62, y + 8), (60, y + 8), (60, y + 12))
     s.pwr("GND", (60, y + 12))
     s.wire((82, y + 8), (84, y + 8), (84, y + 12))
     s.pwr("GND", (84, y + 12))
-    s.wire((82, y), (88, y))
-    s.lab("5V_BUCK", (82, y))
-    s.wire((88, y), (90, y))
-    p = s.ser("Device:D_Schottky", "D3", "SS34", g.SMA, (90, y), pin="2", ref_at=(0, -3.2), val_at=(0, 3.2))
-    s.wire(p, (112, y))
-    s.pwr("+5V", (100, y))
-    s.pwr("PWR_FLAG", (112, y))
-    s.hang(CP, "C1", "10u/16V", TANT, (106, y))
-    # аналогове живлення й опорна
-    s.text("АНАЛОГОВЕ 3,3 В І ОПОРНА 1,26 В", (124, 16), 2.2, True)
-    s.text("АЦП ESP32-C3 міряє до ~2,5 В, тому середину зсунуто з 1,65 В на 1,26 В: запас ±1,26 В.", (124, 21))
-    s.pwr("+3V3", (126, y))
-    s.wire((126, y), (128, y))
-    p = s.ser(R, "R1", "10R", R1206, (128, y))
-    s.wire(p, (152, y))
-    s.pwr("PWR_FLAG", (138, y))
-    s.pwr("+3.3VA", (144, y))
-    s.hang(CP, "C2", "10u/16V", TANT, (141, y))
-    b = s.two(R, "R2", "100k 1%", R1206, (152, y), "1", "D")
-    s.hang(R, "R3", "62k 1%", R1206, b)
-    s.wire(b, (178, b[1]))
-    s.lab("VREF", (172, b[1]))
-    s.hang(CP, "C3", "10u/16V", TANT, (163, b[1]))
-    s.hang(C, "C4", "100n", C1206, (178, b[1]))
+    s.wire((82, y), (92, y))
+    s.pwr("+5V", (92, y))
+    # опорна: дільник і електроліт, як на v1
+    s.text("ОПОРНА 1,65 В (ЯК НА V1)", (124, 16), 2.2, True)
+    s.text("АЦП ESP32-C3 міряє до ~2,5 В, тож угору лишається 0,85 В запасу.", (124, 21))
+    s.pwr("+3V3", (136, y))
+    b = s.two(R, "R2", "100k", RTHT, (136, y), "1", "D")
+    s.hang(R, "R3", "100k", RTHT, b)
+    s.wire(b, (156, b[1]))
+    s.lab("VREF", (156, b[1]))
+    s.hang(CP, "C3", "10u", ELCO, (147, b[1]))
     # ---------------------------------------------------------------- канали
     s.text("ЛІВЕ КОЛЕСО (J1 -> GPIO2)", (12, 82), 2.2, True)
     channel(s, 104, "L", 1, "J1", "U1")
     s.text("ПРАВЕ КОЛЕСО (J2 -> GPIO3)", (12, 144), 2.2, True)
     channel(s, 166, "R", 2, "J2", "U3")
     s.text("Каскад 1: заряд датчика через 1 нФ, підсилення C11/C12 = 1000/330 = 3, нижня частота 1/(2*pi*4,7 МОм*330 пФ) = 103 Гц (як у v1).\n"
-           "Каскад 2: 1 + R13/R14 = 3. Без R14/R24 підсилення 1, тобто рівні старої плати v1; з R14/R24 = 20 кОм підсилення 2.\n"
-           "Прошивка: kMvToMmPerSec = 0,045 / 3 = 0,015 і TECHBIT_NODE_HAS_RIGHT_VIB = 1.\n"
-           "BAV199 замість BAT54S: витік BAT54S через 4,7 МОм зсуває нуль першого каскаду, особливо на теплі.", (12, 208))
+           "Каскад 2: 1 + R13/R14 = 2. Без R14/R24 підсилення 1, тобто рівні старої плати v1.\n"
+           "C13 і R16 (зріз 16 Гц) не пускають у другий каскад постійний зсув, який на теплі дає витік BAT54S через 4,7 МОм.\n"
+           "Прошивка: kMvToMmPerSec = 0,045 / 2 = 0,0225 і TECHBIT_NODE_HAS_RIGHT_VIB = 1.", (12, 208))
     # ---------------------------------------------------------------- MCU, CAN
     s.text("ESP32-C3 SUPERMINI", (212, 16), 2.2, True)
     s.sym(f"{LIB}:ESP32-C3_SuperMini", "U2", "ESP32-C3_SuperMini", (250, 50))
@@ -267,25 +255,23 @@ def chan_expected(side, n, J, U, adc_pin):
 KNOCK_{side}: {J}.1 C{n}1.1
 IN1_{side}: C{n}1.2 R{n}1.1
 SUM_{side}: R{n}1.2 D{n}1.3 {U}.2 R{n}2.1 C{n}2.1
-AMP1_{side}: {U}.1 R{n}2.2 C{n}2.2 {U}.5
-INN2_{side}: {U}.6 R{n}3.1 C{n}3.1 R{n}4.1
-AMP2_{side}: {U}.7 R{n}3.2 C{n}3.2 R{n}5.1
+AMP1_{side}: {U}.1 R{n}2.2 C{n}2.2 C{n}3.1
+IN2_{side}: C{n}3.2 R{n}6.1 {U}.5
+INN2_{side}: {U}.6 R{n}3.1 R{n}4.1
+AMP2_{side}: {U}.7 R{n}3.2 R{n}5.1
 ADC_{side}: R{n}5.2 C{n}4.1 U2.{adc_pin}"""
 
 
 g.EXPECTED = f"""
-VIN: J3.1 J4.4 D1.2
-VIN_P: D1.1 D2.1 MOD1.1
-5V_BUCK: MOD1.3 D3.2
-+5V: D3.1 C1.1 U2.16
-+3V3: U2.14 R1.1 MOD2.1
-+3.3VA: R1.2 C2.1 R2.1 D11.2 D21.2 U1.8 U3.8 C15.1 C25.1
-VREF: R2.2 R3.1 C3.1 C4.1 U1.3 U3.3 R14.2 R24.2
+VIN: J3.1 J4.4 MOD1.1
++5V: MOD1.3 U2.16
++3V3: U2.14 R2.1 D11.2 D21.2 U1.8 U3.8 C15.1 C25.1 MOD2.1
+VREF: R2.2 R3.1 C3.1 U1.3 U3.3 R14.2 R24.2 R16.2 R26.2
 CAN_TX: U2.8 MOD2.3
 CAN_RX: U2.7 MOD2.4
 CAN_L: MOD2.5 J3.4 J4.1
 CAN_H: MOD2.6 J3.3 J4.2
-GND: J1.2 J2.2 J3.2 J4.3 D2.2 MOD1.2 MOD1.4 C1.2 C2.2 R3.2 C3.2 C4.2 D11.1 D21.1 U1.4 U3.4 C14.2 C24.2 C15.2 C25.2 U2.15 MOD2.2
+GND: J1.2 J2.2 J3.2 J4.3 MOD1.2 MOD1.4 R3.2 C3.2 D11.1 D21.1 U1.4 U3.4 C14.2 C24.2 C15.2 C25.2 U2.15 MOD2.2
 """ + chan_expected("L", 1, "J1", "U1", 11) + chan_expected("R", 2, "J2", "U3", 12)
 g.EXPECTED = "\n".join(x for x in g.EXPECTED.splitlines() if x.strip())
 g.EXPECTED_NC = [f"U2.{n}" for n in (1, 2, 3, 4, 5, 6, 9, 10, 13)]

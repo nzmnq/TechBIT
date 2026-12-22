@@ -12,8 +12,9 @@
 J3 (зверху) і J4 (знизу) - та сама шина CAN і живлення наскрізь. На обох краях зліва направо йде CANL, CANH, GND, +12-24V,
 тому кабель між платами прямий.
 
-SMD стоять знизу під модулями, тому розмір плати визначають модулі й клемники. Місця SMD (словник SMD) знайдено
-перебором: відпал за довжиною й перетинами зв'язків, а кожен варіант оцінював трасувальник.
+Деталі лише ті, що на v1, крім MCP6022 і LM2596. Резистори з виводами лежать зверху під піднятими модулями й працюють
+містками над чужими доріжками, SMD стоять знизу. Тому розмір плати визначають модулі й клемники. Розкладку зроблено
+вручну, потім уточнено перебором, де кожен варіант оцінював трасувальник.
 
 Перезапуск заново розміщує деталі й розводить плату. Координати - мм від лівого верхнього кута, вигляд згори.
 """
@@ -49,15 +50,17 @@ def P(x, y):
 
 # ref: (x, y, кут)
 SMD = {
-    "C1": (12.2, 40.8, 0), "C2": (7.0, 23.4, 180), "C3": (17.1, 11.7, 0), "C4": (20.2, 24.7, 270),
-    "C11": (7.3, 3.0, 270), "C12": (11.3, 12.6, 180), "C13": (12.9, 23.1, 180), "C14": (13.0, 32.2, 180),
-    "C15": (11.2, 27.8, 270), "C21": (30.5, 11.3, 180), "C22": (25.1, 20.5, 180), "C23": (31.6, 34.7, 270),
-    "C24": (24.6, 32.7, 90), "C25": (18.0, 30.6, 270), "D1": (42.7, 25.3, 90), "D2": (47.0, 22.2, 90),
-    "D3": (5.4, 40.8, 180), "D11": (14.3, 7.2, 180), "D21": (22.7, 13.1, 0), "R1": (6.1, 27.2, 180),
-    "R2": (22.9, 26.0, 90), "R3": (31.8, 25.6, 90), "R11": (11.8, 4.1, 0), "R12": (10.8, 10.2, 180),
-    "R13": (17.1, 24.6, 270), "R14": (18.7, 20.1, 0), "R15": (14.4, 27.6, 270), "R21": (26.6, 12.9, 270),
-    "R22": (24.9, 17.8, 180), "R23": (29.3, 35.2, 270), "R24": (29.8, 30.6, 0), "R25": (25.4, 36.5, 180),
-    "U1": (13.2, 17.4, 270), "U3": (27.1, 25.4, 270),
+    "C11": (8.8, 3, 0), "C12": (5.3, 17.7, 0), "C13": (19.2, 20.5, 270), "C14": (15.1, 39.9, 270),
+    "C15": (4.7, 26.4, 180), "C21": (41.9, 13.2, 270), "C22": (29.1, 14.8, 180), "C23": (34.4, 21.9, 270),
+    "C24": (12.2, 39.4, 270), "C25": (24.5, 24.9, 90), "D11": (6.6, 20.5, 180), "D21": (25.4, 20.8, 0),
+    "R12": (8.6, 15, 270), "R22": (26, 15.4, 270), "U1": (12.5, 18.9, 270), "U3": (30.1, 20, 270),
+}
+# вивідні резистори й електроліт стоять зверху; резистори лежать під піднятими модулями
+AXIAL = {
+    "C3": (15.8, 9.1, 90), "R2": (22, 22.7, 90), "R3": (19.2, 11.3, 0), "R11": (11.7, 6.1, 270),
+    "R13": (16.1, 24, 180), "R14": (19.2, 24.3, 90), "R15": (9.6, 31.8, 0), "R16": (16.5, 20.5, 90),
+    "R21": (41.9, 16.9, 180), "R23": (28.4, 33.2, 90), "R24": (31.2, 25.4, 270), "R25": (25.6, 28.7, 180),
+    "R26": (34.1, 25.7, 270),
 }
 THT = {
     "MOD1": (25.0, 22.25, 90), "U2": (3.0, 50.6, 90), "MOD2": (24.7, 40.5, 90),
@@ -66,12 +69,13 @@ THT = {
 # куди не можна ставити переходи: клемники лежать просто на платі
 NOVIA = [(0, 0, 10.9, 11.7), (39.1, 0, W, 11.7), (18.2, 0, 41.0, 10.9), (23.9, 41.6, 46.6, H)]
 WIDTH = {                                                 # коло: (вузьке біля площадок, основне), мм
-    "/VIN": (0.8, 1.2), "/VIN_P": (0.8, 1.2), "/5V_BUCK": (0.8, 0.8), "+5V": (0.8, 0.8),
+    "/VIN": (0.8, 1.2), "+5V": (0.8, 0.8),
     "+3V3": (0.6, 0.8), "GND": (0.6, 0.8)}
-ORDER = {"/VIN": 0, "/VIN_P": 0, "/5V_BUCK": 0, "+5V": 0, "/SUM_L": 1, "/SUM_R": 1, "/CAN_H": 4, "/CAN_L": 4,
+ORDER = {"/VIN": 0, "+5V": 0, "/SUM_L": 1, "/SUM_R": 1, "/CAN_H": 4, "/CAN_L": 4,
          "/CAN_RX": 4, "/CAN_TX": 4, "+3V3": 6, "GND": 9}
 PADSIZE = {"R_1206": (1.5, 1.8), "C_1206": (1.5, 1.8), "C_0805": (1.4, 1.6), "SOT-23": (1.5, 0.8),
-           "CP_EIA": (1.6, 1.8), "TerminalBlock": (2.6, 2.6)}
+           "R_Axial": (2.2, 2.2), "CP_Radial": (2.1, 2.1), "TerminalBlock": (2.6, 2.6)}
+DRILL = {"R_Axial": 0.9, "CP_Radial": 0.9}               # як на v1
 
 
 def parse(s):
@@ -140,7 +144,8 @@ def write_project():
         lib_footprint_mismatch="ignore",     # площадки навмисно збільшені, мідь зверху прибрана
         silk_edge_clearance="ignore",        # клемники й USB виступають за край плати
         silk_over_copper="ignore", silk_overlap="ignore",
-        courtyards_overlap="ignore")         # модулі стоять впритул; корпуси перевіряє check()
+        courtyards_overlap="ignore",         # модулі стоять впритул, резистори лежать під ними; корпуси перевіряє check()
+        pth_inside_courtyard="ignore", npth_inside_courtyard="ignore")
     json.dump(pro, open(p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
     with open(os.path.join(PRJ, NAME + ".kicad_dru"), "w", encoding="utf-8") as f:
         f.write('(version 1)\n(rule "top_antipad"\n\t(layer "F.Cu")\n\t(condition "A.Type == \'Zone\'")\n'
@@ -150,7 +155,7 @@ def write_project():
 
 def build():
     comps, pad_net = load_netlist()
-    lost = set(comps) ^ (set(SMD) | set(THT))
+    lost = set(comps) ^ (set(SMD) | set(AXIAL) | set(THT))
     if lost:
         raise SystemExit("схема й розміщення не збігаються: " + " ".join(sorted(lost)))
     board = pcbnew.BOARD()
@@ -184,12 +189,15 @@ def build():
             fp.Flip(fp.GetPosition(), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
             fp.SetOrientationDegrees(rot)
         else:
-            x, y, rot = THT[ref]
+            x, y, rot = {**AXIAL, **THT}[ref]
             fp.SetPosition(P(x, y)); fp.SetOrientationDegrees(rot)
         size = next((v for k, v in PADSIZE.items() if name.startswith(k)), None)
+        hole = next((v for k, v in DRILL.items() if name.startswith(k)), None)
         for pad in fp.Pads():
             if size:
                 pad.SetSize(pcbnew.VECTOR2I(mm(size[0]), mm(size[1])))
+            if hole:
+                pad.SetDrillSize(pcbnew.VECTOR2I(mm(hole), mm(hole)))
             if pad.GetAttribute() == pcbnew.PAD_ATTRIB_PTH:
                 # KiCad тримає вивід на всіх шарах міді; кільце на F.Cu прибирають ці налаштування разом із keepouts()
                 # (LSET.AllCuMask() тут не можна: це спільний об'єкт KiCad, AddLayer зіпсував би збереження маски)
@@ -226,14 +234,20 @@ def silk(board, comps):
         o.SetMirrored(layer == pcbnew.B_SilkS)
         board.Add(o)
 
-    t("TechBIT axle v1.1", 25, 12.4, 1.3); t("LM2596", 25, 16.6, 1.3); t("SET 5.0V FIRST", 11.6, 19.6, 1.0)
-    t("O = WIRE, SOLDER BOTH SIDES", 21, 30.2, 0.9)
-    t("IN+", 45.4, 28.3); t("IN-", 42.4, 16.2); t("OUT+", 5.0, 28.3); t("OUT-", 3.6, 16.4)
-    t("S", 10.9, 2.9); t("G", 10.9, 8.0); t("J1 LEFT", 14.3, 8.3); t("L H G + >", 15.8, 2.0, 0.8)
+    t("TechBIT", 42.6, 20.4, 1.3); t("axle v1.1", 42.6, 22.4, 1.3); t("LM2596", 42.6, 24.8, 1.1); t("SET 5.0V!", 42.6, 26.6, 1.0)
+    t("O = SOLDER BOTH SIDES", 12.6, 44.2, 0.9)
+    t("IN+", 45.4, 28.6); t("IN-", 45.4, 16.4); t("OUT+", 5.2, 28.3); t("OUT-", 3.6, 16.6)
+    t("S", 10.9, 2.9); t("J1 LEFT", 5.2, 5.5); t("L H G + >", 15.8, 1.8, 0.8)
     t("J2 RIGHT", 45.0, 5.5); t("BUS", 29.6, 8.2); t("BUS", 35.2, 44.0)
-    t("<LHG+", 47.7, 46.4, 0.75); t("12-24V", 47.6, 48.2, 0.75)
-    t("U2 ESP32-C3", 10.0, 46.4); t("<USB-C", 4.4, 43.0)
-    t("5V", 3.0, 37.1, 0.8); t("3V3", 9.4, 37.1, 0.75); t("G3", 13.16, 37.1, 0.8); t("G2", 15.7, 37.1, 0.8)
+    t("<LHG+", 47.8, 46.4, 0.75); t("12-24V", 47.5, 48.2, 0.75)
+    t("U2 ESP32-C3", 10.0, 47.0); t("<USB-C", 4.2, 42.2)
+    t("C3", 18.3, 4.5, 0.8)
+    for ref in AXIAL:                                     # номер і номінал там, де ляже резистор
+        if ref[0] == "R":
+            q = [p.GetPosition() for p in board.FindFootprintByReference(ref).Pads()]
+            t(f"{ref} {comps[ref]['value']}", sum(to_mm(v.x) for v in q) / 2 - OX, sum(to_mm(v.y) for v in q) / 2 - OY, 0.8,
+              rot=0 if q[0].y == q[1].y else 90)
+    t("5V", 2.6, 37.1, 0.8); t("3V3", 9.4, 37.1, 0.75); t("G3", 13.16, 37.1, 0.8); t("G2", 15.7, 37.1, 0.8)
     t("CAN", 34.4, 37.2, 1.0); t("3V3", 25.4, 38.4, 0.75); t("H", 37.4, 38.4, 0.75)
     box = []
     for i, q in enumerate("LHG+"):                        # контакти шини, підписи знизу
@@ -264,6 +278,17 @@ def silk(board, comps):
         t(ref, x + ox, y + oy, 0.8, pcbnew.B_SilkS, rot)
 
 
+def under(board):
+    """Прямокутники під резисторами й електролітом: вони лежать на платі, дротяний перехід там не запаяти."""
+    out = []
+    for fp in board.GetFootprints():
+        if fp.GetReference() in AXIAL:
+            q = [d.GetBoundingBox() for d in fp.GraphicalItems() if d.GetLayer() == pcbnew.F_Fab and d.GetClass() == "PCB_SHAPE"]
+            out.append((to_mm(min(b.GetLeft() for b in q)) - OX - 1, to_mm(min(b.GetTop() for b in q)) - OY - 1,
+                        to_mm(max(b.GetRight() for b in q)) - OX + 1, to_mm(max(b.GetBottom() for b in q)) - OY + 1))
+    return [tuple(round(v, 3) for v in b) for b in out]
+
+
 def route(board, net):
     names = sorted({p.GetNetname() for fp in board.GetFootprints() for p in fp.Pads() if p.GetNetname()})
     ids = {n: i for i, n in enumerate(names)}
@@ -288,7 +313,7 @@ def route(board, net):
             L.append(f"shape {n} 4 {2 if tht else 0} {len(pts)} " + " ".join(f"{a:.4f} {b:.4f}" for a, b in pts))
             if tht:
                 circle(x, y, to_mm(pad.GetDrillSize().x) / 2 + ANTIPAD - CLEAR, -1, 1, 2)
-    for a, b, c, d in NOVIA:
+    for a, b, c, d in NOVIA + under(board):
         L.append(f"keep 2 {a} {b} {c} {d}")
     for n, i in ids.items():
         a, b = WIDTH.get(n, (0.6, 0.6))
@@ -399,24 +424,43 @@ def check(path):
     for v in vias:
         if v.IsTented(pcbnew.F_Mask) or v.IsTented(pcbnew.B_Mask):
             err.append("перехід під маскою")
-    body = []                                             # корпуси: деталі одного боку не впираються одна в одну
+    def box(q):
+        return tuple(to_mm(f(g(e) for e in q)) for f, g in (
+            (min, lambda e: e.GetLeft()), (min, lambda e: e.GetTop()), (max, lambda e: e.GetRight()), (max, lambda e: e.GetBottom())))
+
+    body, feet = {}, []                                   # корпуси: деталі одного боку не впираються одна в одну
     for fp in b.GetFootprints():
-        back, lay = fp.IsFlipped(), pcbnew.B_Fab if fp.IsFlipped() else pcbnew.F_Fab
+        ref, back, lay = fp.GetReference(), fp.IsFlipped(), pcbnew.B_Fab if fp.IsFlipped() else pcbnew.F_Fab
         q = [d.GetBoundingBox() for d in fp.GraphicalItems() if d.GetLayer() == lay and d.GetClass() == "PCB_SHAPE"]
         q += [p.GetBoundingBox() for p in fp.Pads()] if back else []
-        body.append((fp.GetReference(), back, *(to_mm(f(g(e) for e in q)) for f, g in (
-            (min, lambda e: e.GetLeft()), (min, lambda e: e.GetTop()),
-            (max, lambda e: e.GetRight()), (max, lambda e: e.GetBottom())))))
-    for i, a in enumerate(body):
-        for c in body[i + 1:]:
-            if a[1] == c[1] and {a[0], c[0]} != {"U2", "MOD2"}:   # ESP32 у колодках вищий за модуль CAN
-                gap = max(a[2] - c[4], c[2] - a[4], a[3] - c[5], c[3] - a[5])
-                if gap < (0.3 if a[1] else 0.05):
-                    err.append(f"{a[0]} і {c[0]}: між корпусами {gap:.2f} мм")
-    for v in vias:                                        # клемники лежать на платі, під ними перехід не запаяти
+        body[ref] = (back, *box(q))
+        if ref in ("U2", "MOD1"):                         # модуль стоїть вище, на платі лише колодки й ніжки
+            for p in fp.Pads():
+                x, y = to_mm(p.GetPosition().x), to_mm(p.GetPosition().y); feet.append((ref, x - 1.27, y - 1.27, x + 1.27, y + 1.27))
+
+    def gap(a, c):
+        return max(a[0] - c[2], c[0] - a[2], a[1] - c[3], c[1] - a[3])
+
+    refs = sorted(body)
+    for i, a in enumerate(refs):
+        for c in refs[i + 1:]:
+            if body[a][0] != body[c][0] or {a, c} == {"U2", "MOD2"}:   # ESP32 у колодках вищий за модуль CAN
+                continue
+            low = [r for r in (a, c) if r in AXIAL and r[0] == "R"]
+            if low and {a, c} & {"U2", "MOD1"}:
+                continue
+            d = gap(body[a][1:], body[c][1:])
+            if d < (0.3 if body[a][0] else 0.05):
+                err.append(f"{a} і {c}: між корпусами {d:.2f} мм")
+    for n, *q in feet:
+        for ref in AXIAL:
+            if gap(q, body[ref][1:]) < 0.05:
+                err.append(f"{ref} упирається в колодку або ніжку {n}")
+    for v in vias:                                        # що лежить на платі, під тим перехід не запаяти
         x, y = to_mm(v.GetPosition().x), to_mm(v.GetPosition().y)
-        for n, _, x1, y1, x2, y2 in body:
-            if n in ("J1", "J2", "J3", "J4") and x1 - 1 < x < x2 + 1 and y1 - 1 < y < y2 + 1:
+        for n in ("J1", "J2", "J3", "J4", *AXIAL):
+            _, x1, y1, x2, y2 = body[n]
+            if x1 - 0.95 < x < x2 + 0.95 and y1 - 0.95 < y < y2 + 0.95:
                 err.append(f"перехід {v.GetNetname()} під {n}")
     # земля низу: кожен шматок полігона й кожна земляна площадка мають дійти до переходу лише по B.Cu
     gnd = [("via", v.GetPosition()) for v in vias if v.GetNetname() == "GND"]
