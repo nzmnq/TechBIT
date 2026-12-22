@@ -150,6 +150,10 @@ SMD стоять знизу, резистори з виводами лежать
 | `scripts/gen_axle_amp.py` | генератор схеми |
 | `scripts/gen_axle_amp_pcb.py` | генератор плати, розводка й перевірка під домашнє травлення |
 | `scripts/make_print.py` | генератор PDF |
+| `enclosure/` | [корпус](enclosure/README.md): модель FreeCAD `axle_box.FCStd`, STL, STEP, інструкція |
+| `scripts/gen_axle_enclosure.py` | перевірка корпусу, експорт STL і STEP з `axle_box.FCStd` |
+| `scripts/paint_axle_enclosure.py` | кольори в `axle_box.FCStd`, запускається сам |
+| `scripts/render_axle_enclosure.py` | рендери корпусу |
 
 Схему й плату створюють скрипти, тому ручні зміни в KiCad зникнуть після перезапуску. Порядок запуску:
 
@@ -159,4 +163,6 @@ python3 hardware/v1.1/scripts/gen_axle_amp.py
 python3 hardware/v1.1/scripts/make_print.py
 ```
 
-Плата менша за плату v1 (66 × 50 мм), але роз'єми стоять інакше, тому корпус колісного вузла з v1 треба переробити. Новий ще не зроблено.
+## Корпус
+
+Друкований корпус із PETG під цю плату лежить у [`enclosure/`](enclosure/README.md): кришка на силіконі, кабелі на термоклеї й силіконі. Корпус від v1 не підходить, бо роз'єми стоять інакше.
