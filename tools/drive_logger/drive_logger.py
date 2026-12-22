@@ -32,6 +32,13 @@ import threading
 import time
 from datetime import datetime
 
+try:
+    from . import live_server as live_server_mod
+    from . import report as report_mod
+except ImportError:
+    import live_server as live_server_mod
+    import report as report_mod
+
 IS_WINDOWS = sys.platform == "win32"
 
 ESPRESSIF_VID = 0x303A
@@ -296,11 +303,14 @@ class Session:
         self.first_t = None
         self.last_t = None
         self.device = {}
+        self.health = None
         self.nodes = {}          # node id -> stats
         self.alarms = []
         self.status_text = []
         self.time_set = None
         self.commands = []
+        self.report_path = None
+        self.report_error = None
 
     def write_raw(self, t_iso, line, kind="line"):
         self.raw.write(json.dumps({"t": t_iso, kind: line}, ensure_ascii=False) + "\n")
@@ -332,6 +342,57 @@ class Session:
         for key in ("deviceId", "fw", "vehicleClass", "tractorId", "role", "asset", "nodeId", "mcu"):
             if key in obj:
                 self.device[key] = obj[key]
+        self.note_health(obj)
+
+    def note_health(self, obj):
+        h = obj.get("health")
+        if not isinstance(h, dict):
+            return
+        if self.health is None:
+            self.health = {
+                "samples": 0,
+                "can": {},
+                "max_loop_ms_peak": None,
+                "max_loop_ms_last": None,
+                "min_free_heap": None,
+                "last_free_heap": None,
+                "sd": None,
+                "nodes": {},
+            }
+        self.health["samples"] += 1
+        can = h.get("can")
+        if isinstance(can, dict):
+            for k in ("rx", "dropped", "busOff", "rxMissed", "rxOverrun"):
+                val = can.get(k)
+                if isinstance(val, int) and not isinstance(val, bool):
+                    self.health["can"][k] = val
+        max_loop = h.get("maxLoopMs")
+        if isinstance(max_loop, int) and not isinstance(max_loop, bool):
+            self.health["max_loop_ms_last"] = max_loop
+            peak = self.health["max_loop_ms_peak"]
+            self.health["max_loop_ms_peak"] = max_loop if peak is None else max(peak, max_loop)
+        free_heap = h.get("freeHeap")
+        if isinstance(free_heap, int) and not isinstance(free_heap, bool):
+            self.health["last_free_heap"] = free_heap
+            mn = self.health["min_free_heap"]
+            self.health["min_free_heap"] = free_heap if mn is None else min(mn, free_heap)
+        sd_val = h.get("sd")
+        if isinstance(sd_val, str):
+            self.health["sd"] = sd_val
+        h_nodes = h.get("nodes")
+        if isinstance(h_nodes, dict):
+            for nid, nd in h_nodes.items():
+                if not isinstance(nd, dict):
+                    continue
+                entry = {}
+                for k in ("rx", "lost", "resync", "offlineSec"):
+                    v = nd.get(k)
+                    if isinstance(v, int) and not isinstance(v, bool):
+                        entry[k] = v
+                if entry:
+                    self.health["nodes"].setdefault(str(nid), {}).update(entry)
+                    if str(nid) in self.nodes and "offlineSec" in entry:
+                        self.nodes[str(nid)]["offline_sec"] = entry["offlineSec"]
 
     def note_rows(self, rows, node_id, slot=None, side=None, single_sensor=None):
         st = self.nodes.setdefault(node_id, {
@@ -363,8 +424,8 @@ class Session:
         st["seconds"] += 1
         if axle.get("online"):
             st["seconds_online"] += 1
-        for src, dst in (("rx", "can_rx"), ("lost", "can_lost"), ("resync", "resyncs")):
-            if isinstance(axle.get(src), int):
+        for src, dst in (("rx", "can_rx"), ("lost", "can_lost"), ("resync", "resyncs"), ("offlineSec", "offline_sec")):
+            if isinstance(axle.get(src), int) and not isinstance(axle.get(src), bool):
                 st[dst] = axle[src]
         for row in wheel_rows(axle, t_iso, severity, alarm_wheel):
             self.csv.writerow(row)
@@ -381,6 +442,7 @@ class Session:
             "lines": self.lines,
             "json_lines": self.json_lines,
             "usb_lost_lines": self.usb_lost_lines,
+            "health": self.health,
             "nodes": self.nodes,
             "alarms": self.alarms,
             "commands_sent": self.commands,
@@ -392,8 +454,14 @@ class Session:
             with open(os.path.join(self.dir, "session.json"), "w", encoding="utf-8") as f:
                 json.dump(self.summary(), f, ensure_ascii=False, indent=2)
         finally:
-            self.raw.close()
-            self.csv_file.close()
+            try:
+                self.raw.close()
+            finally:
+                self.csv_file.close()
+        try:
+            self.report_path = report_mod.write_report(self.dir)
+        except Exception as exc:
+            self.report_error = str(exc)
 
 
 class DriveLogger:
@@ -619,17 +687,19 @@ class DriveLogger:
             self.sounds.play("recover")
         self.failing = failing
 
-    def status_line(self):
+    def status_line(self, live_clients=0):
         if self.session is None:
-            return "чекаю на блок..." if not self.ever_had_data else "чекаю на новий запис..."
+            base = "чекаю на блок..." if not self.ever_had_data else "чекаю на новий запис..."
+            return ("%s | wb %d" % (base, live_clients)) if live_clients > 0 else base
         s = self.session
         online = sum(1 for v in self.nodes_online.values() if v)
         can_lost = sum(st["can_lost"] for st in s.nodes.values())
         state = "ЗБІЙ" if self.failing else "запис"
+        wb_tag = (" | wb %d" % live_clients) if live_clients > 0 else ""
         # Most important first: the window may be narrow and the line is cut to its width
-        return "%s | %s %s| вузли %d/%d | втрати USB %d CAN %d | рядків %d | %s" % (
+        return "%s | %s %s| вузли %d/%d | втрати USB %d CAN %d | рядків %d%s | %s" % (
             state, self.severity, "" if self.alarm_wheel in ("OK", "") else self.alarm_wheel + " ",
-            online, len(self.nodes_online), s.usb_lost_lines, can_lost, s.lines, s.name)
+            online, len(self.nodes_online), s.usb_lost_lines, can_lost, s.lines, wb_tag, s.name)
 
     def note_command(self, text):
         if self.session is not None:
@@ -643,6 +713,8 @@ class DriveLogger:
         if s is None:
             return
         s.close()
+        if s.report_error:
+            self.say("Не вдалося збудувати report.md: %s" % s.report_error)
         self.closed_sessions.append(s.dir)
         shared = self._share(s)
         self.say("Запис закрито: %s%s" % (s.dir, (" -> " + shared) if shared else ""))
@@ -909,6 +981,39 @@ def run(args):
     sounds = Sounds(enabled=not args.quiet)
     logger = DriveLogger(out_dir, share_dir, sounds, send, say)
 
+    ws_cmd_q = queue.Queue(maxsize=32)
+
+    def _enqueue_ws_cmd(cmd):
+        try:
+            ws_cmd_q.put_nowait(cmd)
+        except queue.Full:
+            pass
+
+    live_srv = None
+    live_port = 0 if getattr(args, "no_live", False) else int(getattr(args, "live_port", live_server_mod.DEFAULT_LIVE_PORT))
+    if live_port > 0:
+        if not (1 <= live_port <= 65535):
+            say("Некоректний --live-port=%d (має бути 1..65535) — пишу лише у файли." % live_port)
+        else:
+            def _status_snapshot():
+                s = logger.session
+                return {
+                    "connected": logger.connected,
+                    "session": s.name if s else None,
+                    "severity": logger.severity,
+                }
+            candidate = live_server_mod.LiveStreamServer(
+                port=live_port,
+                on_command=_enqueue_ws_cmd,
+                status_provider=_status_snapshot,
+            )
+            try:
+                bound = candidate.start()
+                live_srv = candidate
+                say("Живий потік для workbench: ws://127.0.0.1:%d/ws" % bound)
+            except (OSError, OverflowError) as exc:
+                say("Локальний потік на 127.0.0.1:%d недоступний (%s) — пишу лише у файли." % (live_port, exc))
+
     say("Записи: %s" % out_dir)
     say("Спільна тека: %s" % (share_dir or "немає (записи лишаються локально)"))
     if not args.quiet:
@@ -1008,6 +1113,8 @@ def run(args):
                             say("На %s підключено колісний вузол c3_node напряму — записую." % ser.port)
                             wrong_device_check = None
                         logger.feed_line(line)
+                        if live_srv is not None:
+                            live_srv.broadcast_line(line)
                         if not line.startswith("{") and not line.startswith(
                                 ("load:", "SPIWP", "mode:", "entry", "Build:", "Saved PC")):
                             say("блок> " + line)
@@ -1020,17 +1127,30 @@ def run(args):
                 send(cmd_line)
                 logger.note_command(cmd_line)
 
+            # Commands forwarded from local workbench via WebSocket (Stage 3; bounded per loop tick)
+            for _ in range(4):
+                try:
+                    ws_cmd = ws_cmd_q.get_nowait()
+                except queue.Empty:
+                    break
+                send(ws_cmd)
+                logger.note_command(ws_cmd)
+                say("workbench> " + ws_cmd)
+
             if now - last_tick >= 1.0:
                 last_tick = now
                 logger.tick(now)
                 # Keep it on one row: a wrapped line cannot be rewritten in place and floods the window
                 width = shutil.get_terminal_size((100, 24)).columns
-                sys.stdout.write("\r\033[K" + logger.status_line()[:max(20, width - 1)])
+                clients = live_srv.client_count() if live_srv is not None else 0
+                sys.stdout.write("\r\033[K" + logger.status_line(live_clients=clients)[:max(20, width - 1)])
                 sys.stdout.flush()
                 status_shown["on"] = True
     except KeyboardInterrupt:
         say("Зупинка")
     finally:
+        if live_srv is not None:
+            live_srv.stop()
         logger.close()
         if ser_box["ser"] is not None:
             try:
@@ -1069,12 +1189,29 @@ def rebuild(args):
     return 0
 
 
+def report_cmd(args):
+    """Build or refresh report.md for any existing recorded session directory."""
+    src = os.path.abspath(os.path.expanduser(args.session))
+    if not os.path.isdir(src):
+        print("Немає теки запису: %s" % src)
+        return 1
+    csv_path = os.path.join(src, "wheels.csv")
+    sess_path = os.path.join(src, "session.json")
+    if not os.path.isfile(csv_path) and not os.path.isfile(sess_path):
+        print("У теці %s немає wheels.csv чи session.json (спершу виконай rebuild із raw.jsonl)" % src)
+        return 1
+    written = report_mod.write_report(src, out_path=getattr(args, "out", None))
+    print("Звіт збережено: %s" % written)
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="TechBIT: запис даних поїздки з кабінного блока по USB")
     sub = parser.add_subparsers(dest="command")
 
     p_run = sub.add_parser("run", help="записувати (типова команда)")
-    p_reb = sub.add_parser("rebuild", help="перебудувати wheels.csv і session.json із raw.jsonl")
+    p_reb = sub.add_parser("rebuild", help="перебудувати wheels.csv, session.json і report.md із raw.jsonl")
+    p_rep = sub.add_parser("report", help="збудувати або оновити report.md для наявного запису")
     for p in (parser, p_run):
         p.add_argument("--out", default="~/TechBIT-drives", help="куди писати під час поїздки")
         p.add_argument("--share-dir", default=None,
@@ -1083,13 +1220,20 @@ def main(argv=None):
         p.add_argument("--port", default=None, help="порт блока (типово шукається сам)")
         p.add_argument("--allow-node", action="store_true",
                        help="дозволити прямий запис з c3_node, навіть якщо підключено інші ESP32")
+        p.add_argument("--live-port", type=int, default=live_server_mod.DEFAULT_LIVE_PORT,
+                       help="порт локального WebSocket для workbench (типово 8765)")
+        p.add_argument("--no-live", action="store_true", help="вимкнути локальний WebSocket потік")
         p.add_argument("--quiet", action="store_true", help="без звуків")
     p_reb.add_argument("session", help="тека запису")
     p_reb.add_argument("--out", default=None, help="куди покласти результат")
+    p_rep.add_argument("session", help="тека запису")
+    p_rep.add_argument("--out", default=None, help="куди зберегти report.md (типово всередину теки запису)")
 
     args = parser.parse_args(argv)
     if args.command == "rebuild":
         return rebuild(args)
+    if args.command == "report":
+        return report_cmd(args)
     return run(args)
 
 
