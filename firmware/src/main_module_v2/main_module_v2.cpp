@@ -188,8 +188,8 @@ void assignModuleAxleSlots() {
 void applyDefaultAxlesForRole(blelr2::ModuleRole role) {
     if (role == blelr2::ROLE_TRAILER) {
         g_axleTotalCount = 3U;
-        g_axle1Num       = 1U;
-        g_axle2Num       = 3U; // Standard 3-axle trailer: sensors on axles 1 and 3
+        g_axle1Num       = 2U; // Axle 1, the one next to the tractor, is the lift axle: no sensors there
+        g_axle2Num       = 3U;
     } else {
         g_axleTotalCount = 2U;
         g_axle1Num       = 1U;
@@ -264,7 +264,7 @@ void loadStateFromNvs() {
     }
 
     const uint8_t defTot = (g_role == blelr2::ROLE_TRAILER) ? 3U : 2U;
-    const uint8_t defA1  = 1U;
+    const uint8_t defA1  = (g_role == blelr2::ROLE_TRAILER) ? 2U : 1U;
     const uint8_t defA2  = (g_role == blelr2::ROLE_TRAILER) ? 3U : 2U;
     g_axleTotalCount = g_prefs.getUChar("ax_tot", defTot);
     g_axle1Num       = g_prefs.getUChar("ax_1", defA1);

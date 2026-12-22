@@ -308,7 +308,7 @@ struct ModulePayloadV3 {
     uint8_t        reasonCode;     // ReasonCode
     char           wheelCode[6];   // e.g. "T1-R", "P3-L", "OK"
     uint8_t        axleTotalCount; // Total physical axles on vehicle (e.g. 2 tractor, 3 trailer)
-    uint8_t        axle1Num;       // 1-based physical axle wired to channel 1 (1L/1R), e.g. 1
+    uint8_t        axle1Num;       // 1-based physical axle wired to channel 1 (1L/1R), e.g. 1 (trailer: 2, axle 1 lifts)
     uint8_t        axle2Num;       // 1-based physical axle wired to channel 2 (2L/2R), e.g. 2 or 3 (0=unused)
     uint16_t       vinDeciV;       // Supply voltage * 10 (0..6553.5 V, supports 24V/28.8V truck rail)
     uint8_t        moduleFlags;    // MOD_FLAG_*

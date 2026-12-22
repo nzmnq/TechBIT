@@ -18,7 +18,7 @@ void initDefaultUnit(UnitTelemetryState& u, bool isTrailer) {
     std::memset(&u, 0, sizeof(u));
     u.link           = MOD_LINK_NONE;
     u.axleTotalCount = isTrailer ? 3U : 2U;
-    u.axle1Num       = 1U;
+    u.axle1Num       = isTrailer ? 2U : 1U; // Trailer axle 1 is the lift axle: no sensors there
     u.axle2Num       = isTrailer ? 3U : 2U;
     std::snprintf(u.alarmWheelCode, sizeof(u.alarmWheelCode), "OK");
 }
@@ -1236,13 +1236,15 @@ void CabState::onKnobPress(uint32_t nowMs) {
         }
 
         case SCR_SVC_AXLES: {
-            // Cycle common trailer layouts: 3 axles (1,3) -> 3 axles (1,2) -> 2 axles (1,2)
-            if (trailer_.axleTotalCount == 3U && trailer_.axle2Num == 3U) {
+            // Cycle trailer layouts: 3 axles (2,3), lift axle in front -> 3 axles (1,3) -> 3 axles (1,2) -> 2 axles (1,2)
+            if (trailer_.axleTotalCount == 3U && trailer_.axle1Num == 2U) {
+                setTrailerAxleLayout(3U, 1U, 3U);
+            } else if (trailer_.axleTotalCount == 3U && trailer_.axle2Num == 3U) {
                 setTrailerAxleLayout(3U, 1U, 2U);
             } else if (trailer_.axleTotalCount == 3U && trailer_.axle2Num == 2U) {
                 setTrailerAxleLayout(2U, 1U, 2U);
             } else {
-                setTrailerAxleLayout(3U, 1U, 3U);
+                setTrailerAxleLayout(3U, 2U, 3U);
             }
             if (!demoMode_) {
                 pairingDirty_ = true;
