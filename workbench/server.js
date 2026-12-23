@@ -4,10 +4,19 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const net = require('net');
 const { RIG_PROFILES, LOG_MODES, TechBitV2Engine } = require('./v2_engine');
 
 const DIST_DIR = path.join(__dirname, 'dist');
 const DATASETS_DIR = path.join(__dirname, 'datasets');
+const DATASET_ID_RE = /^[A-Za-z0-9_-]{1,120}$/;
+const DRAFT_SAVE_MS = 30000;
+const DRAFT_PORTION = 100;
+
+const LOCAL_HOST_RE = /^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/i;
+const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/i;
+const POLL_TIMEOUT_MS = 350;
+const MAX_JSON_BYTES = 65536;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -48,6 +57,53 @@ function isPrivateLanIpv4(ip) {
   if (/^192\.168\./.test(ip) || /^10\./.test(ip)) return true;
   const m = ip.match(/^172\.(\d+)\./);
   return Boolean(m && Number(m[1]) >= 16 && Number(m[1]) <= 31);
+}
+
+function isLoopbackAddress(address) {
+  const ip = String(address || '').replace(/^::ffff:/i, '');
+  return ip === '::1' || (net.isIPv4(ip) && ip.startsWith('127.'));
+}
+
+// The workbench stays on this computer unless WORKBENCH_HOST opens it for boards that push over Wi-Fi.
+function getListenHost(env = process.env) {
+  return env.WORKBENCH_HOST || '127.0.0.1';
+}
+
+// A board command is one line of text
+function assertSingleLine(value) {
+  if (/\p{Cc}/u.test(String(value ?? '').trim())) {
+    throw new Error('Команда має бути одним рядком без керівних символів');
+  }
+}
+
+// Only plain http to a private or loopback IPv4 address; anything else gives null.
+function parsePollUrl(input) {
+  const text = String(input).trim();
+  let url;
+  try {
+    url = new URL(/^https?:/i.test(text) ? text : `http://${text}/api/telemetry`);
+  } catch (_) {
+    return null;
+  }
+  const ip = url.hostname;
+  const isBoardAddress = net.isIPv4(ip) && (isPrivateLanIpv4(ip) || isLoopbackAddress(ip));
+  return url.protocol === 'http:' && !url.username && !url.password && isBoardAddress ? url.href : null;
+}
+
+async function fetchPollJson(url) {
+  const resp = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(POLL_TIMEOUT_MS) });
+  if (!resp.ok) {
+    await resp.body?.cancel();
+    return { httpStatus: resp.status };
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of resp.body) {
+    size += chunk.length;
+    if (size > MAX_JSON_BYTES) throw new Error('Response too large');
+    chunks.push(chunk);
+  }
+  return { json: JSON.parse(Buffer.concat(chunks).toString('utf-8')) };
 }
 
 function getLanUrls(port) {
@@ -349,7 +405,7 @@ function generateV2SimPackets(rawScenario, elapsedMs, tickIdx, rigProfile = 'mvp
   return packets;
 }
 
-function readJsonBody(req, maxBytes = 65536) {
+function readJsonBody(req, maxBytes = MAX_JSON_BYTES) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
@@ -376,13 +432,16 @@ function readJsonBody(req, maxBytes = 65536) {
 }
 
 function sendJson(res, statusCode, data) {
-  res.writeHead(statusCode, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
-  });
+  res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(data));
+}
+
+function sendFile(res, filePath, contentType) {
+  // No other page may show the workbench in a frame and collect clicks on its buttons
+  res.writeHead(200, { 'Content-Type': contentType, 'X-Frame-Options': 'DENY' });
+  fs.createReadStream(filePath)
+    .on('error', () => res.destroy())
+    .pipe(res);
 }
 
 function sessionSamplesToCsv(session) {
@@ -529,6 +588,7 @@ function createServer(options = {}) {
   const pendingEspCommands = [];
   const rawLogs = [];
   const persistDatasets = options.persistDatasets !== false;
+  const datasetsDir = path.resolve(options.datasetsDir || DATASETS_DIR);
 
   const sourceMeta = {
     mode: 'waiting',
@@ -564,40 +624,141 @@ function createServer(options = {}) {
     savedSessions: [], // [{ passport, samples }]
   };
 
+  function datasetPath(id, suffix) {
+    const target = path.join(datasetsDir, `${id}${suffix}`);
+    if (typeof id !== 'string' || !DATASET_ID_RE.test(id) || path.dirname(target) !== datasetsDir) {
+      throw new Error('Некоректний session_id');
+    }
+    return target;
+  }
+
+  // Sessions whose latest version could not be written and exists only in memory
+  const unsavedSessions = new WeakSet();
+
   function persistSessionFiles(session) {
-    if (!persistDatasets || !session?.passport?.session_id) return;
+    if (!persistDatasets || !session?.passport?.session_id) return false;
     try {
-      fs.mkdirSync(DATASETS_DIR, { recursive: true });
+      fs.mkdirSync(datasetsDir, { recursive: true });
       const id = session.passport.session_id;
-      fs.writeFileSync(path.join(DATASETS_DIR, `${id}.json`), JSON.stringify(session, null, 2), 'utf-8');
-      fs.writeFileSync(path.join(DATASETS_DIR, `${id}.csv`), sessionSamplesToCsv(session), 'utf-8');
+      const jsonPath = datasetPath(id, '.json');
+      fs.writeFileSync(`${jsonPath}.tmp`, JSON.stringify(session, null, 2), 'utf-8');
+      fs.renameSync(`${jsonPath}.tmp`, jsonPath);
+      fs.writeFileSync(datasetPath(id, '.csv'), sessionSamplesToCsv(session), 'utf-8');
       if ((session.passport.raw_frames || 0) > 0) {
-        fs.writeFileSync(path.join(DATASETS_DIR, `${id}_raw.csv`), sessionRawWaveformToCsv(session), 'utf-8');
+        fs.writeFileSync(datasetPath(id, '_raw.csv'), sessionRawWaveformToCsv(session), 'utf-8');
       }
-    } catch (_) {}
+      unsavedSessions.delete(session);
+      return true;
+    } catch (err) {
+      unsavedSessions.add(session);
+      addLog('DATASET', `Не вдалося записати файли сесії: ${err.message}`);
+      return false;
+    }
   }
 
   function loadPersistedSessions() {
     if (!persistDatasets) return;
     try {
-      if (!fs.existsSync(DATASETS_DIR)) return;
-      const files = fs
-        .readdirSync(DATASETS_DIR)
+      if (!fs.existsSync(datasetsDir)) return;
+      const names = fs.readdirSync(datasetsDir);
+      const files = names
         .filter((f) => f.endsWith('.json'))
         .sort()
         .reverse()
         .slice(0, 20);
       for (const file of files) {
-        const fullPath = path.join(DATASETS_DIR, file);
-        const stat = fs.statSync(fullPath);
-        if (stat.size > 20 * 1024 * 1024) continue;
-        const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf-8'));
-        if (parsed?.passport?.session_id && Array.isArray(parsed.samples)) {
+        try {
+          const fullPath = path.join(datasetsDir, file);
+          const stat = fs.statSync(fullPath);
+          if (stat.size > 20 * 1024 * 1024) continue;
+          const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf-8'));
+          if (!parsed?.passport?.session_id || !Array.isArray(parsed.samples)) continue;
+          const ownName = path.basename(datasetPath(parsed.passport.session_id, '.json'));
+          // A copy under another name must not replace the session that already owns this id
+          if (ownName !== file && names.includes(ownName)) throw new Error(`такий session_id уже має ${ownName}`);
           datasetRecorder.savedSessions.push(parsed);
+        } catch (err) {
+          addLog('DATASET', `Файл ${file} пропущено: ${err.message}`);
         }
       }
       datasetRecorder.sessionSeq = datasetRecorder.savedSessions.length;
     } catch (_) {}
+  }
+
+  // The recording in progress is kept as <id>.part, so a crash costs seconds and not the whole drive.
+  // Samples are serialized in portions: a large RAW recording must not hold up live telemetry.
+  let draftSaving = false;
+
+  async function saveRecordingDraft() {
+    const session = datasetRecorder.current;
+    if (!persistDatasets || !session || draftSaving) return;
+    draftSaving = true;
+    let tmpPath = null;
+    try {
+      const { passport, samples } = buildRecordedSession();
+      const snapshot = samples.slice();
+      const draftPath = datasetPath(passport.session_id, '.part');
+      await fs.promises.mkdir(datasetsDir, { recursive: true });
+      tmpPath = `${draftPath}.tmp`;
+      const file = await fs.promises.open(tmpPath, 'w');
+      try {
+        await file.appendFile(`{"passport":${JSON.stringify(passport)},"samples":[`);
+        for (let i = 0; i < snapshot.length; i += DRAFT_PORTION) {
+          const portion = JSON.stringify(snapshot.slice(i, i + DRAFT_PORTION)).slice(1, -1);
+          await file.appendFile(i > 0 ? `,${portion}` : portion);
+        }
+        await file.appendFile(']}');
+        await file.sync();
+      } finally {
+        await file.close();
+      }
+      // The recording may have been stopped meanwhile; its final files are already written then
+      if (datasetRecorder.current === session) fs.renameSync(tmpPath, draftPath);
+    } catch (err) {
+      addLog('DATASET', `Не вдалося зберегти чернетку запису: ${err.message}`);
+    } finally {
+      if (tmpPath) await fs.promises.rm(tmpPath, { force: true }).catch(() => {});
+      draftSaving = false;
+    }
+  }
+
+  function removeDraft(id) {
+    try {
+      fs.rmSync(datasetPath(id, '.part'), { force: true });
+    } catch (_) {}
+  }
+
+  function recoverDrafts() {
+    if (!persistDatasets) return;
+    let files = [];
+    try {
+      files = fs.readdirSync(datasetsDir);
+    } catch (_) {}
+    for (const file of files) {
+      try {
+        if (/\.(json|part)\.tmp$/.test(file)) fs.unlinkSync(path.join(datasetsDir, file));
+        if (!file.endsWith('.part')) continue;
+        const id = file.slice(0, -'.part'.length);
+        const draftPath = datasetPath(id, '.part');
+        const finalPath = datasetPath(id, '.json');
+        const finished =
+          fs.existsSync(finalPath) && fs.statSync(finalPath).mtimeMs >= fs.statSync(draftPath).mtimeMs;
+        if (!finished) {
+          const session = JSON.parse(fs.readFileSync(draftPath, 'utf-8'));
+          if (session?.passport?.session_id !== id || !Array.isArray(session.samples)) continue;
+          session.passport.recovered = true;
+          if (!persistSessionFiles(session)) continue;
+          datasetRecorder.savedSessions = [
+            session,
+            ...datasetRecorder.savedSessions.filter((s) => s.passport.session_id !== id),
+          ].slice(0, 20);
+          addLog('DATASET', `Відновлено незавершений запис ${id}: ${session.samples.length} кадрів`);
+        }
+        removeDraft(id);
+      } catch (err) {
+        addLog('DATASET', `Чернетку ${file} не вдалося відновити, файл залишено: ${err.message}`);
+      }
+    }
   }
 
   loadPersistedSessions();
@@ -614,6 +775,7 @@ function createServer(options = {}) {
   function queueEspCommand(cmd) {
     const clean = String(cmd || '').trim();
     if (!clean) return;
+    assertSingleLine(clean);
     pendingEspCommands.push({ cmd: clean, createdAt: Date.now() });
     if (pendingEspCommands.length > 16) pendingEspCommands.shift();
     addLog('CMD->ESP', clean);
@@ -707,12 +869,32 @@ function createServer(options = {}) {
     }
   }
 
+  function isSessionIdTaken(id) {
+    if (datasetRecorder.savedSessions.some((s) => s.passport.session_id === id)) return true;
+    return (
+      persistDatasets &&
+      ['.json', '.csv', '_raw.csv', '.part'].some((suffix) => fs.existsSync(datasetPath(id, suffix)))
+    );
+  }
+
+  function conflict(message) {
+    return Object.assign(new Error(message), { statusCode: 409 });
+  }
+
   function startDatasetSession(passportInput = {}) {
-    datasetRecorder.sessionSeq += 1;
+    if (datasetRecorder.active) throw conflict('Запис уже триває — спершу зупиніть його');
     const now = new Date();
     const day = now.toISOString().slice(0, 10).replace(/-/g, '_');
-    const autoId = `STO_${day}_${String(datasetRecorder.sessionSeq).padStart(3, '0')}`;
-    const cleanId = String(passportInput.session_id || autoId).replace(/[^A-Za-z0-9_-]/g, '_');
+    let cleanId;
+    if (passportInput.session_id) {
+      cleanId = String(passportInput.session_id).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120);
+      if (isSessionIdTaken(cleanId)) throw conflict(`Сесія ${cleanId} вже існує`);
+    } else {
+      do {
+        datasetRecorder.sessionSeq += 1;
+        cleanId = `STO_${day}_${String(datasetRecorder.sessionSeq).padStart(3, '0')}`;
+      } while (isSessionIdTaken(cleanId));
+    }
 
     if (passportInput.log_mode && LOG_MODES.includes(passportInput.log_mode)) {
       engine.updateConfig({ logMode: passportInput.log_mode });
@@ -760,14 +942,12 @@ function createServer(options = {}) {
     return passport;
   }
 
-  function stopDatasetSession() {
-    if (!datasetRecorder.active || !datasetRecorder.current) return null;
-    const modesUsed = Array.from(datasetRecorder.modesUsed);
-    const finished = {
+  function buildRecordedSession() {
+    return {
       passport: {
         ...datasetRecorder.current.passport,
         log_mode: engine.config.logMode || datasetRecorder.current.passport.log_mode,
-        log_modes_used: modesUsed,
+        log_modes_used: Array.from(datasetRecorder.modesUsed),
         fft_frames: datasetRecorder.fftFrames,
         raw_frames: datasetRecorder.rawFrames,
         stopped_at_utc: new Date().toISOString(),
@@ -777,6 +957,11 @@ function createServer(options = {}) {
       },
       samples: datasetRecorder.current.samples,
     };
+  }
+
+  function stopDatasetSession() {
+    if (!datasetRecorder.active || !datasetRecorder.current) return null;
+    const finished = buildRecordedSession();
 
     datasetRecorder.active = false;
     datasetRecorder.startedAtMs = null;
@@ -791,11 +976,14 @@ function createServer(options = {}) {
     datasetRecorder.savedSessions.unshift(finished);
     if (datasetRecorder.savedSessions.length > 20) datasetRecorder.savedSessions.pop();
 
-    persistSessionFiles(finished);
+    if (persistSessionFiles(finished)) removeDraft(finished.passport.session_id);
 
+    const summary = `${finished.passport.session_id}: ${finished.samples.length} кадрів (FFT: ${finished.passport.fft_frames}, RAW: ${finished.passport.raw_frames})`;
     addLog(
       'DATASET',
-      `Збережено ${finished.passport.session_id}: ${finished.samples.length} кадрів (FFT: ${finished.passport.fft_frames}, RAW: ${finished.passport.raw_frames})`
+      unsavedSessions.has(finished)
+        ? `НЕ записано на диск ${summary}. Сесія лише в пам'яті стенду: завантажте її файли до перезапуску`
+        : `Збережено ${summary}`
     );
     return finished;
   }
@@ -869,6 +1057,7 @@ function createServer(options = {}) {
         sample_count: s.samples.length,
         pothole_marks: s.passport.pothole_marks || 0,
         rough_road_frames: s.passport.rough_road_frames || 0,
+        not_on_disk: unsavedSessions.has(s),
       })),
     };
   }
@@ -901,7 +1090,7 @@ function createServer(options = {}) {
       dataset: getDatasetSnapshot(),
       source: {
         ...sourceMeta,
-        wifiUrls: getLanUrls(activePort),
+        wifiUrls: isLoopbackAddress(server.address()?.address) ? [] : getLanUrls(activePort),
       },
       logs: rawLogs.slice(-40),
     };
@@ -919,30 +1108,37 @@ function createServer(options = {}) {
     }
   }
 
-  const server = http.createServer(async (req, res) => {
-    const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-    const pathname = urlObj.pathname;
-    const boundPort = server.address()?.port || 5050;
+  // Only this computer's own page may use the workbench. A board on the network (WORKBENCH_HOST)
+  // may push telemetry and nothing else; boards are not browsers, so they send no Origin.
+  function isRequestAllowed(req, fromNetwork) {
+    const { host, origin } = req.headers;
+    if (origin !== undefined && !LOCAL_ORIGIN_RE.test(origin)) return false;
+    if (fromNetwork) return req.method === 'POST' && req.url.split('?')[0] === '/api/telemetry';
+    return LOCAL_HOST_RE.test(host || '');
+  }
 
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204, {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type',
+  async function handleRequest(req, res) {
+    const fromNetwork = !isLoopbackAddress(req.socket.remoteAddress);
+    const boundPort = server.address()?.port || 5050;
+    if (!isRequestAllowed(req, fromNetwork)) {
+      return sendJson(res, 403, {
+        ok: false,
+        error: `Стенд доступний лише на цьому комп'ютері: http://localhost:${boundPort}`,
       });
-      res.end();
-      return;
     }
 
+    const urlObj = new URL(req.url, 'http://localhost');
+    const pathname = urlObj.pathname;
+
     if (req.method === 'GET' && pathname === '/api/events') {
+      const firstState = JSON.stringify(buildStatePayload(boundPort));
       res.writeHead(200, {
         'Content-Type': 'text/event-stream',
         'Cache-Control': 'no-cache',
         Connection: 'keep-alive',
-        'Access-Control-Allow-Origin': '*',
       });
       sseClients.add(res);
-      res.write(`data: ${JSON.stringify(buildStatePayload(boundPort))}\n\n`);
+      res.write(`data: ${firstState}\n\n`);
       req.on('close', () => sseClients.delete(res));
       return;
     }
@@ -952,11 +1148,12 @@ function createServer(options = {}) {
     }
 
     if (req.method === 'GET' && pathname === '/api/export.csv') {
+      const csv = engine.exportGroundTruthCsv();
       res.writeHead(200, {
         'Content-Type': 'text/csv; charset=utf-8',
         'Content-Disposition': 'attachment; filename="techbit_v2_ground_truth.csv"',
       });
-      res.end(engine.exportGroundTruthCsv());
+      res.end(csv);
       return;
     }
 
@@ -968,7 +1165,7 @@ function createServer(options = {}) {
         broadcastState(boundPort);
         return sendJson(res, 200, { ok: true, passport, dataset: getDatasetSnapshot() });
       } catch (err) {
-        return sendJson(res, 400, { ok: false, error: err.message });
+        return sendJson(res, err.statusCode || 400, { ok: false, error: err.message });
       }
     }
 
@@ -1055,7 +1252,7 @@ function createServer(options = {}) {
         const body = await readJsonBody(req);
         applyPassportPatch(session.passport, body);
         persistSessionFiles(session);
-        addLog('DATASET', `Оновлено збережену сесію ${id}`);
+        addLog('DATASET', `Оновлено збережену сесію ${id}${unsavedSessions.has(session) ? ', але зміни НЕ записано на диск' : ''}`);
         broadcastState(boundPort);
         return sendJson(res, 200, { ok: true, session: session.passport, dataset: getDatasetSnapshot() });
       } catch (err) {
@@ -1069,10 +1266,9 @@ function createServer(options = {}) {
       if (idx === -1) return sendJson(res, 404, { ok: false, error: 'Session not found' });
       datasetRecorder.savedSessions.splice(idx, 1);
       if (persistDatasets) {
-        for (const suffix of ['.json', '.csv', '_raw.csv']) {
-          const target = path.join(DATASETS_DIR, `${id}${suffix}`);
+        for (const suffix of ['.json', '.csv', '_raw.csv', '.part']) {
           try {
-            if (fs.existsSync(target)) fs.unlinkSync(target);
+            fs.rmSync(datasetPath(id, suffix), { force: true });
           } catch (_) {}
         }
       }
@@ -1099,17 +1295,19 @@ function createServer(options = {}) {
       if (!session) return sendJson(res, 404, { ok: false, error: 'Session not found' });
 
       if (rawFmt === 'csv') {
+        const csv = sessionSamplesToCsv(session);
         res.writeHead(200, {
           'Content-Type': 'text/csv; charset=utf-8',
           'Content-Disposition': `attachment; filename="${id}.csv"`,
         });
-        res.end(sessionSamplesToCsv(session));
+        res.end(csv);
       } else if (rawFmt === 'raw') {
+        const csv = sessionRawWaveformToCsv(session);
         res.writeHead(200, {
           'Content-Type': 'text/csv; charset=utf-8',
           'Content-Disposition': `attachment; filename="${id}_raw_9khz.csv"`,
         });
-        res.end(sessionRawWaveformToCsv(session));
+        res.end(csv);
       } else {
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
@@ -1123,12 +1321,7 @@ function createServer(options = {}) {
     if (req.method === 'POST' && pathname === '/api/telemetry') {
       try {
         const body = await readJsonBody(req);
-        const source =
-          body._source === 'serial'
-            ? 'serial'
-            : body._source === 'logger'
-              ? 'logger'
-              : 'wifi';
+        const source = !fromNetwork && ['serial', 'logger'].includes(body._source) ? body._source : 'wifi';
         const slotOverride = body._slotOverride || null;
         const ok = ingestTelemetryObject(body, source, req.socket.remoteAddress, slotOverride);
         const now = Date.now();
@@ -1137,6 +1330,7 @@ function createServer(options = {}) {
           captureDatasetFrame(now);
           broadcastState(boundPort);
         }
+        if (fromNetwork) return sendJson(res, ok ? 200 : 400, { ok });
         return sendJson(res, ok ? 200 : 400, {
           ok,
           commands: ok ? popEspCommands() : [],
@@ -1150,6 +1344,9 @@ function createServer(options = {}) {
       try {
         const body = await readJsonBody(req);
         const { action } = body;
+
+        // Everything that can become part of a board command, checked before any of it is applied
+        [body.cmd, body.nodeId, body.config?.tractorId, body.config?.trailerId].forEach(assertSingleLine);
 
         if (action === 'reset') {
           engine.resetAlerts();
@@ -1225,10 +1422,11 @@ function createServer(options = {}) {
           }
         } else if (action === 'ip_poll') {
           if (body.url) {
-            const cleanUrl = String(body.url).trim();
-            sourceMeta.espPollUrl = cleanUrl.startsWith('http')
-              ? cleanUrl
-              : `http://${cleanUrl}/api/telemetry`;
+            const pollUrl = parsePollUrl(body.url);
+            if (!pollUrl) {
+              throw new Error('Опитувати можна лише http-адресу плати в локальній мережі, наприклад 192.168.1.50');
+            }
+            sourceMeta.espPollUrl = pollUrl;
             sourceMeta.mode = 'ip_poll';
             sourceMeta.espPollError = null;
             addLog('POLL', `Опитування ${sourceMeta.espPollUrl}`);
@@ -1256,25 +1454,41 @@ function createServer(options = {}) {
     const relPath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
     const safePath = path.normalize(path.join(DIST_DIR, relPath));
     if (safePath.startsWith(DIST_DIR) && fs.existsSync(safePath) && fs.statSync(safePath).isFile()) {
-      const ext = path.extname(safePath);
-      res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
-      fs.createReadStream(safePath).pipe(res);
-      return;
+      return sendFile(res, safePath, MIME_TYPES[path.extname(safePath)] || 'application/octet-stream');
     }
 
     const indexHtml = path.join(DIST_DIR, 'index.html');
     if (!pathname.startsWith('/api/') && !path.extname(pathname) && fs.existsSync(indexHtml)) {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      fs.createReadStream(indexHtml).pipe(res);
-      return;
+      return sendFile(res, indexHtml, 'text/html; charset=utf-8');
     }
 
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end(fs.existsSync(indexHtml) ? 'Not found' : 'Frontend bundle missing. Run: npm run build');
+  }
+
+  const server = http.createServer((req, res) => {
+    handleRequest(req, res).catch((err) => {
+      const badRequest = err instanceof URIError || err?.code === 'ERR_INVALID_URL';
+      if (!badRequest) reportInternalError(err);
+      if (res.headersSent) return res.destroy();
+      sendJson(res, badRequest ? 400 : 500, { ok: false, error: badRequest ? 'Bad request' : 'Internal error' });
+    });
   });
+
+  server.once('listening', recoverDrafts);
+
+  let lastInternalError = null;
+  function reportInternalError(err) {
+    // The 200 ms tick can repeat the same error; one record is enough
+    if (err?.message === lastInternalError) return;
+    lastInternalError = err?.message;
+    console.error(err);
+    addLog('ERR', `Внутрішня помилка стенду: ${err?.message}`);
+  }
 
   let ppsTimer = null;
   let tickTimer = null;
+  let draftTimer = null;
   let pollInFlight = false;
 
   if (!options.disableTimers) {
@@ -1283,7 +1497,9 @@ function createServer(options = {}) {
       sourceMeta.packetsWindow = 0;
     }, 1000);
 
-    tickTimer = setInterval(async () => {
+    draftTimer = setInterval(saveRecordingDraft, options.draftSaveMs || DRAFT_SAVE_MS);
+
+    const tick = async () => {
       const now = Date.now();
       const boundPort = server.address()?.port || 5050;
 
@@ -1303,18 +1519,15 @@ function createServer(options = {}) {
       } else if (sourceMeta.mode === 'ip_poll' && sourceMeta.espPollUrl && !pollInFlight) {
         pollInFlight = true;
         try {
-          const resp = await fetch(sourceMeta.espPollUrl, { signal: AbortSignal.timeout(350) });
-          if (resp.ok) {
-            const json = await resp.json();
-            if (json && json.status !== 'waiting') {
-              ingestTelemetryObject(json, 'ip_poll', sourceMeta.espPollUrl);
-              sourceMeta.espPollError = null;
-            }
-          } else {
-            sourceMeta.espPollError = `HTTP ${resp.status}`;
+          const { httpStatus, json } = await fetchPollJson(sourceMeta.espPollUrl);
+          if (httpStatus) {
+            sourceMeta.espPollError = `HTTP ${httpStatus}`;
+          } else if (json && json.status !== 'waiting') {
+            ingestTelemetryObject(json, 'ip_poll', sourceMeta.espPollUrl);
+            sourceMeta.espPollError = null;
           }
-        } catch (err) {
-          sourceMeta.espPollError = err.message;
+        } catch (_) {
+          sourceMeta.espPollError = 'Плата не відповідає або надсилає дані не в тому форматі';
         } finally {
           pollInFlight = false;
         }
@@ -1323,29 +1536,31 @@ function createServer(options = {}) {
       engine.update(now);
       captureDatasetFrame(now);
       broadcastState(boundPort);
-    }, 200);
+    };
+    tickTimer = setInterval(() => tick().catch(reportInternalError), 200);
   }
 
   server.on('close', () => {
     if (ppsTimer) clearInterval(ppsTimer);
     if (tickTimer) clearInterval(tickTimer);
+    if (draftTimer) clearInterval(draftTimer);
     for (const c of sseClients) c.end();
     sseClients.clear();
   });
 
-  return { server, engine, sourceMeta, ingestTelemetryObject, datasetRecorder };
+  return { server, engine, sourceMeta, ingestTelemetryObject, datasetRecorder, saveRecordingDraft };
 }
 
 if (require.main === module) {
   const PORT = Number(process.env.PORT) || 5050;
   const { server } = createServer();
-  server.listen(PORT, '0.0.0.0', () => {
+  server.listen(PORT, getListenHost(), () => {
     console.log(`\n[TechBIT v2.3 ML & SPA Workbench] http://localhost:${PORT}`);
-    const urls = getLanUrls(PORT);
+    const urls = isLoopbackAddress(server.address().address) ? [] : getLanUrls(PORT);
     if (urls.length > 0) {
       console.log(`[TechBIT Wi-Fi Telemetry Endpoint] ${urls.join(' | ')}`);
     }
   });
 }
 
-module.exports = { createServer, generateV2SimPackets };
+module.exports = { createServer, generateV2SimPackets, getListenHost };

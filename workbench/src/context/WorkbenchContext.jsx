@@ -289,8 +289,8 @@ export function WorkbenchProvider({ children }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const json = await resp.json();
+      const json = await resp.json().catch(() => null);
+      if (!resp.ok) throw new Error(json?.error || `HTTP ${resp.status}`);
       if (json?.state) setState(json.state);
       return json;
     } catch (err) {
