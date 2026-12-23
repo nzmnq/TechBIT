@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import type { ArticleAuthor } from './articles';
 import {
   absoluteUrl,
   BRAND,
@@ -172,6 +173,21 @@ export function buildFaqJsonLd(items: ReadonlyArray<{ question: string; answer: 
   };
 }
 
+function buildAuthorJsonLd(authorId: string, author?: ArticleAuthor) {
+  if (author) {
+    return author.name === `Команда ${BRAND.companyName}`
+      ? { '@type': 'Organization', '@id': ORG_ID, name: BRAND.companyName }
+      : { '@type': 'Organization', name: author.name };
+  }
+  const member = TEAM_MEMBERS.find((m) => m.id === authorId) ?? TEAM_MEMBERS[0];
+  return {
+    '@type': 'Person',
+    '@id': `${SITE_URL}/#person-${member.id}`,
+    name: member.nameUk,
+    jobTitle: member.roleUk,
+  };
+}
+
 export function buildArticleJsonLd(options: {
   title: string;
   description: string;
@@ -179,10 +195,11 @@ export function buildArticleJsonLd(options: {
   datePublished: string;
   dateModified: string;
   authorId: string;
+  author?: ArticleAuthor;
+  photos: string[];
   wordCount: number;
   keywords: string[];
 }) {
-  const member = TEAM_MEMBERS.find((m) => m.id === options.authorId) ?? TEAM_MEMBERS[0];
   return {
     '@context': 'https://schema.org',
     '@type': 'Article',
@@ -193,18 +210,13 @@ export function buildArticleJsonLd(options: {
       '@type': 'WebPage',
       '@id': absoluteUrl(options.path),
     },
-    image: [absoluteUrl(BRAND.ogImageUk)],
+    image: [...options.photos, BRAND.ogImageUk].map(absoluteUrl),
     datePublished: options.datePublished,
     dateModified: options.dateModified,
     wordCount: options.wordCount,
     keywords: options.keywords.join(', '),
     inLanguage: 'uk-UA',
-    author: {
-      '@type': 'Person',
-      '@id': `${SITE_URL}/#person-${member.id}`,
-      name: member.nameUk,
-      jobTitle: member.roleUk,
-    },
+    author: buildAuthorJsonLd(options.authorId, options.author),
     publisher: { '@id': ORG_ID },
   };
 }

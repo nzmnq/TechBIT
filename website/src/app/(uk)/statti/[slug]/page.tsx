@@ -3,7 +3,8 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { MDXRemote } from 'next-mdx-remote/rsc';
 import remarkGfm from 'remark-gfm';
-import { getAllArticles, getArticleBySlug } from '@/lib/articles';
+import { isArticlePhoto, rehypeArticleMedia } from '@/lib/article-media';
+import { getAllArticles, getArticleBySlug, type ArticleMeta } from '@/lib/articles';
 import { TEAM_MEMBERS } from '@/lib/site-config';
 import {
   buildArticleJsonLd,
@@ -17,6 +18,20 @@ import { ArrowRightIcon } from '@/components/Icons';
 
 interface PageProps {
   params: Promise<{ slug: string }>;
+}
+
+function getByline({ author, authorId }: ArticleMeta) {
+  if (author) {
+    const initials = author.name
+      .split(/\s+/)
+      .map((word) => /[\p{L}\p{N}]/u.exec(word)?.[0] ?? '')
+      .join('')
+      .slice(0, 2)
+      .toUpperCase();
+    return { ...author, initials };
+  }
+  const member = TEAM_MEMBERS.find((m) => m.id === authorId) ?? TEAM_MEMBERS[0];
+  return { name: member.nameUk, role: member.roleUk, initials: member.initials };
 }
 
 export function generateStaticParams() {
@@ -44,7 +59,7 @@ export default async function ArticleDetailPage({ params }: PageProps) {
   const article = getArticleBySlug(slug);
   if (!article) notFound();
 
-  const author = TEAM_MEMBERS.find((m) => m.id === article.authorId) ?? TEAM_MEMBERS[0];
+  const author = getByline(article);
   const related = getAllArticles()
     .filter((item) => item.slug !== article.slug)
     .slice(0, 3);
@@ -65,6 +80,8 @@ export default async function ArticleDetailPage({ params }: PageProps) {
             datePublished: article.datePublished,
             dateModified: article.dateModified,
             authorId: article.authorId,
+            author: article.author,
+            photos: Object.keys(article.media).filter(isArticlePhoto),
             wordCount: article.wordCount,
             keywords: article.keywords,
           }),
@@ -100,9 +117,11 @@ export default async function ArticleDetailPage({ params }: PageProps) {
             {article.title}
           </h1>
 
-          <p className="mt-4 max-w-[68ch] rounded-2xl bg-white p-5 text-base leading-relaxed text-ink shadow-[0_0_0_1px_rgb(17_22_28/0.08)]">
-            {article.lead}
-          </p>
+          {article.lead ? (
+            <p className="mt-4 max-w-[68ch] rounded-2xl bg-white p-5 text-base leading-relaxed text-ink shadow-[0_0_0_1px_rgb(17_22_28/0.08)]">
+              {article.lead}
+            </p>
+          ) : null}
 
           <div className="mt-5 flex items-center gap-3 text-sm">
             <span
@@ -112,8 +131,8 @@ export default async function ArticleDetailPage({ params }: PageProps) {
               {author.initials}
             </span>
             <div>
-              <p className="font-semibold text-ink">{author.nameUk}</p>
-              <p className="text-xs text-ink-muted">{author.roleUk}</p>
+              <p className="font-semibold text-ink">{author.name}</p>
+              {author.role ? <p className="text-xs text-ink-muted">{author.role}</p> : null}
             </div>
           </div>
         </header>
@@ -124,6 +143,13 @@ export default async function ArticleDetailPage({ params }: PageProps) {
             options={{
               mdxOptions: {
                 remarkPlugins: [remarkGfm],
+                ...(article.format === 'md'
+                  ? {
+                      // Plain Markdown: `{…}`, `import` and tags in it are never code.
+                      format: 'md',
+                      rehypePlugins: [[rehypeArticleMedia, article.media]],
+                    }
+                  : {}),
               },
             }}
           />
