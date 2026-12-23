@@ -1,5 +1,7 @@
 # TechBIT — Специфікація 3D-друкованих вологозахищених корпусів (v1.0 Demo)
 
+> **Корпуси для архівних плат v1.** Готові моделі лежать у [`hardware/archive/v1/enclosures`](../hardware/archive/v1/enclosures/README.md). Корпуси чинних плат описано окремо: [v1.1](../hardware/v1.1/enclosure/README.md), [`main_module_v2`](../hardware/v2/cad/main_module_enclosure/README.md), [`cab_screen_v2`](../hardware/v2/cad/cab_screen_enclosure/README.md).
+
 ## 1. Контекст і склад комплекту
 
 Цей документ визначає конструкцію, розміри, допуски, схему прокладання кабелів та методику герметизації 3D-друкованих корпусів для демонстраційного та польового прототипу системи **TechBIT**.

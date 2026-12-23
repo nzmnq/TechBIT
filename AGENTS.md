@@ -12,6 +12,7 @@ Every branch contains the full layout of `main`. Each branch changes only its ow
 | `esp-code` | `firmware/` |
 | `test-web-interface` | `workbench/` |
 | `web-development` | `website/` |
+| `feat/backend` | `backend/` |
 
 For shared files (`README.md`, `AGENTS.md`, `.gitignore`, `.plans/`, `admin/`, `tools/`), create a short branch from `main`, such as `docs/update-readme`, and delete it after the merge.
 
@@ -44,7 +45,13 @@ Paths are relative to the repository root: firmware code goes in `firmware/src/`
 | `firmware/` | `pio test -e native_test` and `pio run` |
 | `workbench/` | `npm ci && npm run build && npm test` |
 | `website/` | `npm ci && npm run typecheck && npm run build && npm run verify` |
+| `backend/` | `docker compose run --rm test` and `docker compose run --rm test ruff check --no-cache .` |
 | `hardware/v2/` | `kicad-cli pcb drc --severity-error --schematic-parity <board>.kicad_pcb` |
+| `tools/device_sim/` | `cd tools/device_sim && python3 build.py && python3 tests/test_sim.py` |
+| `tools/drive_logger/` | `python3 -m unittest discover -s tools/drive_logger` |
+| `tools/cab_ingest/` | `python3 -m unittest discover -s tools/cab_ingest -p "test_*.py"` |
+
+The simulator compiles the firmware from `firmware/`, so run its check after firmware changes too. It needs LVGL: `cd firmware && pio pkg install -e cab_screen_v2`.
 
 If a check fails, say so in the pull request. Do not hide it.
 

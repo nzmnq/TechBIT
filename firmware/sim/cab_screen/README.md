@@ -10,15 +10,23 @@ Compiles the exact same `TechBitCabLogic` and `TechBitCabUi` libraries as the ES
 
 First ensure LVGL 9 is fetched by PlatformIO (`cd firmware && pio pkg install -e cab_screen_v2`).
 
-### Quick build (Windows / macOS / Linux)
+This simulator shows only the cab screen. For the whole system (modules, radio, server) use [`tools/device_sim`](../../../tools/device_sim/README.md).
+
+### macOS / Linux
+```bash
+python3 firmware/sim/cab_screen/build_sim.py
+firmware/sim/cab_screen/build/cab_screen_sim
+```
+
+### Windows
 ```powershell
 python firmware/sim/cab_screen/build_sim.py
 .\firmware\sim\cab_screen\build\cab_screen_sim.exe
 ```
 
 ### Dump all Day & Night screenshots
-```powershell
-.\firmware\sim\cab_screen\build\cab_screen_sim.exe --dump-all screenshots
+```bash
+firmware/sim/cab_screen/build/cab_screen_sim --dump-all screenshots
 ```
 
 ## Controls

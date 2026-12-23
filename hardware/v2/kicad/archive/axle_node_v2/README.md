@@ -1,5 +1,7 @@
 # Осьовий вузол v2: проєкт KiCad
 
+> **Архів.** Плата попередньої архітектури `2 + 2`, її не розвиваємо. Чинна — [`main_module_v2`](../../main_module_v2/README.md). Команди нижче запускають із теки `hardware/v2/`. Генератори досі пишуть у `kicad/axle_node_v2/`, а не в `kicad/archive/axle_node_v2/`: повторний запуск створить нову теку й файлів в архіві не змінить.
+
 Схема і плата тестового осьового вузла TechBIT v2. Плата 74 × 74 мм, 4 шари, односторонній монтаж SMD на `F.Cu` (JLCPCB Economic PCBA), розведена.
 
 ## Як відкрити
@@ -30,11 +32,11 @@ python3 scripts/gen_axle_node_v2.py
 Перевірка правил і експорт:
 
 ```bash
-/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli sch erc kicad/axle_node_v2/axle_node_v2.kicad_sch
+/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli sch erc kicad/archive/axle_node_v2/axle_node_v2.kicad_sch
 ```
 
 ```bash
-/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli sch export pdf -o kicad/axle_node_v2/output/axle_node_v2_schematic.pdf kicad/axle_node_v2/axle_node_v2.kicad_sch
+/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli sch export pdf -o kicad/archive/axle_node_v2/output/axle_node_v2_schematic.pdf kicad/archive/axle_node_v2/axle_node_v2.kicad_sch
 ```
 
 ## Плата
@@ -59,7 +61,7 @@ python3 scripts/gen_axle_node_v2.py
 Freerouting щоразу веде доріжки трохи інакше, тому повторний запуск замінить розводку на іншу. Перезапускати його варто лише після зміни схеми або розміщення, і щоразу перевіряти результат:
 
 ```bash
-/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli pcb drc --schematic-parity --severity-all kicad/axle_node_v2/axle_node_v2.kicad_pcb
+/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli pcb drc --schematic-parity --severity-all kicad/archive/axle_node_v2/axle_node_v2.kicad_pcb
 ```
 
 Якщо плату правити руками в KiCad, генератор більше не запускати: він перезапише правки.

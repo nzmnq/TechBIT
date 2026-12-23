@@ -1,5 +1,7 @@
 # Зв'язковий вузол v2: схема і плата (ревізія B)
 
+> **Архів.** Плата попередньої архітектури `2 + 2`, її не розвиваємо. Чинна — [`main_module_v2`](../../main_module_v2/README.md). Команди нижче запускають із теки `hardware/v2/`. Генератори досі пишуть у `kicad/comm_node_v2/`, а не в `kicad/archive/comm_node_v2/`: повторний запуск створить нову теку й файлів в архіві не змінить.
+
 Плата з ESP32-S3: усе, що вміє осьовий вузол, і додатково модем LTE із SIM та карта microSD. Радіо LoRa в ревізії B знято, слот карти перенесено на верхній бік у лівий нижній кут.
 
 Специфікація: [`docs/comm-node-v2-spec.md`](../../../docs/comm-node-v2-spec.md). Ревізію B описано в її п. 18, ревізію A, з якої зроблено плату, — у п. 15 і 16.
@@ -39,11 +41,11 @@ python3 scripts/gen_comm_node_v2.py
 Перевірка правил і експорт:
 
 ```bash
-kicad-cli sch erc --severity-all kicad/comm_node_v2/comm_node_v2.kicad_sch
+kicad-cli sch erc --severity-all kicad/archive/comm_node_v2/comm_node_v2.kicad_sch
 ```
 
 ```bash
-kicad-cli sch export pdf -o kicad/comm_node_v2/output/comm_node_v2_schematic.pdf kicad/comm_node_v2/comm_node_v2.kicad_sch
+kicad-cli sch export pdf -o kicad/archive/comm_node_v2/output/comm_node_v2_schematic.pdf kicad/archive/comm_node_v2/comm_node_v2.kicad_sch
 ```
 
 ERC проходить без помилок і попереджень.
@@ -65,7 +67,7 @@ python scripts/comm_node_v2_revb_patch.py
 Після кожної зміни плати перевіряємо:
 
 ```bash
-kicad-cli pcb drc --schematic-parity --severity-all kicad/comm_node_v2/comm_node_v2.kicad_pcb
+kicad-cli pcb drc --schematic-parity --severity-all kicad/archive/comm_node_v2/comm_node_v2.kicad_pcb
 ```
 
 У KiCad 10.0.9 DRC показує два попередження `lib_footprint_mismatch` для U5 і U15: копія TSSOP-14 на платі відрізняється від бібліотеки цієї версії. Інших зауважень немає.
