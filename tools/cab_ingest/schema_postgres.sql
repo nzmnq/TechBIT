@@ -119,6 +119,11 @@ CREATE TABLE IF NOT EXISTS device_keys (
     updated_utc TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS deleted_devices (
+    dev_id      TEXT PRIMARY KEY,
+    deleted_utc TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS ota_releases (
     version        TEXT PRIMARY KEY,
     filename       TEXT NOT NULL,

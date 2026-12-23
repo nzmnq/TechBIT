@@ -3,14 +3,19 @@
 Matches `firmware/lib/TechBitCabLogic/QueueCodec.cpp`, `CabState.cpp`, and
 `firmware/lib/TechBitCabUi/strings_uk.h`. Includes defensive normalization for
 v3.0.0 `WheelVisualState` (`0..6`) as well as canonical Spec 9.3 `sev` (`0..3`).
+
+Strict only about the envelope and what identifies the board and the record (`v`, `dev`,
+`recs`, `id`, `type`). A cab removes a record from its queue only after an ack and sends the
+oldest alarm first, so a rejected record would hold back every later alarm. Any other
+impossible value is dropped and the record is stored without it; `ingest.jsonl` keeps the original.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Pattern, Tuple
 
 
 VALID_REC_TYPES = frozenset(
@@ -28,6 +33,18 @@ RECORD_WHEEL_RE = re.compile(r"^(?:[TP][1-4]-[LR]|[TP]0|OK|)$")
 SAMPLE_WHEEL_RE = re.compile(r"^[TP][1-4]-[LR]$")
 REASON_RE = re.compile(r"^[A-Z0-9_]{1,40}$")
 
+# "" would mean "no trailer", which is a different statement
+UNKNOWN_TRAILER = "?"
+
+# The only texts that QueueCodec.cpp copies into the JSON byte for byte as they came over the radio.
+# The layout around them is fixed, and none of them is long enough to imitate it.
+CAB_TEXTS_RE = re.compile(
+    rb'("tractor":")(.{0,8}?)(","trailer":")(.{0,8}?)'
+    rb'(","unbound":(?:true|false),"alarmId":\d{1,5},"wheel":")(.{0,8}?)(","reason":")',
+    re.DOTALL,
+)
+CAB_TEXT_RE = re.compile(rb"[A-Za-z0-9_.-]*")
+
 # Exact Ukrainian wording aligned with firmware/lib/TechBitCabUi/strings_uk.h
 REASON_UK: Dict[str, str] = {
     "TEMP_CRITICAL_BRAKE": "Колесо перегріте. Можливо, заклинило гальмо",
@@ -41,6 +58,7 @@ REASON_UK: Dict[str, str] = {
     "COBBLESTONE_FILTERED": "Бруківка / нерівна дорога (відфільтровано)",
     "POTHOLE_GUARD": "Одиночний удар об яму (відфільтровано)",
     "NORMAL": "Норма",
+    "UNKNOWN": "Причина невідома",
 }
 
 LABEL_UK: Dict[str, str] = {
@@ -124,8 +142,26 @@ def translate_reason_uk(reason: str) -> str:
     return REASON_UK.get(reason, reason or "Аномалія")
 
 
+def clean_ingest_body(raw: bytes) -> bytes:
+    """Replaces radio texts that would break the JSON (quotes, control bytes) with "?".
+
+    A body in any other layout, or with normal texts, comes back unchanged. Without this the
+    whole body would be unreadable, together with the id that the cab waits for in the ack.
+    """
+
+    def fix(m: "re.Match[bytes]") -> bytes:
+        parts = list(m.groups())
+        for i in (1, 3, 5):
+            if not CAB_TEXT_RE.fullmatch(parts[i]):
+                parts[i] = b"?"
+        return b"".join(parts)
+
+    return CAB_TEXTS_RE.sub(fix, raw)
+
+
 def _parse_iso_utc(raw: Any) -> str:
-    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now = datetime.now(timezone.utc)
+    now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     if not isinstance(raw, str) or not raw.strip():
         return now_iso
     text = raw.strip()
@@ -136,24 +172,28 @@ def _parse_iso_utc(raw: Any) -> str:
         dt_utc = dt.astimezone(timezone.utc)
         # Firmware emits 1970-01-01T00:00:00Z before first GNSS/AT+CCLK fix;
         # substitute server receive time so time-windowed charts stay accurate.
-        if dt_utc.year < 2020:
+        # A date from the future would hide all later records from the live state.
+        if dt_utc.year < 2020 or dt_utc > now + timedelta(days=1):
             return now_iso
         return dt_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
-    except ValueError as exc:
-        raise ValidationError(f"Invalid ISO-8601 timestamp: {raw!r}") from exc
+    except (ValueError, OverflowError):
+        return now_iso
 
 
-def _num(val: Any, name: str, lo: float, hi: float) -> float:
-    if isinstance(val, bool) or not isinstance(val, (int, float)):
-        raise ValidationError(f"Field '{name}' must be numeric")
-    f = float(val)
-    if not (lo <= f <= hi):
-        raise ValidationError(f"Field '{name}'={f} outside physical range [{lo}, {hi}]")
-    return f
+def _num(val: Any, lo: float, hi: float) -> Optional[float]:
+    """The number if it is physically possible, else None."""
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not (lo <= val <= hi):
+        return None
+    return float(val)
+
+
+def _text(val: Any, pattern: Pattern[str], fallback: str) -> str:
+    text = str(val).strip() if val is not None else ""
+    return text if pattern.match(text) else fallback
 
 
 def _normalize_raw_wheels(
-    raw_parsed: List[Tuple[str, float, int, int]],
+    raw_parsed: List[Tuple[str, Optional[float], int, int]],
     rec_type: str,
     reason: str,
     alarm_id: int,
@@ -165,14 +205,14 @@ def _normalize_raw_wheels(
     has_visual_enum = any(sev >= 4 for _, _, _, sev in raw_parsed)
     if not has_visual_enum:
         # Detect healthy v3.0.0 boards sending WHL_OK=3 across calm state records
-        max_raw_t = max(t for _, t, _, _ in raw_parsed)
+        max_raw_t = max((t for _, t, _, _ in raw_parsed if t is not None), default=0.0)
         if (
             rec_type in ("state", "boot", "trailer_changed")
             and reason == "NORMAL"
             and alarm_id == 0
             and max_raw_t < 70.0
             and any(sev == 3 for _, _, _, sev in raw_parsed)
-            and all(sev in (0, 1, 2, 3) for _, _, _, sev in raw_parsed)
+            and all(sev in (-1, 0, 1, 2, 3) for _, _, _, sev in raw_parsed)
         ):
             has_visual_enum = True
 
@@ -181,7 +221,7 @@ def _normalize_raw_wheels(
         # Map CabState.h WheelVisualState:
         # 0=NO_SENSOR, 1=NO_DATA, 2=STALE, 3=OK, 4=WARN, 5=DANGER, 6=SENSOR_OPEN
         for code, temp_c, vib_i, vis in raw_parsed:
-            if vis in (0, 1):
+            if vis in (-1, 0, 1):  # -1: the board sent an unknown state
                 out.append(WheelSample(code=code, temp_c=None, vib_level=0, sev=-1))
             elif vis == 2:
                 out.append(WheelSample(code=code, temp_c=temp_c, vib_level=vib_i, sev=1))
@@ -269,7 +309,7 @@ def validate_ingest_batch(payload: Any) -> IngestBatch:
     if not isinstance(dev_id, str) or not DEV_ID_RE.match(dev_id):
         raise ValidationError("Invalid or missing 'dev' identifier")
 
-    fw = str(payload.get("fw", "unknown")).strip()[:24]
+    fw = str(payload.get("fw", "unknown")).encode("ascii", "replace").decode("ascii").strip()[:24]
 
     raw_recs = payload.get("recs")
     if not isinstance(raw_recs, list) or len(raw_recs) == 0:
@@ -292,72 +332,49 @@ def validate_ingest_batch(payload: Any) -> IngestBatch:
 
         ts_utc = _parse_iso_utc(item.get("t"))
 
-        lat_raw = item.get("lat")
-        lon_raw = item.get("lon")
-        lat: Optional[float] = None
-        lon: Optional[float] = None
-        if lat_raw is not None and lon_raw is not None:
-            lat_f = _num(lat_raw, "lat", -90.0, 90.0)
-            lon_f = _num(lon_raw, "lon", -180.0, 180.0)
-            if not (abs(lat_f) < 1e-6 and abs(lon_f) < 1e-6):
-                lat = round(lat_f, 5)
-                lon = round(lon_f, 5)
+        lat = _num(item.get("lat"), -90.0, 90.0)
+        lon = _num(item.get("lon"), -180.0, 180.0)
+        if lat is None or lon is None or (abs(lat) < 1e-6 and abs(lon) < 1e-6):
+            lat = lon = None
+        else:
+            lat = round(lat, 5)
+            lon = round(lon, 5)
 
-        kmh_raw = item.get("kmh")
-        kmh: Optional[int] = None
-        if kmh_raw is not None:
-            kmh_f = _num(kmh_raw, "kmh", -1.0, 220.0)
-            kmh = None if kmh_f < 0 else int(round(kmh_f))
+        kmh_f = _num(item.get("kmh"), 0.0, 220.0)  # the cab sends -1 for "unknown"
+        kmh = None if kmh_f is None else int(round(kmh_f))
 
-        vbus_raw = item.get("vbus")
-        vbus: Optional[float] = None
-        if vbus_raw is not None:
-            vbus = round(_num(vbus_raw, "vbus", 0.0, 65.0), 2)
+        vbus_f = _num(item.get("vbus"), 0.0, 65.0)
+        vbus = None if vbus_f is None else round(vbus_f, 2)
 
-        tractor = str(item.get("tractor", "")).strip()
-        trailer = str(item.get("trailer", "")).strip()
-        if not ASSET_ID_RE.match(tractor) or not ASSET_ID_RE.match(trailer):
-            raise ValidationError(f"recs[{idx}] invalid asset identifier")
+        tractor = _text(item.get("tractor"), ASSET_ID_RE, "")
+        trailer = _text(item.get("trailer"), ASSET_ID_RE, UNKNOWN_TRAILER)
 
         unbound = bool(item.get("unbound", False))
 
-        alarm_id_raw = item.get("alarmId", 0)
-        if (
-            isinstance(alarm_id_raw, bool)
-            or not isinstance(alarm_id_raw, int)
-            or not (0 <= alarm_id_raw <= 65535)
-        ):
-            raise ValidationError(f"recs[{idx}].alarmId out of range")
+        alarm_id = int(_num(item.get("alarmId", 0), 0, 65535) or 0)
 
-        wheel = str(item.get("wheel", "")).strip()
-        if not RECORD_WHEEL_RE.match(wheel):
-            raise ValidationError(f"recs[{idx}].wheel invalid: {wheel!r}")
+        wheel = _text(item.get("wheel"), RECORD_WHEEL_RE, "")
 
-        reason = str(item.get("reason", "NORMAL")).strip().upper()
-        if not reason:
-            reason = "NORMAL"
+        reason = str(item.get("reason") or "").strip().upper() or "NORMAL"
         if not REASON_RE.match(reason):
-            raise ValidationError(f"recs[{idx}].reason invalid: {reason!r}")
+            reason = "UNKNOWN"
 
         raw_wheels = item.get("wheels", [])
-        if not isinstance(raw_wheels, list) or len(raw_wheels) > 16:
-            raise ValidationError(f"recs[{idx}].wheels must be a list of <= 16 items")
+        if not isinstance(raw_wheels, list):
+            raw_wheels = []
 
-        raw_parsed: List[Tuple[str, float, int, int]] = []
-        for w_idx, w_item in enumerate(raw_wheels):
-            if not isinstance(w_item, dict):
-                raise ValidationError(f"recs[{idx}].wheels[{w_idx}] must be an object")
-            w_code = str(w_item.get("w", "")).strip()
-            if not SAMPLE_WHEEL_RE.match(w_code):
-                raise ValidationError(f"recs[{idx}].wheels[{w_idx}].w invalid: {w_code!r}")
-            temp_c = round(_num(w_item.get("c", 0.0), "c", -55.0, 650.0), 1)
-            vib_val = w_item.get("vib", w_item.get("v", 0))
-            sev_val = w_item.get("sev", w_item.get("s", 0))
-            vib_i = int(_num(vib_val, "vib", 0, 3))
-            sev_i = int(_num(sev_val, "sev", 0, 6))
-            raw_parsed.append((w_code, temp_c, vib_i, sev_i))
+        raw_parsed: List[Tuple[str, Optional[float], int, int]] = []
+        for w_item in raw_wheels[:16]:
+            w_code = _text(w_item.get("w"), SAMPLE_WHEEL_RE, "") if isinstance(w_item, dict) else ""
+            if not w_code:
+                continue
+            temp_f = _num(w_item.get("c", 0.0), -55.0, 650.0)
+            temp_c = None if temp_f is None else round(temp_f, 1)
+            vib_f = _num(w_item.get("vib", w_item.get("v", 0)), 0, 3)
+            sev_f = _num(w_item.get("sev", w_item.get("s", 0)), 0, 6)
+            raw_parsed.append((w_code, temp_c, int(vib_f or 0), -1 if sev_f is None else int(sev_f)))
 
-        wheels = _normalize_raw_wheels(raw_parsed, rec_type, reason, alarm_id_raw)
+        wheels = _normalize_raw_wheels(raw_parsed, rec_type, reason, alarm_id)
         max_temp, max_delta, hottest, sev = _compute_wheel_metrics(wheels, rec_type, wheel, reason)
 
         parsed_recs.append(
@@ -372,7 +389,7 @@ def validate_ingest_batch(payload: Any) -> IngestBatch:
                 tractor=tractor,
                 trailer=trailer,
                 unbound=unbound,
-                alarm_id=alarm_id_raw,
+                alarm_id=alarm_id,
                 wheel=wheel,
                 reason=reason,
                 wheels=tuple(wheels),
