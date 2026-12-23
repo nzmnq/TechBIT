@@ -11,8 +11,6 @@ x-backend: &backend
     POSTGRES_USER: techbit
     POSTGRES_DB: techbit
     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
-    TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
-    TELEGRAM_API_URL: ${TELEGRAM_API_URL:-https://api.telegram.org}
     API_URL: ${API_URL:-http://localhost:8000}
     SITE_URL: ${SITE_URL:-http://localhost:3000}
     SITE_CHECK_URL: ${SITE_CHECK_URL:-}
@@ -58,6 +56,11 @@ services:
   bot:
     <<: *backend
     command: ["python", "-m", "app.telegram"]
+    environment:
+      <<: *backend-env
+      # Only here: the other containers do not need the token.
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_API_URL: ${TELEGRAM_API_URL:-https://api.telegram.org}
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -67,7 +67,9 @@ def _rows(draft: Draft, viewer: User, ready: bool) -> list[Row]:
     look: Row = [("Переглянути", Action.PREVIEW), title]
     match draft.status:
         case Status.COLLECTING:
-            return [publish, look, [("Видалити", Action.DELETE)]]
+            # The author can still change the text after the preview. In review it stays as it is.
+            submit: Row = [("Надіслати на перевірку", Action.SUBMIT)] if ready else []
+            return [submit, look, [("Видалити", Action.DELETE)]]
         case Status.REVIEW:
             return [publish, look, [("Відхилити", Action.DELETE)]]
         case Status.PUBLISHED:
@@ -118,7 +120,8 @@ def _contents(draft: Draft, assembled: Assembled) -> list[str]:
     lines = [f"<b>{escape(cut(article.title, 200) or 'Без заголовка', quote=False)}</b>"]
     if article.lead:
         lines.append(escape(cut(article.lead, 300), quote=False))
-    lines += ["", _inside(article), f"Підпис: {escape(cut(assembled.byline.name, 100), quote=False)}"]
+    lines += ["", _inside(article), f"Рубрика: {escape(cut(draft.category, 100), quote=False)}"]
+    lines.append(f"Підпис: {escape(cut(assembled.byline.name, 100), quote=False)}")
     pending = sum(block.media_state is MediaState.PENDING for block in draft.blocks)
     if pending:
         lines.append(f"Ще обробляю {plural(pending, 'файл', 'файли', 'файлів')}, це займе трохи часу.")

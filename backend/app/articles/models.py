@@ -5,6 +5,7 @@ from enum import StrEnum
 from sqlalchemy import BigInteger, ForeignKey, Index, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.articles.types import BlockKind
 from app.db import Base, text_enum
 from app.hooks.models import Webhook
 from app.users.models import User
@@ -17,12 +18,6 @@ class Status(StrEnum):
     PUBLISHED = "published"
     FAILED = "failed"  # publishing did not finish, see Draft.error
     DELETED = "deleted"
-
-
-class BlockKind(StrEnum):
-    TEXT = "text"
-    PHOTO = "photo"
-    VIDEO = "video"
 
 
 class MediaState(StrEnum):
@@ -89,6 +84,8 @@ class Block(Base):
     # Media only. Paths are relative to Settings.media_dir.
     media_state: Mapped[MediaState | None] = mapped_column(text_enum(MediaState, "media_state"), index=True)
     media_error: Mapped[str | None] = mapped_column(Text)
+    # Counted before the work starts: a file that kills the process must not be taken forever.
+    media_attempts: Mapped[int] = mapped_column(default=0, server_default="0")
     telegram_file_id: Mapped[str | None] = mapped_column(String(255))
     file_name: Mapped[str | None] = mapped_column(String(255))
     source_path: Mapped[str | None] = mapped_column(String(255))

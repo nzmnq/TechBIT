@@ -59,4 +59,5 @@ def assemble(draft: Draft, media_dir: Path, slug: str | None = None) -> Assemble
                 )
             )
     byline = byline_of(draft)
-    return Assembled(compose(views, title=draft.title, byline=byline), byline, tuple(files))
+    article = compose(views, title=draft.title, byline=byline, category=draft.category)
+    return Assembled(article, byline, tuple(files))

@@ -79,8 +79,10 @@ async def unknown_command(message: Message) -> None:
 # Content
 
 
-async def take_message(message: Message, bot: Bot, sessions: Sessions, user: User) -> None:
-    await intake.accept(message, bot, sessions, user)
+async def take_message(
+    message: Message, bot: Bot, sessions: Sessions, settings: Settings, user: User
+) -> None:
+    await intake.accept(message, bot, sessions, settings, user)
 
 
 async def take_edit(message: Message, bot: Bot, sessions: Sessions, user: User) -> None:
@@ -112,6 +114,8 @@ async def _apply(session: AsyncSession, draft: Draft, actor: User, action: Actio
         case Action.SUBMIT:
             await service.submit(session, draft, actor)
             _require_ready(draft, settings)
+            if draft.author_id != actor.id:
+                return "Тепер автор не може нічого змінити. Перегляньте статтю й тоді опублікуйте."
             return "Надіслано на перевірку."
         case Action.REMOVE_LAST:
             await service.remove_last(session, draft, actor)
@@ -162,10 +166,15 @@ async def press_draft_button(
         return
     async with sessions() as session:
         draft = await service.get(session, draft_id, lock=True)
+        before = list(draft.blocks)
         answer = await _apply(session, draft, await session.get(User, user.id), action, settings)
         await session.commit()
     if action is Action.DELETE:
         media.remove_files(settings.media_dir, draft_id)
+    elif action is Action.REMOVE_LAST:
+        # Otherwise the removed files would still count towards the limit of the author.
+        for block in set(before).difference(draft.blocks):
+            media.remove_file(settings.media_dir, block.file_path, block.poster_path)
     await answer_press(callback, answer)
     chat_id = callback.from_user.id
     if action is Action.TITLE:
@@ -175,7 +184,8 @@ async def press_draft_button(
     elif action is Action.KEEP_TITLE:
         await _replace(callback, "Заголовок лишається таким, як був.")
     elif action is Action.PREVIEW:
-        task = asyncio.create_task(preview.send(bot, chat_id, assemble(draft, settings.media_dir)))
+        assembled = assemble(draft, settings.media_dir)
+        task = asyncio.create_task(preview.send(bot, chat_id, assembled, service.media_pending(draft)))
         _previews.add(task)
         task.add_done_callback(_previews.discard)
 

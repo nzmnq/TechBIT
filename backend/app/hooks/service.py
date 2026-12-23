@@ -9,8 +9,9 @@ import secrets
 import shutil
 import unicodedata
 import uuid
+from collections import defaultdict, deque
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import BinaryIO
 from urllib.parse import unquote
@@ -28,6 +29,8 @@ from app.users.models import User
 MAX_NAME = 80
 RATE_LIMIT = 10
 RATE_WINDOW = timedelta(minutes=1)
+# Refused posts leave no drafts, so they are remembered here. The API is a single process.
+_refused: defaultdict[uuid.UUID, deque[datetime]] = defaultdict(lambda: deque(maxlen=RATE_LIMIT))
 
 # Code comes first: an attachment mentioned inside it is swallowed together with the code.
 TOKEN = re.compile(
@@ -70,6 +73,7 @@ class Upload:
     name: str
     kind: BlockKind
     file: BinaryIO
+    size: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +107,11 @@ async def list_active(session: AsyncSession) -> list[Webhook]:
     return list(await session.scalars(query))
 
 
+async def list_created_by(session: AsyncSession, user: User) -> list[Webhook]:
+    """Addresses that still work. They do not depend on the role of the person who made them."""
+    return [webhook for webhook in await list_active(session) if webhook.created_by_id == user.id]
+
+
 async def revoke(session: AsyncSession, webhook_id: uuid.UUID) -> Webhook:
     webhook = await session.get(Webhook, webhook_id)
     if webhook is None or webhook.revoked_at:
@@ -125,6 +134,10 @@ async def authenticate(
     return webhook
 
 
+def count_refusal(webhook: Webhook) -> None:
+    _refused[webhook.id].append(service.now())
+
+
 async def retry_after(session: AsyncSession, webhook: Webhook) -> int | None:
     """Seconds to wait when the webhook has used up its limit. Exact only while the webhook is locked."""
     now = service.now()
@@ -136,9 +149,11 @@ async def retry_after(session: AsyncSession, webhook: Webhook) -> int | None:
             .limit(RATE_LIMIT)
         )
     )
+    recent += [moment for moment in _refused[webhook.id] if moment > now - RATE_WINDOW]
     if len(recent) < RATE_LIMIT:
         return None
-    return max(1, math.ceil((recent[-1] + RATE_WINDOW - now).total_seconds()))
+    oldest = sorted(recent)[-RATE_LIMIT]
+    return max(1, math.ceil((oldest + RATE_WINDOW - now).total_seconds()))
 
 
 def _key(name: str) -> str:
@@ -200,6 +215,9 @@ async def submit_post(
         parts.insert(0, re.sub(PUNCTUATION, r"\\\1", post.title))
     if not any(isinstance(part, str) for part in parts):
         raise HookError("Додайте текст: у статті має бути хоча б заголовок (поле title або content).")
+    if uploads:
+        incoming = sum(upload.size for upload in uploads)
+        await service.require_space(session, media_dir, webhook=webhook, incoming=incoming)
 
     draft = await service.create(
         session, webhook=webhook, byline=post.username or None, category=post.category or None

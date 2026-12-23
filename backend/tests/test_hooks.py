@@ -288,6 +288,92 @@ async def test_rate_limit(api, sessions, path):
     assert (await api.post(path, json={"content": "Знову"})).status_code == 202
 
 
+async def test_refused_posts_count_towards_the_limit(api, sessions, path, monkeypatch):
+    assert (await api.post(path, json={"content": "Стаття"})).status_code == 202
+    for _ in range(9):
+        assert (await api.post(path, json={"content": ""})).status_code == 422
+    for _ in range(2):
+        refused = await api.post(path, json={"content": "Стаття"})
+        assert refused.status_code == 429
+        assert 1 <= int(refused.headers["retry-after"]) <= 60
+    assert (await api.post(await make_hook(sessions), json={"content": "Інший"})).status_code == 202
+    later = articles.now() + timedelta(minutes=1)
+    monkeypatch.setattr(articles, "now", lambda: later)
+    assert (await api.post(path, json={"content": "Знову"})).status_code == 202
+
+
+FORM = {"content-type": "multipart/form-data; boundary=x"}
+
+
+class SlowBody:
+    """A form with a file whose end does not arrive until `finish` is set."""
+
+    def __init__(self):
+        self.started, self.finish = asyncio.Event(), asyncio.Event()
+
+    async def __aiter__(self):
+        self.started.set()
+        yield '--x\r\nContent-Disposition: form-data; name="content"\r\n\r\nСтаття\r\n'.encode()
+        yield b'--x\r\nContent-Disposition: form-data; name="f"; filename="a.jpg"\r\n\r\n'
+        yield b"1" * 2 * router.MB
+        await self.finish.wait()
+        yield b"\r\n--x--\r\n"
+
+
+def open_temporary_files() -> int:
+    links = (f"/proc/self/fd/{name}" for name in os.listdir("/proc/self/fd"))
+    return sum("(deleted)" in os.readlink(link) for link in links if os.path.lexists(link))
+
+
+async def test_two_uploads_at_a_time(api, sessions, path, monkeypatch):
+    monkeypatch.setattr(router, "TURN_TIMEOUT", 0.1)
+    bodies = [SlowBody() for _ in range(3)]
+    running = [asyncio.create_task(api.post(path, content=body, headers=FORM)) for body in bodies[:2]]
+    for body in bodies[:2]:
+        await body.started.wait()
+    third = await api.post(path, content=bodies[2], headers=FORM)
+    assert third.status_code == 429 and "2 дописи" in third.json()["detail"]
+    assert third.headers["retry-after"] and not bodies[2].started.is_set()
+    assert (await api.post(await make_hook(sessions), json={"content": "Інший"})).status_code == 202
+
+    monkeypatch.setattr(router, "TURN_TIMEOUT", 5)
+    waiting = asyncio.create_task(api.post(path, json={"content": "Зачекає своєї черги"}))
+    for body in bodies:
+        body.finish.set()
+    responses = [await task for task in (*running, waiting)]
+    assert [response.status_code for response in responses] == [202, 202, 202]
+
+
+async def test_body_that_never_ends(api, sessions, settings, path, monkeypatch):
+    monkeypatch.setattr(router, "READ_TIMEOUT", 0.2)
+    before = open_temporary_files()
+    for _ in range(3):  # more than the number of turns: each one is given back
+        response = await api.post(path, content=SlowBody(), headers=FORM)
+        assert response.status_code == 408 and "не прийнято" in response.json()["detail"]
+    assert open_temporary_files() == before
+    await assert_nothing_left(sessions, settings)
+    assert (await api.post(path, json={"content": "Стаття"})).status_code == 202
+
+
+async def test_no_space_for_more_files(api, sessions, settings, path):
+    request = {"data": {"content": "Стаття"}, "files": {"file": JPG}}
+    assert (await api.post(path, **request)).status_code == 202
+    draft = await only_draft(sessions)
+    old = settings.media_dir / f"{draft.id}/old.mp4"
+    old.touch()
+    # One byte is missing, which is known only after the files have arrived.
+    os.truncate(old, articles.MAX_STORED - 2 * len(JPG[1]) + 1)
+    response = await api.post(path, **request)
+    assert response.status_code == 422 and "до 1 ГБ" in response.json()["detail"]
+    os.truncate(old, articles.MAX_STORED)
+    body = SlowBody()
+    response = await api.post(path, content=body, headers=FORM)
+    assert response.status_code == 422 and "до 1 ГБ" in response.json()["detail"]
+    assert not body.started.is_set()
+    assert len(list(settings.media_dir.iterdir())) == 1
+    assert (await api.post(path, json={"content": "Без файлів"})).status_code == 202
+
+
 async def test_failure_leaves_no_files_and_no_draft(api, sessions, settings, path, monkeypatch):
     async def broken_submit(session, draft, actor=None):
         assert (settings.media_dir / str(draft.id) / "in-1").exists()

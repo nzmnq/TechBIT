@@ -1,9 +1,14 @@
 """POST /api/webhooks/{id}/{token}: takes JSON or a form with files, like Discord does."""
 
+import asyncio
 import json
 import logging
 import re
-from collections.abc import AsyncGenerator, Mapping
+import uuid
+from collections import defaultdict
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping
+from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
@@ -14,7 +19,9 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.requests import ClientDisconnect
 
 from app.articles import media
+from app.articles import service as articles
 from app.articles.service import DraftError
+from app.db import Sessions
 from app.hooks import service
 from app.hooks.models import Webhook
 from app.hooks.service import HookError, Post, Upload
@@ -26,12 +33,19 @@ MAX_FILE = 50 * MB
 MAX_TOTAL = 120 * MB
 # Text alone. JSON may spend 6 bytes on a letter (\u0456), and Discord clients add fields we ignore.
 MAX_TEXT = 2 * MB
+# At a time from one webhook. Each may keep MAX_TOTAL on the disk until it is complete.
+MAX_UPLOADS = 2
+TURN_TIMEOUT = 10  # seconds to wait until an earlier upload ends
+READ_TIMEOUT = 300  # enough for MAX_TOTAL at 4 Mbit/s
 FIELD_LIMITS = {"content": 100_000, "username": 80, "title": 120, "category": 60}
 
 NOT_FOUND = "Такої адреси немає."
 TOO_LARGE = f"Запит завеликий: разом до {MAX_TOTAL // MB} МБ, один файл до {MAX_FILE // MB} МБ."
 
 router = APIRouter()
+
+# In memory: the API is a single process.
+_turns: defaultdict[uuid.UUID, asyncio.Semaphore] = defaultdict(lambda: asyncio.Semaphore(MAX_UPLOADS))
 
 
 class HideToken(logging.Filter):
@@ -99,14 +113,18 @@ async def _parse_form(request: Request, stream: AsyncGenerator[bytes]) -> tuple[
             raise HTTPException(413, f"Файл «{file_name}» завеликий: можна до {MAX_FILE // MB} МБ.")
         if not value.size:
             raise HTTPException(422, f"Файл «{file_name}» порожній.")
-        uploads.append(Upload(file_name, kind, value.file))
+        uploads.append(Upload(file_name, kind, value.file, value.size))
     if "payload_json" in fields:
         fields |= _parse_json(fields.pop("payload_json"))
     return fields, uploads
 
 
+def _content_type(request: Request) -> str:
+    return request.headers.get("content-type", "").partition(";")[0].strip().lower()
+
+
 async def _read(request: Request) -> tuple[dict[str, Any], list[Upload]]:
-    content_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    content_type = _content_type(request)
     if content_type not in ("application/json", "multipart/form-data"):
         raise HTTPException(415, "Надішліть application/json або multipart/form-data.")
     # The form itself (names, boundaries, texts) does not count as files.
@@ -159,13 +177,61 @@ async def _admit(session: AsyncSession, webhook_id: str, token: str, *, lock: bo
     return webhook
 
 
+@asynccontextmanager
+async def _turn(webhook: Webhook) -> AsyncIterator[None]:
+    turns = _turns[webhook.id]
+    try:
+        async with asyncio.timeout(TURN_TIMEOUT):
+            await turns.acquire()
+    except TimeoutError:
+        raise HTTPException(
+            429,
+            f"На цю адресу вже надходять {MAX_UPLOADS} дописи, більше одночасно не можна. "
+            "Дочекайтеся, поки вони завершаться.",
+            headers={"Retry-After": str(TURN_TIMEOUT)},
+        ) from None
+    try:
+        yield
+    finally:
+        turns.release()
+
+
 @router.post("/api/webhooks/{webhook_id}/{token}", status_code=202)
 async def receive(webhook_id: str, token: str, request: Request) -> dict[str, Any]:
     sessions, media_dir = request.app.state.sessions, request.app.state.settings.media_dir
     # Before the body: strangers must not make the server read 120 MB.
     async with sessions() as session:
-        await _admit(session, webhook_id, token)
-    fields, uploads = await _read(request)
+        webhook = await _admit(session, webhook_id, token)
+    async with _turn(webhook):
+        try:
+            return await _take(webhook_id, token, request, sessions, media_dir)
+        except Exception as error:
+            # An answer about the limit itself must not make the wait longer.
+            if getattr(error, "status_code", None) != 429:
+                service.count_refusal(webhook)
+            raise
+
+
+async def _take(
+    webhook_id: str, token: str, request: Request, sessions: Sessions, media_dir: Path
+) -> dict[str, Any]:
+    if _content_type(request) == "multipart/form-data":
+        async with sessions() as session:
+            webhook = await _admit(session, webhook_id, token)
+            try:
+                await articles.require_space(session, media_dir, webhook=webhook)
+            except DraftError as error:
+                raise HTTPException(422, str(error)) from None
+    try:
+        async with asyncio.timeout(READ_TIMEOUT):
+            fields, uploads = await _read(request)
+    except TimeoutError:
+        raise HTTPException(
+            408,
+            f"Допис надходив довше за {READ_TIMEOUT // 60} хв, тому його не прийнято. "
+            "Надішліть менші файли або скористайтеся швидшим зв'язком.",
+            headers={"Connection": "close"},
+        ) from None
     try:
         post, ignored = _post(fields)
         if not post.content and not uploads:

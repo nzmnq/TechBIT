@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import select
 
 from app import cli
-from app.hooks.service import HookError, authenticate
+from app.hooks.service import HookError, authenticate, create_webhook, revoke
 from app.users.models import Role, User
 
 
@@ -59,12 +59,51 @@ async def test_webhooks(sessions, capsys):
     assert "ще немає" in capsys.readouterr().out
 
 
+async def test_access_is_taken_away_and_given_back(sessions, capsys):
+    async with sessions() as session:
+        person = User(telegram_id=20, name="Олена", role=Role.ADMIN)
+        session.add_all([person, User(telegram_id=30, name="Ігор", role=Role.PENDING)])
+        await session.flush()
+        own, _ = await create_webhook(session, "Її вебхук", person)
+        revoked, _ = await create_webhook(session, "Вимкнений", person)
+        other, _ = await create_webhook(session, "Чужий", None)
+        await revoke(session, revoked.id)
+        await session.commit()
+
+    async def role(telegram_id: int) -> Role:
+        async with sessions() as session:
+            return await session.scalar(select(User.role).where(User.telegram_id == telegram_id))
+
+    await call("block", "20")
+    output = capsys.readouterr().out
+    assert await role(20) is Role.BLOCKED
+    assert "Олена (Telegram 20) більше не має доступу" in output and "app.cli unblock 20" in output
+    assert "Її вебхук" in output
+    assert f"docker compose exec api python -m app.cli webhook revoke {own.id}\n" in output
+    assert str(revoked.id) not in output and str(other.id) not in output
+
+    await call("unblock", "20")
+    assert await role(20) is Role.AUTHOR
+    assert "знову автор" in capsys.readouterr().out
+    await call("block", "30")
+    assert "Вебхуки" not in capsys.readouterr().out
+
+    for argv, words in (
+        (("unblock", "20"), "не заблоковано, роль зараз: автор"),
+        (("block", "99"), "Такої людини"),
+        (("unblock", "99"), "Такої людини"),
+    ):
+        with pytest.raises(cli.CliError, match=words):
+            await call(*argv)
+
+
 @pytest.mark.parametrize(
     ("argv", "words"),
     [
         ([], "не вистачає: команда"),
         (["admin", "-100200"], "потрібен числовий id"),
         (["admin", "abc"], "потрібен числовий id"),
+        (["block", "abc"], "потрібен числовий id"),
         (["admin", "1", "--author", "nobody"], "немає варіанта 'nobody'"),
         (["webhook", "revoke", "1"], "потрібен id з команди"),
         (["webhook", "--help"], "створити вебхук"),
@@ -94,3 +133,5 @@ async def test_module_runs(sessions):
     assert await run("users") == (0, "Користувачів ще немає.\n")
     code, output = await run("webhook", "revoke", "00000000-0000-4000-8000-000000000000")
     assert (code, output) == (1, "Помилка: Такого вебхука немає або його вже вимкнено.\n")
+    code, output = await run("block", "99")
+    assert (code, output) == (1, "Помилка: Такої людини в списку немає. Усіх показує команда users.\n")

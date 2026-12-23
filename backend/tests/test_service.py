@@ -1,8 +1,11 @@
+import os
+
 import pytest
 
 from app.articles import service
 from app.articles.models import BlockKind, MediaState, Status
 from app.articles.service import DraftError
+from app.hooks.models import Webhook
 from app.users.models import Role, User
 
 
@@ -85,3 +88,78 @@ async def test_reopen_and_edit(sessions, people):
         assert await service.edit_text(session, 1, 5, "Стало") is draft
         assert draft.blocks[0].text == "Стало"
         assert await service.edit_text(session, 1, 6, "Чуже") is None
+
+
+async def test_admin_publishes_only_what_the_author_can_no_longer_change(sessions, people):
+    admin, author = people
+    async with sessions() as session:
+        draft = await service.create(session, author=await session.merge(author))
+        service.add_text(draft, "Заголовок")
+        with pytest.raises(DraftError, match="на перевірку"):
+            await service.approve(session, draft, admin)
+        assert draft.status is Status.COLLECTING
+        await service.submit(session, draft, admin)
+        await service.approve(session, draft, admin)
+        await service.mark_failed(session, draft, "Сайт не відповідає")
+        await service.approve(session, draft, admin)  # the text is still the same
+        await service.mark_published(session, draft)
+        await service.reopen(session, draft, admin)
+        with pytest.raises(DraftError, match="на перевірку"):
+            await service.approve(session, draft, admin)
+
+
+async def test_text_of_a_draft_is_limited(sessions, people, monkeypatch):
+    admin, _ = people
+    monkeypatch.setattr(service, "MAX_DRAFT_TEXT", 100)
+    async with sessions() as session:
+        draft = await service.create(session, author=await session.merge(admin))
+        service.add_text(draft, "а" * 60, telegram=(1, 1))
+        service.add_text(draft, "б" * 30, telegram=(1, 2))
+        for refused in (
+            lambda: service.add_text(draft, "в" * 11),
+            lambda: service.add_media(draft, BlockKind.PHOTO, caption="в" * 11),
+        ):
+            with pytest.raises(DraftError, match="до 100 символів, а вийшло б 101"):
+                refused()
+        service.add_text(draft, "в" * 10)
+        with pytest.raises(DraftError, match="вийшло б 101"):
+            await service.edit_text(session, 1, 2, "б" * 31)
+        assert [len(block.text) for block in draft.blocks] == [60, 30, 10]
+        # A draft from the time before the limit can be made shorter step by step.
+        monkeypatch.setattr(service, "MAX_DRAFT_TEXT", 50)
+        await service.edit_text(session, 1, 1, "а" * 55)
+        assert len(draft.blocks[0].text) == 55
+
+
+async def test_files_of_unpublished_drafts_are_limited(sessions, people, settings):
+    admin, author = people
+    gigabyte = 1024**3
+    async with sessions() as session:
+        admin, author = await session.merge(admin), await session.merge(author)
+        webhooks = [Webhook(name=name, token_hash="") for name in ("Перший", "Другий")]
+        session.add_all(webhooks)
+        owners = [{"author": author}, {"author": author}, {"webhook": webhooks[0]}, {"webhook": webhooks[0]}]
+        drafts = [await service.create(session, **owner) for owner in owners]
+        for draft in drafts:
+            folder = settings.media_dir / str(draft.id)
+            folder.mkdir()
+            (folder / "1.mp4").touch()
+            os.truncate(folder / "1.mp4", gigabyte // 2)  # takes no real space
+
+        async def fits(incoming: int, **owner) -> bool:
+            try:
+                await service.require_space(session, settings.media_dir, incoming=incoming, **owner)
+            except DraftError as error:
+                assert "до 1 ГБ" in str(error)
+                return False
+            return True
+
+        for owner in ({"author": author}, {"webhook": webhooks[0]}):
+            assert await fits(0, **owner)
+            assert not await fits(1, **owner)
+        assert await fits(gigabyte, author=admin)
+        assert await fits(gigabyte, webhook=webhooks[1])
+        drafts[0].status, drafts[2].status = Status.PUBLISHED, Status.DELETED
+        assert await fits(gigabyte // 2, author=author)
+        assert await fits(gigabyte // 2, webhook=webhooks[0])
+        assert not await fits(gigabyte // 2 + 1, author=author)

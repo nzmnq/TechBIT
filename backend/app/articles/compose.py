@@ -347,7 +347,7 @@ def _description(title: str, lead: str, pieces: list[Piece]) -> str:
     return shorten(text, MAX_DESCRIPTION)
 
 
-def compose(blocks: list[BlockView], *, title: str | None, byline: Byline) -> Article:
+def compose(blocks: list[BlockView], *, title: str | None, byline: Byline, category: str = "") -> Article:
     problems: list[str] = []
     warnings: list[str] = []
     media = [block for block in blocks if block.kind is not BlockKind.TEXT]
@@ -372,6 +372,7 @@ def compose(blocks: list[BlockView], *, title: str | None, byline: Byline) -> Ar
 
     own = {block.url for block in media}
     paragraphs: list[str] = []
+    parts: list[str | list[BlockView]] = []
     pieces: list[Piece] = []
     counts = {BlockKind.PHOTO: 0, BlockKind.VIDEO: 0}
     album = None
@@ -381,14 +382,17 @@ def compose(blocks: list[BlockView], *, title: str | None, byline: Byline) -> Ar
             if text := _clean(item, own):
                 pieces.append(Piece(item.kind, text))
                 paragraphs.append(text)
+                parts.append(text)
             continue
         counts[item.kind] += 1
         name = f"{'фото' if item.kind is BlockKind.PHOTO else 'відео'} {counts[item.kind]}"
         image = _image(item, f"{title}: {name}" if title else name.capitalize())
         if item.album and item.album == album:
             paragraphs[-1] += "\n" + image
+            parts[-1].append(item)
         else:
             paragraphs.append(image)
+            parts.append([item])
         album = item.album
 
     if not blocks:
@@ -399,7 +403,7 @@ def compose(blocks: list[BlockView], *, title: str | None, byline: Byline) -> Ar
         problems.append("Поки що є лише заголовок: додайте текст, фото або відео.")
 
     visible = [lead, *map(_plain, pieces), *(block.text for block in media)]
-    if found := forbidden("\n".join([title, *visible, byline.name])):
+    if found := forbidden("\n".join([title, *visible, byline.name, category])):
         fragments = ", ".join(f"«{fragment}»" for fragment in found[:MAX_FRAGMENTS])
         problems.append(f"Приберіть або замініть {fragments}: сайт не дозволяє таких слів.")
 
@@ -414,6 +418,7 @@ def compose(blocks: list[BlockView], *, title: str | None, byline: Byline) -> Ar
         photos=counts[BlockKind.PHOTO],
         videos=counts[BlockKind.VIDEO],
         media={block.url: MediaInfo(block.width, block.height, block.poster_url) for block in media},
+        parts=parts,
         problems=problems,
         warnings=warnings,
     )

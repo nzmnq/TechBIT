@@ -6,9 +6,12 @@ Sources are untrusted. Results carry no metadata: phones write the place and the
 import asyncio
 import json
 import logging
+import math
+import resource
 import shutil
-from collections.abc import Iterator
-from contextlib import contextmanager
+import sys
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
@@ -16,7 +19,8 @@ from pathlib import Path
 import pillow_heif
 from PIL import Image, ImageCms, ImageOps
 
-from app.articles.models import BlockKind
+# Not from the models: every photo starts this module again, and the database would double that time.
+from app.articles.types import BlockKind
 
 logger = logging.getLogger(__name__)
 
@@ -28,9 +32,21 @@ PHOTO_QUALITY = 82
 # Phones make photos of up to 108 megapixels.
 MAX_PHOTO_PIXELS = 120_000_000
 Image.MAX_IMAGE_PIXELS = MAX_PHOTO_PIXELS
+# These formats need more memory for a pixel. With such limits any photo takes less than 700 MB,
+# and photos of 48 and 50 megapixels from phones still fit.
+MAX_WEBP_PIXELS = 36_000_000
+MAX_HEIF_PIXELS = 52_000_000
+MAX_DEEP_HEIF_PIXELS = 32_000_000
+MAX_JPEG_SAMPLES = 280_000_000
+STRIP_PIXELS = 4_000_000
+PHOTO_TIMEOUT = 60  # the slowest ordinary photo takes 3 seconds on a fast computer
 
 VIDEO_SIDE = 1280
 VIDEO_TIMEOUT = 600
+MAX_SOURCE_SIDE = 4096  # 4K, also from cameras that film 4096x2160
+MAX_FRAMES = 36_000  # 10 minutes at 60 frames per second
+MAX_PACKETS = 360_000  # pieces of sound are shorter than frames
+MAX_ALL_PIXELS = 100_000_000_000  # of all frames together: 200 seconds of 4K at 60 frames per second
 # Cloudflare Pages refuses files over 25 MiB.
 MAX_VIDEO_BYTES = 24 * 1024 * 1024
 MAX_VIDEO_RATE = 5_000_000
@@ -46,12 +62,17 @@ UNTRUSTED_INPUT = (
     "-protocol_whitelist", "file",
     "-format_whitelist", "mov,matroska,avi,mpegts,gif",  # mov is also mp4 and 3gp, matroska is also webm
     "-max_pixels", "40000000",
+    "-max_alloc", "300000000",
 )  # fmt: skip
+# A small file can also ask for a lot of memory in many pieces. Ordinary files need less than this:
+# ffprobe about 100 MB, a photo 700 MB, and ffmpeg 2.2 GB for frames of 4096x3072 with 10 bits for a colour.
+MAX_MEMORY = {"ffprobe": 500_000_000, sys.executable: 1_000_000_000, "ffmpeg": 3_000_000_000}
 HDR_TRANSFERS = ("smpte2084", "arib-std-b67")
 
 BROKEN_PHOTO = "Не вдалося відкрити фото: файл пошкоджений або має непідтримуваний формат."
-HUGE_PHOTO = (
-    f"Фото завелике: можна до {MAX_PHOTO_PIXELS // 1_000_000} мегапікселів. Зменште його і надішліть ще раз."
+SLOW_PHOTO = (
+    "Фото оброблялося понад хвилину, і обробку зупинено. "
+    "Зменште його або збережіть як звичайний JPEG і надішліть ще раз."
 )
 BROKEN_VIDEO = "Не вдалося обробити відео: файл пошкоджений або має непідтримуваний формат."
 NO_VIDEO = "У цьому файлі немає відео."
@@ -63,6 +84,11 @@ SLOW_VIDEO = (
     f"Відео оброблялося понад {VIDEO_TIMEOUT // 60} хв, і обробку зупинено. "
     "Надішліть коротше відео або відео меншого розміру."
 )
+LARGE_VIDEO = (
+    f"Кадр відео завеликий: довша сторона може мати до {MAX_SOURCE_SIDE} пікселів, це 4K. "
+    "Збережіть відео в меншій якості й надішліть ще раз."
+)
+HEAVY_VIDEO = "У цьому відео забагато кадрів. Обріжте його або збережіть у меншій якості й надішліть ще раз."
 
 # GIF files count as video whether they move or not: the type alone does not tell.
 MIME_TYPES = {
@@ -90,6 +116,10 @@ class MediaError(Exception):
     """A refusal with a text that can be shown to the person."""
 
 
+class SlowMedia(MediaError):
+    """The time ran out. Other files of this kind in the same draft are likely to end the same way."""
+
+
 @dataclass(frozen=True, slots=True)
 class Converted:
     """Paths are relative to the media folder."""
@@ -115,14 +145,18 @@ async def convert(kind: BlockKind, source: Path, media_dir: Path, stem: str) -> 
     await asyncio.to_thread(target.parent.mkdir, parents=True, exist_ok=True)
     if kind is BlockKind.PHOTO:
         photo = target.with_name(f"{target.name}.webp")
-        width, height = await asyncio.to_thread(_convert_photo, source, photo)
+        try:
+            async with asyncio.timeout(PHOTO_TIMEOUT):
+                width, height = await _convert_photo_apart(source, photo)
+        except TimeoutError:
+            raise SlowMedia(SLOW_PHOTO) from None
         return Converted(f"{stem}.webp", None, width, height)
     video, poster = target.with_name(f"{target.name}.mp4"), target.with_name(f"{target.name}-poster.webp")
     try:
         async with asyncio.timeout(VIDEO_TIMEOUT):
             width, height = await _convert_video(source, video, poster)
     except TimeoutError:
-        raise MediaError(SLOW_VIDEO) from None
+        raise SlowMedia(SLOW_VIDEO) from None
     return Converted(f"{stem}.mp4", f"{stem}-poster.webp", width, height)
 
 
@@ -131,6 +165,23 @@ def remove_files(media_dir: Path, draft_id: int) -> None:
         shutil.rmtree(media_dir / str(draft_id))
     except FileNotFoundError:
         pass
+
+
+def remove_file(media_dir: Path, *paths: str | None) -> None:
+    for path in paths:
+        if path:
+            (media_dir / path).unlink(missing_ok=True)
+
+
+def stored_bytes(media_dir: Path, draft_ids: Iterable[int]) -> int:
+    total = 0
+    for draft_id in draft_ids:
+        for path in (media_dir / str(draft_id)).glob("*"):
+            try:
+                total += path.stat().st_size
+            except FileNotFoundError:  # a temporary file that is already gone
+                pass
+    return total
 
 
 @contextmanager
@@ -144,7 +195,52 @@ def replacing(target: Path) -> Iterator[Path]:
         temporary.unlink(missing_ok=True)
 
 
+async def _start(*command: str, stderr: int | None) -> asyncio.subprocess.Process:
+    process = await asyncio.create_subprocess_exec(
+        *command, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=stderr
+    )
+    with suppress(ProcessLookupError):  # it has already finished
+        limit = MAX_MEMORY[command[0]]
+        resource.prlimit(process.pid, resource.RLIMIT_DATA, (limit, limit))
+    return process
+
+
+async def _stop(process: asyncio.subprocess.Process) -> None:
+    if process.returncode is None:  # timeout, cancellation or nothing more to read
+        process.kill()
+        await process.wait()
+
+
 # Photos
+
+
+async def _convert_photo_apart(source: Path, target: Path) -> tuple[int, int]:
+    """In another process: unlike a thread, it can be stopped, and it may run out of memory alone."""
+    with replacing(target) as temporary:
+        # What it logs goes straight to the log of the bot.
+        process = await _start(sys.executable, "-m", __name__, str(source), str(temporary), stderr=None)
+        try:
+            output, _ = await process.communicate()
+        finally:
+            await _stop(process)
+        if process.returncode:
+            logger.warning("Photo %s was not converted, exit code %s", source, process.returncode)
+            raise MediaError(BROKEN_PHOTO)
+        answer = json.loads(output)
+        if "refusal" in answer:
+            raise MediaError(answer["refusal"])
+    return answer["width"], answer["height"]
+
+
+def _photo_process() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    source, target = map(Path, sys.argv[1:])
+    try:
+        width, height = _convert_photo(source, target)
+        answer = {"width": width, "height": height}
+    except MediaError as refusal:
+        answer = {"refusal": str(refusal)}
+    print(json.dumps(answer))
 
 
 def _convert_photo(source: Path, target: Path) -> tuple[int, int]:
@@ -156,8 +252,7 @@ def _convert_photo(source: Path, target: Path) -> tuple[int, int]:
         logger.info("Photo %s was refused: %r", source, error)
         raise MediaError(BROKEN_PHOTO) from error
     image.info.clear()
-    with replacing(target) as temporary:
-        image.save(temporary, "WEBP", quality=PHOTO_QUALITY)
+    image.save(target, "WEBP", quality=PHOTO_QUALITY)
     return image.size
 
 
@@ -165,18 +260,68 @@ def _read_photo(source: Path) -> Image.Image:
     try:
         image = Image.open(source, formats=PHOTO_FORMATS)
     except Image.DecompressionBombError:
-        raise MediaError(HUGE_PHOTO) from None
+        raise _huge_photo(MAX_PHOTO_PIXELS) from None
     with image:
         # Pillow only warns until the limit is exceeded twice. Nothing is decoded yet.
-        if image.width * image.height > MAX_PHOTO_PIXELS:
-            raise MediaError(HUGE_PHOTO)
-        if image.mode.startswith("I;16"):
-            # A plain conversion cuts everything above 255 to white.
-            image = image.point(lambda value: value / 256).convert("L")
-        elif image.mode in ("P", "PA", "LA", "1", "I", "F") or "transparency" in image.info:
-            image = image.convert("RGBA" if image.has_transparency_data else "RGB")
+        limit = _pixel_limit(image)
+        if image.width * image.height > limit:
+            raise _huge_photo(limit)
+        # The other modes are resized well as they are, and JPEG is even decoded at a smaller size.
+        if image.mode not in ("L", "RGB", "CMYK") or "transparency" in image.info:
+            image = _reduced(image)
         image.thumbnail((PHOTO_SIDE, PHOTO_SIDE), Image.Resampling.LANCZOS)
         return _to_srgb(ImageOps.exif_transpose(image))
+
+
+def _huge_photo(limit: int) -> MediaError:
+    return MediaError(
+        f"Фото завелике: у такому форматі можна до {limit // 1_000_000} мегапікселів. "
+        "Зменште його і надішліть ще раз."
+    )
+
+
+def _pixel_limit(image: Image.Image) -> int:
+    match image.format:
+        case "WEBP":
+            return MAX_WEBP_PIXELS
+        case "HEIF":
+            # More than 8 bits for a colour, and colours of the full size: twice as much memory.
+            deep = image.info.get("bit_depth", 8) > 8 and image.info.get("chroma", 420) != 420
+            return MAX_DEEP_HEIF_PIXELS if deep else MAX_HEIF_PIXELS
+        case "JPEG" | "MPO":
+            # A file of several passes is unpacked into memory whole, with every sample of every colour.
+            _, rows, columns, _ = zip(*image.layer, strict=True)
+            samples = sum(map(math.prod, zip(rows, columns, strict=True))) / (max(rows) * max(columns))
+            return min(MAX_PHOTO_PIXELS, int(MAX_JPEG_SAMPLES / samples))
+    return MAX_PHOTO_PIXELS
+
+
+def _reduced(image: Image.Image) -> Image.Image:
+    """The photo in a mode that is resized well, already several times smaller if it is large.
+
+    Works in strips: a second full copy of a large photo may not fit into memory.
+    """
+    # The same first step as in Image.thumbnail: at least twice the final size is left.
+    factor = max(image.size) // (2 * PHOTO_SIDE)
+    if factor < 2:
+        return image if image.mode == "RGBA" else _simple(image)
+    rows = factor * max(1, STRIP_PIXELS // (image.width * factor))
+    result = None
+    for top in range(0, image.height, rows):
+        bottom = min(top + rows, image.height)
+        strip = _simple(image.crop((0, top, image.width, bottom))).reduce(factor)
+        if result is None:
+            result = Image.new(strip.mode, (strip.width, math.ceil(image.height / factor)))
+            result.info = strip.info
+        result.paste(strip, (0, top // factor))
+    return result
+
+
+def _simple(image: Image.Image) -> Image.Image:
+    if image.mode.startswith("I;16"):
+        # A plain conversion cuts everything above 255 to white.
+        return image.point(lambda value: value / 256).convert("L")
+    return image.convert("RGBA" if image.has_transparency_data else "RGB")
 
 
 def _to_srgb(image: Image.Image) -> Image.Image:
@@ -204,13 +349,19 @@ class _Video:
     hdr_transfer: str | None
     # Browsers play it as is, so the streams can be copied.
     ready: bool
+    # Pixels of one frame in the file.
+    frame: int = 0
 
 
 async def _convert_video(source: Path, target: Path, poster: Path) -> tuple[int, int]:
     video = await _probe(source)
+    copy = video.ready and not await _hides_frames(source, video)
+    how = _copy(video) if copy else _encode(video)
+    # Only decoding takes long: a quiet hour of a lecture may be copied.
+    max_frames = MAX_PACKETS if copy else min(MAX_FRAMES, MAX_ALL_PIXELS // video.frame)
+    await _check_amount(source, video, max_frames)
     with replacing(target) as temporary, replacing(poster) as temporary_poster:
-        copy = video.ready and not await _hides_frames(source, video)
-        await _ffmpeg(source, video, _copy(video) if copy else _encode(video), temporary)
+        await _ffmpeg(source, video, how, temporary)
         if _size(temporary) > MAX_VIDEO_BYTES:
             raise MediaError(LONG_VIDEO)
         result = await _probe(temporary)
@@ -223,18 +374,11 @@ def _size(path: Path) -> int:
 
 
 async def _run(*command: str) -> bytes:
-    process = await asyncio.create_subprocess_exec(
-        *command,
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
+    process = await _start(*command, stderr=asyncio.subprocess.PIPE)
     try:
         output, errors = await process.communicate()
     finally:
-        if process.returncode is None:  # timeout or cancellation
-            process.kill()
-            await process.wait()
+        await _stop(process)
     if process.returncode:
         logger.warning("%s failed: %s", command[0], errors.decode(errors="replace")[-2000:].strip())
         raise MediaError(BROKEN_VIDEO)
@@ -262,6 +406,9 @@ async def _probe(path: Path) -> _Video:
         raise MediaError(BROKEN_VIDEO)
 
     width, height = stream["width"], stream["height"]
+    if max(width, height) > MAX_SOURCE_SIDE:
+        raise MediaError(LARGE_VIDEO)
+    frame = width * height
     pixel_width, _, pixel_height = stream.get("sample_aspect_ratio", "1:1").partition(":")
     square = pixel_width == pixel_height or "0" in (pixel_width, pixel_height)
     if not square:
@@ -293,7 +440,33 @@ async def _probe(path: Path) -> _Video:
         duration=float(container.get("duration", 0)) or None,
         hdr_transfer=transfer if transfer in HDR_TRANSFERS else None,
         ready=ready,
+        frame=frame,
     )
+
+
+async def _check_amount(path: Path, video: _Video, max_frames: int) -> None:
+    """Refuses a video with more frames than a real one can have. Nothing is decoded.
+
+    The number of frames in the header is only what the file claims, so they are counted.
+    """
+    left = 2 * _size(path)  # the same bytes may be listed as many frames
+    process = await _start(
+        "ffprobe", "-v", "error", *UNTRUSTED_INPUT,
+        "-show_entries", "packet=stream_index,size", "-of", "csv=p=0", f"file:{path}",
+        stderr=asyncio.subprocess.DEVNULL,
+    )  # fmt: skip
+    frames = packets = 0
+    try:
+        async for line in process.stdout:
+            stream, size, *_ = line.split(b",")
+            left -= int(size)
+            packets += 1
+            frames += int(stream) == video.stream
+            if frames > max_frames or packets > MAX_PACKETS or left < 0:
+                raise MediaError(HEAVY_VIDEO)
+        await process.wait()
+    finally:
+        await _stop(process)
 
 
 async def _hides_frames(path: Path, video: _Video) -> bool:
@@ -316,15 +489,22 @@ async def _ffmpeg(source: Path, video: _Video, how: list[str], target: Path) -> 
     if video.audio is not None:
         streams += ["-map", f"0:{video.audio}"]
     await _run(
-        "ffmpeg", "-v", "error", "-nostdin", "-y", *UNTRUSTED_INPUT, "-i", f"file:{source}",
+        "ffmpeg", "-v", "error", "-nostdin", "-y",
+        # The size of a frame may change in the middle of the file.
+        *UNTRUSTED_INPUT, "-max_pixels", str(MAX_SOURCE_SIDE**2), "-i", f"file:{source}",
         *streams, *how, "-map_metadata", "-1", "-map_chapters", "-1", "-fflags", "+bitexact",
         "-movflags", "+faststart", "-f", "mp4", f"file:{target}",
     )  # fmt: skip
 
 
+def _size_limit() -> list[str]:
+    # Stops a file whose real duration is not the declared one.
+    return ["-fs", str(MAX_VIDEO_BYTES + 1)]
+
+
 def _copy(video: _Video) -> list[str]:
     # Type 6 is supplemental information inside the picture stream; some cameras put coordinates there.
-    return ["-c", "copy", "-bsf:v", "filter_units=remove_types=6"]
+    return ["-c", "copy", "-bsf:v", "filter_units=remove_types=6", *_size_limit()]
 
 
 def _encode(video: _Video) -> list[str]:
@@ -351,8 +531,7 @@ def _encode(video: _Video) -> list[str]:
         "-vf", ",".join(filters),
         "-c:v", "libx264", "-preset", "fast", "-crf", "26", "-maxrate", str(rate), "-bufsize", str(rate),
         "-c:a", "aac", "-b:a", str(AUDIO_RATE), "-ac", "2", "-ar", "48000",
-        # Stops a file whose real duration is not the declared one.
-        "-fs", str(MAX_VIDEO_BYTES + 1),
+        *_size_limit(),
     ]  # fmt: skip
 
 
@@ -368,3 +547,7 @@ async def _save_poster(video_path: Path, video: _Video, target: Path) -> None:
         if _size(target):
             return
     raise MediaError(BROKEN_VIDEO)
+
+
+if __name__ == "__main__":
+    _photo_process()

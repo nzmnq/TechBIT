@@ -37,6 +37,10 @@ PHRASES = {
 }
 
 
+class CliError(Exception):
+    """A refusal with a text that can be shown to the person."""
+
+
 def _telegram_id(value: str) -> int:
     # Negative numbers are groups and channels.
     if not value.isdecimal() or not 0 < int(value) < 2**52:
@@ -65,6 +69,34 @@ async def admin(session: AsyncSession, args: argparse.Namespace) -> None:
     user.site_author = args.author or user.site_author
     signature = f"підпис на сайті: {user.site_author}" if user.site_author else "підпис на сайті: команда"
     print(f"{user.name} (Telegram {user.telegram_id}) тепер адміністратор, {signature}.")
+
+
+async def _known(session: AsyncSession, telegram_id: int) -> User:
+    user = await session.scalar(select(User).where(User.telegram_id == telegram_id).with_for_update())
+    if user is None:
+        raise CliError("Такої людини в списку немає. Усіх показує команда users.")
+    return user
+
+
+async def block(session: AsyncSession, args: argparse.Namespace) -> None:
+    user = await _known(session, args.telegram_id)
+    user.role = Role.BLOCKED
+    print(f"{user.name} (Telegram {user.telegram_id}) більше не має доступу до бота.")
+    print(f"Повернути доступ: docker compose exec bot python -m app.cli unblock {user.telegram_id}")
+    webhooks = await hooks.list_created_by(session, user)
+    if webhooks:
+        print("\nВебхуки, які створила ця людина, ще працюють. Щоб вимкнути їх, виконайте:")
+    for webhook in webhooks:
+        # The name on its own line: only the command is meant to be copied.
+        print(f"\n«{webhook.name}»\ndocker compose exec api python -m app.cli webhook revoke {webhook.id}")
+
+
+async def unblock(session: AsyncSession, args: argparse.Namespace) -> None:
+    user = await _known(session, args.telegram_id)
+    if user.role is not Role.BLOCKED:
+        raise CliError(f"{user.name} не заблоковано, роль зараз: {ROLES[user.role]}.")
+    user.role = Role.AUTHOR
+    print(f"{user.name} (Telegram {user.telegram_id}) знову автор і може пропонувати статті.")
 
 
 async def users(session: AsyncSession, args: argparse.Namespace) -> None:
@@ -119,6 +151,14 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
     command.add_argument("--name", metavar="ІМ'Я", help="ім'я людини")
     command.set_defaults(run=admin)
 
+    command = commands.add_parser("block", help="забрати доступ до бота")
+    command.add_argument("telegram_id", type=_telegram_id, help="id людини в Telegram, його показує users")
+    command.set_defaults(run=block)
+
+    command = commands.add_parser("unblock", help="повернути доступ, людина знову стане автором")
+    command.add_argument("telegram_id", type=_telegram_id, help="id людини в Telegram, його показує users")
+    command.set_defaults(run=unblock)
+
     command = commands.add_parser("users", help="показати всіх користувачів")
     command.set_defaults(run=users)
 
@@ -148,5 +188,5 @@ async def run(args: argparse.Namespace) -> None:
 if __name__ == "__main__":
     try:
         asyncio.run(run(parse()))
-    except hooks.HookError as error:
+    except (CliError, hooks.HookError) as error:
         sys.exit(f"Помилка: {error}")
