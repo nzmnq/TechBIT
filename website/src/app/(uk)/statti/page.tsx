@@ -58,7 +58,7 @@ export default function ArticlesIndexPage() {
                   {article.title}
                 </Link>
               </h2>
-              <p className="mt-2.5 text-sm leading-relaxed text-ink-secondary">{article.lead}</p>
+              <p className="mt-2.5 text-sm leading-relaxed text-ink-secondary">{article.lead || article.description}</p>
             </div>
 
             <div className="mt-5 border-t border-ink/8 pt-2">

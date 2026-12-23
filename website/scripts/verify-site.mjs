@@ -5,6 +5,17 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const OUT_DIR = path.resolve(__dirname, '..', 'out');
+const ARTICLES_DIR = path.resolve(__dirname, '..', 'src', 'content', 'articles');
+
+// The same file name rule as in src/lib/articles.ts. The Set joins `x.md` and `x.mdx`.
+const ARTICLE_ROUTES = [
+  ...new Set(
+    fs
+      .readdirSync(ARTICLES_DIR)
+      .filter((file) => /^[\w-]+\.mdx?$/.test(file))
+      .map((file) => `/statti/${path.parse(file).name}/`)
+  ),
+];
 
 const EXPECTED_ROUTES = [
   { route: '/', lang: 'uk', expectHreflang: true },
@@ -14,14 +25,7 @@ const EXPECTED_ROUTES = [
   { route: '/pro-nas/', lang: 'uk', expectHreflang: true },
   { route: '/kontakty/', lang: 'uk', expectHreflang: true },
   { route: '/statti/', lang: 'uk', expectHreflang: false },
-  { route: '/statti/skilky-koshtuie-odne-zaklynene-koleso/', lang: 'uk', expectHreflang: false },
-  { route: '/statti/chomu-horiat-kolesa-i-halma-u-vantazhivok/', lang: 'uk', expectHreflang: false },
-  { route: '/statti/iak-vchasno-pomityty-perehriv-stupytci/', lang: 'uk', expectHreflang: false },
-  { route: '/statti/kontrol-koles-prychipa-koli-tiagachi-zminiuiutsia/', lang: 'uk', expectHreflang: false },
-  { route: '/statti/tpms-chy-kontrol-temperatury-halm/', lang: 'uk', expectHreflang: false },
-  { route: '/statti/pidklynyv-suport-na-furi-symptomy-i-dii-vodiia/', lang: 'uk', expectHreflang: false },
-  { route: '/statti/perehriv-halm-na-spuskakh-iak-vidriznyty-normu-vid-avarii/', lang: 'uk', expectHreflang: false },
-  { route: '/statti/kontrol-koles-dlia-refryzheratoriv-ta-mizhnarodnykh-reisiv/', lang: 'uk', expectHreflang: false },
+  ...ARTICLE_ROUTES.map((route) => ({ route, lang: 'uk', expectHreflang: false })),
   { route: '/polityka-konfidentsiinosti/', lang: 'uk', expectHreflang: false },
   { route: '/en/', lang: 'en', expectHreflang: true },
   { route: '/en/how-it-works/', lang: 'en', expectHreflang: true },
@@ -114,7 +118,7 @@ for (const f of outFiles) {
   if (size > 25 * 1024 * 1024) fail(`File over 25 MiB: ${f.name}`);
 }
 
-// 2. Verify all 18 HTML routes
+// 2. Verify all HTML routes
 for (const { route, lang, expectHreflang } of EXPECTED_ROUTES) {
   const relFile = route === '/' ? 'index.html' : path.join(route.slice(1), 'index.html');
   const full = path.join(OUT_DIR, relFile);
@@ -187,6 +191,14 @@ for (const { route, lang, expectHreflang } of EXPECTED_ROUTES) {
       } catch (e) {
         fail(`${route}: invalid JSON-LD block (${e.message})`);
       }
+    }
+  }
+
+  // Check that every photo, video and poster of an article was published with it
+  for (const address of new Set(html.match(/\/media\/articles\/[^"'\\\s<>&)]+/g))) {
+    const file = path.join(OUT_DIR, address);
+    if (!fs.existsSync(file) || fs.statSync(file).size === 0) {
+      fail(`${route}: missing or empty media file: ${address}`);
     }
   }
 
