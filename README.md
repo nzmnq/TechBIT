@@ -62,12 +62,12 @@ Most documents inside the folders are in Ukrainian.
 
 | Folder | What it is | Status | Branch |
 |---|---|---|---|
-| [`hardware/v2/`](hardware/v2/README.md) | Current boards (`main_module_v2`, `cab_screen_v2`), enclosures, generators, docs, BOM | Rev A, not built yet | `scheme` |
-| [`hardware/v1.1/`](hardware/v1.1/README.md) | Home-etched axle board for two wheels, with a printed enclosure | Designed, not built | `scheme` |
-| [`hardware/archive/v1/`](hardware/archive/v1/README.md) | First MVP boards, road-tested on a Hyundai Santa Fe | Archived | `scheme` |
-| [`firmware/`](firmware/README.md) | PlatformIO firmware, one environment per device | Builds; v2 not tested on hardware | `esp-code` |
+| [`hardware/v2/`](hardware/v2/README.md) | Current boards (`main_module_v2`, `cab_screen_v2`), enclosures, generators, docs, BOM | Rev A, not built yet | `main-scheme` |
+| [`hardware/v1.1/`](hardware/v1.1/README.md) | Home-etched axle board for two wheels, with a printed enclosure | Designed, not built | `main-scheme` |
+| [`hardware/archive/v1/`](hardware/archive/v1/README.md) | First MVP boards, road-tested on a Hyundai Santa Fe | Archived | `main-scheme` |
+| [`firmware/`](firmware/README.md) | PlatformIO firmware, one environment per device | Builds; v2 not tested on hardware | `main-esp-code` |
 | [`workbench/`](workbench/README.md) | Engineering bench: live charts, event log, dataset recording, ML training | Working | `test-web-interface` |
-| [`website/`](website/README.md) | Product website, Next.js static export | Live at [wheelguard.pp.ua](https://wheelguard.pp.ua/) | `web-development` |
+| [`website/`](website/README.md) | Product website, Next.js static export | Live at [wheelguard.pp.ua](https://wheelguard.pp.ua/) | `main-web-development` |
 | [`backend/`](backend/README.md) | PostgreSQL, webhooks and a Telegram bot that publishes website articles | Runs locally in Docker | `feat/backend` |
 | [`tools/`](tools/README.md) | Simulator, drive logger, replay of recorded drives, telemetry server | Working | – |
 | [`admin/`](admin/README.md) | Static mockup of the bench panel with made-up data; its design is now in `workbench/` | Demo | – |

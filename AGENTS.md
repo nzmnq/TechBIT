@@ -8,11 +8,13 @@ Every branch contains the full layout of `main`. Each branch changes only its ow
 
 | Branch | Folder it may change |
 |---|---|
-| `scheme` | `hardware/` |
-| `esp-code` | `firmware/` |
+| `main-scheme` | `hardware/` |
+| `main-esp-code` | `firmware/` |
 | `test-web-interface` | `workbench/` |
-| `web-development` | `website/` |
+| `main-web-development` | `website/` |
 | `feat/backend` | `backend/` |
+
+Until 22 December 2026 the `main-…` branches were called `scheme`, `esp-code` and `web-development`. Do not push to the old names: that would create the deleted branches again.
 
 For shared files (`README.md`, `AGENTS.md`, `.gitignore`, `.plans/`, `admin/`, `tools/`), create a short branch from `main`, such as `docs/update-readme`, and delete it after the merge.
 
