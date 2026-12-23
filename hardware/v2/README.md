@@ -42,20 +42,29 @@
 
 | Документ | Опис |
 |---|---|
-| [`comm-node-v2-spec.md`](docs/comm-node-v2-spec.md) | Специфікація зв'язкового вузла та нового основного модуля на 4 колеса (п. 19) |
+| [`comm-node-v2-spec.md`](docs/comm-node-v2-spec.md) | Специфікація зв'язкового вузла та нового основного модуля на 4 колеса. **Чинний п. 19** |
+| [`cab-plug-device-spec.md`](.plans/cab-plug-device-spec.md) | Специфікація приладу в кабіні. **Чинний п. 16** |
 | [`v2-bom.xlsx`](docs/v2-bom.xlsx) | Таблиця закупівлі (BOM) на комплект: 2 × `main_module_v2` + 1 × `cab_screen_v2`, ціни й магазини (Radiomag, Prom, AliExpress, JLCPCB), без друку корпусів. Створює `scripts/make_kit_bom.py` з переліків схем і `scripts/kit_bom_prices.json` |
-| [`v2-architecture.md`](docs/v2-architecture.md) | Загальна архітектура системи `v2`, типові схемні блоки, розподіл живлення та GPIO |
-| [`axle-node-v2-spec.md`](docs/axle-node-v2-spec.md) | Специфікація осьового вузла `v2` (`rev B`) |
-| [`cab-unit-v2-spec.md`](docs/cab-unit-v2-spec.md) | Блок у кабіні (`LTE/GNSS`, дисплейна голова) |
+| [`v2-carts-and-procurement.md`](docs/v2-carts-and-procurement.md) | Кошики й закупівля комплекту, знімок на 20.12.2026 |
+| [`main-module-enclosure-spec.md`](.plans/main-module-enclosure-spec.md), [`cab-screen-enclosure-spec.md`](.plans/cab-screen-enclosure-spec.md) | Вимоги до корпусів. Самі моделі — у [`cad/main_module_enclosure/`](cad/main_module_enclosure/README.md) і [`cad/cab_screen_enclosure/`](cad/cab_screen_enclosure/README.md) |
+
+Попередня архітектура `2 + 2`, лишаємо як історію рішень:
+
+| Документ | Опис |
+|---|---|
+| [`v2-architecture.md`](docs/v2-architecture.md) | Загальна схема системи, типові блоки, живлення та GPIO |
+| [`axle-node-v2-spec.md`](docs/axle-node-v2-spec.md) | Осьовий вузол (`rev B`) |
+| [`cab-unit-v2-spec.md`](docs/cab-unit-v2-spec.md) | Схований блок у кабіні й дисплейна голова |
 | [`trailer-bridge-v2-spec.md`](docs/trailer-bridge-v2-spec.md) | Міст причепа (`ESP-NOW` ↔ `CAN`) |
-| [`v2-hardware-log-and-bom.md`](docs/v2-hardware-log-and-bom.md) | Журнал інженерних рішень `v2` |
+| [`cab-display-first-sample.md`](docs/cab-display-first-sample.md) | Прилад у кабіні з готових плат Waveshare, відхилено через ціну |
+| [`v2-hardware-log-and-bom.md`](docs/v2-hardware-log-and-bom.md) | Журнал рішень і собівартість на 9 грудня |
 
 ---
 
-## Структура репозиторію
+## Структура теки
 
 ```text
-.
+hardware/v2/
 ├── kicad/
 │   ├── main_module_v2/         # Основний модуль на 4 колеса (rev A, актуальний)
 │   │   ├── *.kicad_{pro,sch,pcb}
@@ -65,7 +74,9 @@
 │   ├── cab_screen_v2/          # Кабінний прилад: екран 3,5", ручка, LTE, GNSS, 5 В USB-C
 │   └── archive/                # Попередня архітектура 2 + 2: axle_node_v2 rev B, comm_node_v2 rev B
 ├── scripts/                    # Генератори схем, плат, 3D STEP, iBOM, BOM та виробничих пакетів
+├── cad/                        # Корпуси: моделі FreeCAD, STEP, STL, перевірка зазорів
 ├── docs/                       # Специфікації, архітектура та таблиці BOM
+├── .plans/                     # Чинні специфікації приладу в кабіні й корпусів
 └── README.md
 ```
 

@@ -12,22 +12,36 @@
 
 ## Команди
 
-```bash
-npm ci
-npm run typecheck
-npm run build
-npm run verify
-npm run preview
-```
+| Команда | Що робить |
+|---|---|
+| `npm ci` | Ставить залежності |
+| `npm run dev` | Сайт під час розробки, `http://localhost:3000/` |
+| `npm run typecheck` | Перевіряє типи |
+| `npm run build` | Збирає готовий сайт у `out/` |
+| `npm run verify` | Перевіряє зібраний сайт: сторінки, розмітку, статті, ліміти Cloudflare |
+| `npm run preview` | Показує зібраний сайт, `http://127.0.0.1:4173/` |
+| `node scripts/render-og.mjs` | Перемальовує картинки для соцмереж у `public/og/`, потрібен Chrome |
 
-Після запуску `npm run preview` сайт доступний на `http://127.0.0.1:4173/`.
+Перед пулреквестом: `npm run typecheck && npm run build && npm run verify`.
+
+## Де що лежить
+
+| Шлях | Що там |
+|---|---|
+| `src/app/(uk)/`, `src/app/en/` | Сторінки українською та англійською |
+| `src/lib/site-config.ts` | Назва, контакти, команда, адреса сайту |
+| `src/lib/seo.ts`, `src/app/sitemap.ts`, `src/app/robots.ts` | SEO, карта сайту, правила для ботів |
+| `src/content/articles/` | Статті |
+| `public/llms.txt` | Опис сайту для ШІ-пошуку. Нову статтю додавайте сюди вручну |
+| [`PRODUCT.md`](PRODUCT.md) | Що можна й чого не можна писати на сайті. Прочитайте перед зміною текстів |
+| [`DESIGN.md`](DESIGN.md) | Кольори, шрифти, компоненти |
 
 ## Налаштування домену
 
-Перед релізом на бойовому домені встановіть змінну середовища:
+Сайт працює на <https://wheelguard.pp.ua/>. Цю адресу вписано в `src/lib/site-config.ts`, тож для неї нічого налаштовувати не треба. Для іншого домену задайте змінну середовища перед збіркою:
 
 ```bash
-NEXT_PUBLIC_SITE_URL=https://wheelguard.pp.ua
+NEXT_PUBLIC_SITE_URL=https://example.com npm run build
 ```
 
 ## Cloudflare (безкоштовний план)
@@ -36,6 +50,7 @@ NEXT_PUBLIC_SITE_URL=https://wheelguard.pp.ua
 
 - Команда збірки: `npm run build`.
 - Кешування й заголовки: `public/_headers`. Якщо замінюєте рендер у `public/media/`, старий може лишатися в кеші відвідувачів до доби, а далі ще раз показатися під час оновлення.
+- Там само стоїть Content-Security-Policy: браузер вантажить лише файли самого сайту. Зовнішню службу (аналітику, карту, відеоплеєр) треба дописати в цей рядок, інакше вона не запрацює.
 - `npm run verify` перевіряє ліміти плану: до 20 000 файлів, до 25 МіБ кожен.
 
 ## Статті
