@@ -1,4 +1,9 @@
 .env
+.env.*
+!.env.example
 .venv
 backups
+**/*.dump
+**/*.sql
+**/*.sql.gz
 **/__pycache__

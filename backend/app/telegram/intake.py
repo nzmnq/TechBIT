@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.articles import media, service
 from app.articles.models import Block, BlockKind, Draft, MediaState, Status
 from app.articles.service import DraftError
+from app.config import Settings
 from app.db import Sessions
 from app.telegram.cards import Action, offers
 from app.telegram.markdown import to_markdown
@@ -37,6 +38,7 @@ class Media:
     kind: BlockKind
     file_id: str
     file_name: str | None
+    size: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +78,7 @@ def _media_of(message: Message) -> Media | None:
         return None
     if (file.file_size or 0) > MAX_FILE:
         raise _too_big(kind, file.file_size)
-    return Media(kind, file.file_id, name)
+    return Media(kind, file.file_id, name, file.file_size or 0)
 
 
 async def _text_file(message: Message, bot: Bot) -> str | None:
@@ -94,6 +96,7 @@ async def _text_file(message: Message, bot: Bot) -> str | None:
     except (TelegramAPIError, OSError, TimeoutError):
         raise DraftError("Не вдалося отримати файл з Telegram. Надішліть його ще раз.") from None
     text = text.replace("\r\n", "\n").replace("\0", "").strip()
+    service.require_length(len(text))
     return text if suffix == ".md" else to_markdown(text, None)
 
 
@@ -194,7 +197,7 @@ def _add(draft: Draft, content: Content, message: Message) -> None:
         service.add_text(draft, content.text, album=album, telegram=source)
 
 
-async def accept(message: Message, bot: Bot, sessions: Sessions, user: User) -> None:
+async def accept(message: Message, bot: Bot, sessions: Sessions, settings: Settings, user: User) -> None:
     content = await read(message, bot)
     async with sessions() as session:
         # Telegram repeats the last messages when the bot was stopped before confirming them.
@@ -205,6 +208,10 @@ async def accept(message: Message, bot: Bot, sessions: Sessions, user: User) -> 
         if message.text and state.title_draft_id:
             await _take_title(session, state, author, message.text)
         elif content.media or content.text:
+            if content.media:
+                await service.require_space(
+                    session, settings.media_dir, author=author, incoming=content.media.size
+                )
             _add(await _open_draft(session, state, author), content, message)
         else:
             raise DraftError("У цьому файлі немає тексту.")
@@ -266,6 +273,7 @@ async def revise(message: Message, bot: Bot, sessions: Sessions, user: User) -> 
             file.file_name = content.media.file_name
             file.media_state = MediaState.PENDING
             file.media_error = None
+            file.media_attempts = 0
         await session.commit()
     return None
 

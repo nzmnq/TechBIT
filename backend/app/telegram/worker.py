@@ -22,9 +22,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.articles import media, publishing, service
 from app.articles.assemble import assemble
-from app.articles.media import Converted, MediaError
+from app.articles.media import Converted, MediaError, SlowMedia
 from app.articles.models import Block, Draft, DraftCard, MediaState, Status
 from app.articles.publishing import Publisher
+from app.articles.service import DraftError
 from app.config import Settings
 from app.db import Sessions
 from app.telegram import cards
@@ -39,9 +40,18 @@ DOWNLOAD_PAUSES = (2, 5, 15)
 DOWNLOAD_TIMEOUT = 120
 NETWORK_PAUSE = 10
 BROKEN_CARD_PAUSE = 60
+MAX_ATTEMPTS = 2
 
 NOT_DOWNLOADED = "не вдалося отримати файл з Telegram, надішліть його ще раз"
 NOT_CONVERTED = "не вдалося обробити файл"
+GAVE_UP = (
+    "обробка цього файлу двічі обірвалася, тому більше не пробуватиму. "
+    "Зменште його або збережіть в іншому форматі й надішліть ще раз"
+)
+NOT_TRIED = (
+    "попередній такий файл цієї чернетки оброблявся надто довго, тому цей пропущено. "
+    "Якщо він потрібен, надішліть його ще раз"
+)
 
 
 class Worker:
@@ -70,6 +80,37 @@ class Worker:
     # Media
 
     async def convert_next(self) -> bool:
+        block, may_try = await self._take()
+        if block is None:
+            return False
+        converted, error, too_slow = None, None, False
+        source = self._source_of(block)
+        try:
+            if not may_try:
+                raise MediaError(GAVE_UP)
+            if not block.source_path:
+                await self._require_space(block)
+                await self._download(block.telegram_file_id, source)
+            stem = f"{block.draft_id}/{block.id}"
+            converted = await media.convert(block.kind, source, self.settings.media_dir, stem)
+        except (MediaError, DraftError) as refusal:
+            error, too_slow = str(refusal), isinstance(refusal, SlowMedia)
+        except asyncio.CancelledError:
+            # The bot is being stopped, and the file is not to blame.
+            await self._return_attempt(block)
+            raise
+        except Exception:
+            # Left pending, this block would be taken again and again and hold up all the others.
+            logger.exception("Block %s was not converted", block.id)
+            error = NOT_CONVERTED
+        await self._store(block, converted, error, too_slow)
+        source.unlink(missing_ok=True)
+        return True
+
+    async def _take(self) -> tuple[Block | None, bool]:
+        """The next file and whether it may be tried. The attempt is saved before the work starts:
+        a file that kills the process would otherwise be the first one again after every restart.
+        """
         async with self.sessions() as session:
             block = await session.scalar(
                 select(Block)
@@ -77,25 +118,29 @@ class Worker:
                 .where(Block.media_state == MediaState.PENDING, Draft.status != Status.DELETED)
                 .order_by(Block.id)
                 .limit(1)
+                # The person may be replacing this file right now.
+                .with_for_update(of=Block)
             )
-        if block is None:
-            return False
-        converted, error = None, None
-        source = self._source_of(block)
-        try:
-            if not block.source_path:
-                await self._download(block.telegram_file_id, source)
-            stem = f"{block.draft_id}/{block.id}"
-            converted = await media.convert(block.kind, source, self.settings.media_dir, stem)
-        except MediaError as refusal:
-            error = str(refusal)
-        except Exception:
-            # Left pending, this block would be taken again and again and hold up all the others.
-            logger.exception("Block %s was not converted", block.id)
-            error = NOT_CONVERTED
-        await self._store(block, converted, error)
-        source.unlink(missing_ok=True)
-        return True
+            may_try = block is not None and block.media_attempts < MAX_ATTEMPTS
+            if may_try:
+                block.media_attempts += 1
+                await session.commit()
+        return block, may_try
+
+    async def _return_attempt(self, block: Block) -> None:
+        async with self.sessions() as session:
+            await session.execute(
+                update(Block)
+                .where(Block.id == block.id, Block.media_attempts > 0)
+                .values(media_attempts=Block.media_attempts - 1)
+            )
+            await session.commit()
+
+    async def _require_space(self, block: Block) -> None:
+        """Checked in the chat too, but files sent in a row are not on the disk yet at that moment."""
+        async with self.sessions() as session:
+            draft = await service.get(session, block.draft_id)
+            await service.require_space(session, self.settings.media_dir, author=draft.author)
 
     def _source_of(self, block: Block) -> Path:
         if block.source_path:
@@ -118,7 +163,9 @@ class Worker:
                     await asyncio.sleep(max(pause, getattr(error, "retry_after", 0)))
         raise MediaError(NOT_DOWNLOADED)
 
-    async def _store(self, taken: Block, converted: Converted | None, error: str | None) -> None:
+    async def _store(
+        self, taken: Block, converted: Converted | None, error: str | None, too_slow: bool
+    ) -> None:
         """The person could remove the block, replace its file or delete the draft in the meantime."""
         async with self.sessions() as session:
             query = select(Draft).where(Draft.id == taken.draft_id).with_for_update()
@@ -126,22 +173,32 @@ class Worker:
             if draft is None or draft.status is Status.DELETED:
                 media.remove_files(self.settings.media_dir, taken.draft_id)
                 return
+            skipped = self._skip_similar(draft, taken) if too_slow else []
             block = next((block for block in draft.blocks if block.id == taken.id), None)
             if block is None:
-                for path in (converted.file, converted.poster) if converted else ():
-                    if path:
-                        (self.settings.media_dir / path).unlink(missing_ok=True)
-                return
-            if block.telegram_file_id != taken.telegram_file_id:
-                return
-            block.source_path = None
-            block.media_error = error
-            block.media_state = MediaState.READY if converted else MediaState.FAILED
-            if converted:
-                block.file_path, block.poster_path = converted.file, converted.poster
-                block.width, block.height = converted.width, converted.height
-            service.touch(draft)
+                if converted:
+                    media.remove_file(self.settings.media_dir, converted.file, converted.poster)
+            elif block.telegram_file_id == taken.telegram_file_id:
+                block.source_path = None
+                block.media_error = error
+                block.media_state = MediaState.READY if converted else MediaState.FAILED
+                if converted:
+                    block.file_path, block.poster_path = converted.file, converted.poster
+                    block.width, block.height = converted.width, converted.height
+                service.touch(draft)
             await session.commit()
+        media.remove_file(self.settings.media_dir, *skipped)
+
+    def _skip_similar(self, draft: Draft, slow: Block) -> list[str | None]:
+        """One draft must not hold up the files of everybody else for hours. Returns files to delete."""
+        pending = [block for block in draft.blocks if block.media_state is MediaState.PENDING]
+        waiting = [block for block in pending if block.kind is slow.kind and block.id != slow.id]
+        sources = [block.source_path for block in waiting]
+        for block in waiting:
+            block.source_path, block.media_state, block.media_error = None, MediaState.FAILED, NOT_TRIED
+        if waiting:
+            service.touch(draft)
+        return sources
 
     # Publishing
 

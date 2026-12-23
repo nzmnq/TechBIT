@@ -3,17 +3,24 @@
 Functions change the session and leave the commit to the caller.
 """
 
+import asyncio
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.articles import media
 from app.articles.models import Block, BlockKind, Draft, DraftEvent, MediaState, Status
 from app.hooks.models import Webhook
 from app.users.models import User
 
 MAX_BLOCKS = 100
 MAX_TITLE = 120
+# The whole article is put together again for every card, on the thread that answers everyone.
+MAX_DRAFT_TEXT = 200_000
+# Files of all unpublished drafts of one author or one webhook.
+MAX_STORED = 1024**3
 # Messages of one album arrive separately; wait for the rest before drawing the card.
 CARD_DELAY = timedelta(seconds=1.2)
 
@@ -94,10 +101,51 @@ def _require_admin(actor: User) -> None:
         raise DraftError("Це може лише адміністратор.")
 
 
+def require_length(length: int) -> None:
+    if length > MAX_DRAFT_TEXT:
+        raise DraftError(
+            f"Тексту забагато: у статті може бути до {MAX_DRAFT_TEXT} символів, а вийшло б {length}. "
+            "Розділіть матеріал на кілька статей."
+        )
+
+
+async def require_space(
+    session: AsyncSession,
+    media_dir: Path,
+    *,
+    author: User | None = None,
+    webhook: Webhook | None = None,
+    incoming: int = 0,
+) -> None:
+    """`incoming` is the size of new files in bytes. Counts what is on the disk, so nothing is missed."""
+    if webhook:
+        owner = Draft.webhook_id == webhook.id
+    elif author:
+        owner = Draft.author_id == author.id
+    else:
+        return
+    unpublished = Draft.status.not_in((Status.PUBLISHED, Status.DELETED))
+    draft_ids = list(await session.scalars(select(Draft.id).where(owner, unpublished)))
+    stored = await asyncio.to_thread(media.stored_bytes, media_dir, draft_ids)
+    if stored + incoming <= MAX_STORED:
+        return
+    limit = f"{MAX_STORED // 1024**3} ГБ"
+    if webhook:
+        raise DraftError(
+            f"Файли неопублікованих дописів цього вебхука разом можуть займати до {limit}, "
+            "і нові вже не поміщаються. Зачекайте, поки адміністратор опублікує або відхилить попередні."
+        )
+    raise DraftError(
+        f"Файли ваших неопублікованих чернеток разом можуть займати до {limit}, і нові вже не поміщаються. "
+        "Видаліть зайве або зачекайте, поки адміністратор розгляне надіслане."
+    )
+
+
 def _append(draft: Draft, block: Block) -> Block:
     _require(draft, Status.COLLECTING)
     if len(draft.blocks) >= MAX_BLOCKS:
         raise DraftError(f"У статті може бути до {MAX_BLOCKS} частин.")
+    require_length(sum(len(b.text) for b in draft.blocks) + len(block.text))
     if block.position is None:
         block.position = max((b.position for b in draft.blocks), default=0) + 10
     draft.blocks.append(block)
@@ -174,6 +222,8 @@ async def edit_text(session: AsyncSession, chat_id: int, message_id: int, markdo
         return None
     draft = await get(session, block.draft_id, lock=True)
     _require(draft, Status.COLLECTING)
+    if len(markdown) > len(block.text):  # a shorter text is always welcome
+        require_length(sum(len(b.text) for b in draft.blocks if b is not block) + len(markdown))
     block.text = markdown
     touch(draft)
     return draft
@@ -223,6 +273,10 @@ async def approve(session: AsyncSession, draft: Draft, actor: User) -> None:
     """The admin's button is the permission to publish. The worker does the rest."""
     _require_admin(actor)
     _require(draft, Status.COLLECTING, Status.REVIEW, Status.FAILED)
+    if draft.status is Status.COLLECTING and draft.author_id != actor.id:
+        raise DraftError(
+            "Автор ще може змінити цю чернетку. Надішліть її на перевірку, перегляньте й тоді опублікуйте."
+        )
     if media_pending(draft):
         raise DraftError("Фото чи відео ще обробляються, спробуйте за хвилину.")
     draft.status = Status.PUBLISHING

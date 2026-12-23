@@ -1,2 +1,7 @@
 .env
+.env.*
+!.env.example
 backups/
+*.dump
+*.sql
+*.sql.gz

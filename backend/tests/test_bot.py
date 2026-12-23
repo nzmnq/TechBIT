@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import os
 import subprocess
 from collections.abc import Callable
 
@@ -361,6 +362,10 @@ async def test_replaced_photo_is_converted_again(telegram, people, sessions, set
     await admin.sees("1 фото")
     path = settings.media_dir / "1/1.webp"
     before = path.read_bytes()
+    async with sessions() as session:
+        # The new file has its own attempts, whatever happened to the old one.
+        (await service.get(session, 1, lock=True)).blocks[0].media_attempts = worker.MAX_ATTEMPTS
+        await session.commit()
     buffer = io.BytesIO()
     Image.new("RGB", (500, 500), "navy").save(buffer, "PNG")
     another = telegram.add_file(buffer.getvalue())
@@ -373,8 +378,10 @@ async def test_remove_last_and_delete(telegram, people, sessions, settings, phot
     admin.say(ARTICLE)
     admin.say(attachment={"type": "photo", "file_id": telegram.add_file(photo)})
     await admin.sees(TITLE, "1 фото")
+    assert (settings.media_dir / "1/2.webp").exists()
     await admin.press("Прибрати останнє")
     await eventually(lambda: "1 фото" not in telegram.from_bot(ADMIN)[-1].text)
+    assert not (settings.media_dir / "1/2.webp").exists()
     await admin.press("Прибрати останнє")
     await admin.sees("порожньо", buttons=["Заголовок", "Видалити"])
     await admin.press("Видалити")
@@ -532,11 +539,137 @@ async def test_failed_publishing_can_be_returned(telegram, people, sessions, set
     settings.site_articles_dir.chmod(0o700)
     await admin.press("Повернути в чернетку")
     await author.sees(TITLE, buttons=OWN_BUTTONS)
-    await admin.sees("Автор: Автор", buttons=["Опублікувати", "Переглянути", "Заголовок", "Видалити"])
+    buttons = ["Надіслати на перевірку", "Переглянути", "Заголовок", "Видалити"]
+    await admin.sees("Автор: Автор", buttons=buttons)
     assert not list(settings.site_media_dir.iterdir())
     author.say("Ще один абзац.")
     draft = await draft_when(sessions, lambda draft: len(draft.blocks) == 2)
     assert draft.status is Status.COLLECTING
+
+
+async def test_author_cannot_change_what_the_admin_has_approved(telegram, people, sessions, settings):
+    admin, author = people
+    author.say(ARTICLE)
+    last = author.say("Останній абзац.")
+    await author.sees(TITLE, buttons=OWN_BUTTONS)
+    await draft_when(sessions, lambda draft: len(draft.blocks) == 2)
+    await author.press("Надіслати на перевірку")
+    await admin.sees("Пропонує: Автор")
+    await admin.press("Опублікувати")
+    await admin.sees("/statti/")
+    await admin.press("Зняти з сайту")
+    # The author can write again, so there is nothing to approve yet.
+    buttons = ["Надіслати на перевірку", "Переглянути", "Заголовок", "Видалити"]
+    card = await admin.sees("Автор: Автор", buttons=buttons)
+    data = DraftButton(action=Action.PUBLISH, draft_id=1).pack()
+    callback_id = telegram.press_data(ADMIN, card.id, data)  # a card that the phone has not updated
+    answer = await eventually(lambda: telegram.answers.get(callback_id))
+    assert "Автор ще може змінити" in answer["text"] and answer["show_alert"]
+    telegram.edit(AUTHOR, last, "Змінений абзац.")
+    await draft_when(sessions, lambda draft: draft.blocks[1].text == "Змінений абзац.")
+
+    answer = await admin.press("Надіслати на перевірку")
+    assert "Перегляньте" in answer["text"]
+    await admin.sees("на перевірці", buttons=["Опублікувати", "Переглянути", "Заголовок", "Відхилити"])
+    telegram.edit(AUTHOR, last, "Пізня зміна.")
+    await author.sees("вже на перевірці, тому ця зміна до неї не потрапила")
+    await admin.press("Переглянути")
+    await admin.sees("Змінений абзац.")
+    await admin.press("Опублікувати")
+    await admin.sees("/statti/", buttons=["Зняти з сайту"])
+    page = next(settings.site_articles_dir.iterdir()).read_text()
+    assert "Змінений абзац." in page and "Пізня зміна" not in page
+
+
+async def test_preview_shows_everything_that_will_be_published(telegram, people, sessions, settings, photo):
+    admin, _ = people
+    caption = "Довгий підпис. " * 100 + "Кінець підпису."
+    content = (
+        f"{ARTICLE}\n\n~~~\nпочаток коду\n\n![рядок коду](x)\n\n![ще рядок](x/photo-3.webp)\n\n~~~\n\n"
+        "![чужа адреса](/media/articles/draft/photo-3.webp)\n\n"
+        f"![{caption}](attachment://a.jpg)\n\nКінець статті."
+    )
+    async with sessions() as session:
+        webhook, _ = await hooks.create_webhook(session, "Партнер", None)
+        await hooks.submit_post(
+            session,
+            webhook,
+            hooks.Post(content=content, category="Особлива рубрика"),
+            [hooks.Upload("a.jpg", "photo", io.BytesIO(photo), len(photo))],
+            settings.media_dir,
+        )
+    buttons = ["Опублікувати", "Переглянути", "Заголовок", "Відхилити"]
+    await admin.sees("Рубрика: Особлива рубрика", "1 фото", buttons=buttons)
+    await admin.press("Переглянути")
+    await admin.sees("Кінець статті.")
+    seen = "\n".join(message.text for message in telegram.from_bot(ADMIN))
+    for part in ("![рядок коду](x)", "![ще рядок](x/photo-3.webp)", "чужа адреса", "Кінець підпису."):
+        assert part in seen
+    assert sum(message.media == "photo" for message in telegram.from_bot(ADMIN)) == 1
+
+
+async def test_category_with_a_forbidden_word_cannot_be_published(people, sessions, settings):
+    admin, _ = people
+    async with sessions() as session:
+        webhook, _ = await hooks.create_webhook(session, "Партнер", None)
+        post = hooks.Post(content=ARTICLE, category="Плата ESP32")
+        await hooks.submit_post(session, webhook, post, [], settings.media_dir)
+    card = await admin.sees("Заважає публікації", buttons=["Переглянути", "Заголовок", "Відхилити"])
+    assert "Приберіть або замініть «ESP32»" in card.text
+
+
+async def test_preview_says_when_a_part_is_missing(telegram, people, sessions, photo, monkeypatch):
+    admin, author = people
+    go_on = asyncio.Event()
+    convert = media.convert
+
+    async def slow(*args):
+        await go_on.wait()
+        return await convert(*args)
+
+    monkeypatch.setattr(media, "convert", slow)
+    author.say(ARTICLE)
+    await author.sees(TITLE, buttons=OWN_BUTTONS)
+    async with sessions() as session:
+        draft = await service.get(session, 1, lock=True)
+        service.add_media(draft, "photo", telegram_file_id=telegram.add_file(photo))
+        await service.submit(session, draft)
+        await session.commit()
+    await admin.sees("на перевірці", "Ще обробляю 1 файл")
+    await admin.press("Переглянути")
+    await admin.sees("ще обробляється, тому тут їх немає")
+
+    go_on.set()
+    await admin.sees("на перевірці", "1 фото")
+    # Telegram does not take the photo: its caption must be seen anyway.
+    async with sessions() as session:
+        (await service.get(session, 1)).blocks[1].text = "Підпис під фото"
+        await session.commit()
+    telegram.fail_next("sendPhoto", ApiError("PHOTO_INVALID_DIMENSIONS"))
+    await admin.press("Переглянути")
+    await admin.sees("не вдалося показати тут", "Підпис під фото")
+
+
+async def test_limits_are_explained_in_the_chat(telegram, people, sessions, settings, photo, monkeypatch):
+    _, author = people
+    monkeypatch.setattr(service, "MAX_DRAFT_TEXT", 1000)
+    first = author.say(ARTICLE)
+    await author.sees(TITLE)
+    author.say("Абзац. " * 150)
+    await author.sees("до 1000 символів")
+    telegram.edit(AUTHOR, first, ARTICLE + " Ще речення." * 100)
+    await author.sees("до 1000 символів", "Розділіть")
+    long_file = telegram.add_file(("Рядок. " * 200).encode(), "long.txt")
+    author.say(attachment={"type": "document", "file_id": long_file})
+    await eventually(lambda: sum("до 1000" in m.text for m in telegram.from_bot(AUTHOR)) == 3)
+
+    (settings.media_dir / "1").mkdir(exist_ok=True)
+    (settings.media_dir / "1/old.mp4").touch()
+    os.truncate(settings.media_dir / "1/old.mp4", service.MAX_STORED)
+    author.say(attachment={"type": "photo", "file_id": telegram.add_file(photo)})
+    await author.sees("до 1 ГБ", "Видаліть зайве")
+    draft = (await drafts(sessions))[0]
+    assert [block.text for block in draft.blocks] == [ARTICLE]
 
 
 async def test_two_admins_press_the_same_button(telegram, people, sessions):

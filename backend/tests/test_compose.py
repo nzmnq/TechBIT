@@ -50,8 +50,8 @@ def video(number: int, caption: str = "") -> BlockView:
     )
 
 
-def article(*blocks: BlockView, title: str | None = None, byline: Byline = TEAM) -> Article:
-    return compose(list(blocks), title=title, byline=byline)
+def article(*blocks: BlockView, title: str | None = None, byline: Byline = TEAM, **fields) -> Article:
+    return compose(list(blocks), title=title, byline=byline, **fields)
 
 
 def sentences(count: int, words: int = 9) -> str:
@@ -105,6 +105,17 @@ def test_whole_article():
             f"{BASE}/photo-2.webp": MediaInfo(1600, 1200),
             f"{BASE}/video-3.mp4": MediaInfo(1280, 720, f"{BASE}/video-3-poster.webp"),
         },
+        parts=[
+            "## Що потрібно",
+            "- ключ на 32\n- **термометр** (до \\~150 °C)",
+            "Починаємо з передньої осі.",
+            [photo(1, "Маточина [ліва]\nпісля рейсу", album="7"), photo(2, album="7")],
+            "## Коли зупинитися",
+            "Маточина гаряча на дотик",
+            "> Краще постояти годину",
+            "І не лийте воду!",
+            [video(3, 'Звук "сухого" підшипника')],
+        ],
     )
 
 
@@ -332,6 +343,11 @@ def test_forbidden_words_are_named_once():
         "Приберіть або замініть «Пілотний», «MVP», «ESP32», «Енкодер», «Осьовик»: "
         "сайт не дозволяє таких слів."
     ]
+
+
+def test_forbidden_words_in_the_category():
+    assert not article(text("Гальма\n\nТекст."), category="Поради").problems
+    assert "«ESP32»" in article(text("Гальма\n\nТекст."), category="Плата ESP32").problems[0]
 
 
 def test_plain_text():

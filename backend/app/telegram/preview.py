@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import re
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 MAX_TEXT = 4000
 MAX_CAPTION = 1000
-MEDIA = re.compile(r'!\[(?:[^\]\\]|\\.)*\]\((?P<url>[^\s)]+)(?:\s+"(?P<caption>(?:[^"\\]|\\.)*)")?\)')
+STILL_PENDING = "Частина фото чи відео ще обробляється, тому тут їх немає. Перегляньте ще раз за хвилину."
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,17 +44,17 @@ def parts_of(assembled: Assembled) -> Iterator[str | PreviewFile]:
     article = assembled.article
     sources = {file.name: file.source for file in assembled.files}
     texts = [part for part in (article.title, article.lead) if part]
-    for paragraph in article.body.split("\n\n"):
-        found = [MEDIA.fullmatch(line.strip()) for line in paragraph.strip().splitlines()]
-        if not found or not all(found):
-            texts.append(paragraph)
+    for part in article.parts:
+        if isinstance(part, str):
+            texts.append(part)
             continue
         yield from split_text("\n\n".join(texts))
         texts = []
-        for match in found:
-            source = sources.get(match["url"].rsplit("/", 1)[-1])
-            if source:
-                yield PreviewFile(source, re.sub(r"\\(.)", r"\1", match["caption"] or ""))
+        for block in part:
+            caption, *rest = list(split_text(" ".join(block.text.split()), MAX_CAPTION)) or [""]
+            yield PreviewFile(sources[block.url.rsplit("/", 1)[-1]], caption)
+            if rest:
+                yield from split_text("Далі той самий підпис: " + " ".join(rest))
     yield from split_text("\n\n".join(texts))
 
 
@@ -70,17 +69,19 @@ async def _patiently(call: Callable[[], Awaitable[object]]) -> None:
     await call()
 
 
-async def send(bot: Bot, chat_id: int, assembled: Assembled) -> None:
-    for part in parts_of(assembled):
+async def send(bot: Bot, chat_id: int, assembled: Assembled, pending: bool = False) -> None:
+    for part in (*parts_of(assembled), *([STILL_PENDING] if pending else [])):
         try:
             if isinstance(part, str):
                 await _patiently(lambda text=part: bot.send_message(chat_id, text))
                 continue
             method = bot.send_video if part.is_video else bot.send_photo
-            file, caption = FSInputFile(part.source), part.caption[:MAX_CAPTION] or None
+            file, caption = FSInputFile(part.source), part.caption or None
             await _patiently(lambda m=method, f=file, c=caption: m(chat_id, f, caption=c))
         except TelegramForbiddenError:
             return
         except (TelegramAPIError, OSError) as error:
             logger.warning("Preview part was not sent to chat %s: %s", chat_id, error)
-            await bot.send_message(chat_id, "Цю частину не вдалося показати тут, але в статті вона є.")
+            caption = "" if isinstance(part, str) or not part.caption else f"\n\nПідпис: {part.caption}"
+            text = "Цю частину не вдалося показати тут, але в статті вона є." + caption
+            await bot.send_message(chat_id, text)
