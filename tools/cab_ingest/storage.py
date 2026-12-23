@@ -19,10 +19,10 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import threading
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from .auth import generate_device_key, hash_device_key, parse_semver
-from .config import DeviceRecord
+from .config import MIN_DEVICE_KEY_LEN, PUBLIC_DEVICE_KEYS, DeviceRecord
 from .validator import (
     DEV_ID_RE,
     EVENT_TYPE_UK,
@@ -52,10 +52,17 @@ def _parse_epoch(ts_utc: str) -> float:
 class FleetStorage:
     """SQLite (WAL) + JSONL repository with clean schema matching schema_postgres.sql."""
 
-    def __init__(self, db_path: Path, jsonl_path: Path, offline_after_sec: int = 1800) -> None:
+    def __init__(
+        self,
+        db_path: Path,
+        jsonl_path: Path,
+        offline_after_sec: int = 1800,
+        rejected_device_keys: Iterable[str] = (),
+    ) -> None:
         self.db_path = db_path
         self.jsonl_path = jsonl_path
         self.offline_after_sec = offline_after_sec
+        self._rejected_key_hashes = frozenset(hash_device_key(k) for k in rejected_device_keys)
         self._lock = threading.RLock()
 
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -185,6 +192,11 @@ class FleetStorage:
                     updated_utc TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS deleted_devices (
+                    dev_id      TEXT PRIMARY KEY,
+                    deleted_utc TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS ota_releases (
                     version        TEXT PRIMARY KEY,
                     filename       TEXT NOT NULL,
@@ -199,14 +211,22 @@ class FleetStorage:
             )
             self._conn.commit()
 
-    def sync_configured_devices(self, devices: Dict[str, DeviceRecord]) -> None:
-        """Seeds device_keys from devices.json / DEMO_DEVICE_KEYS without overwriting UI edits."""
-        if not devices:
-            return
+    def sync_configured_devices(self, devices: Dict[str, DeviceRecord]) -> List[str]:
+        """Registers new boards from devices.json / DEMO_DEVICE_KEYS without overwriting UI edits.
+
+        The console has the last word: a board deleted there stays deleted, and a key changed in
+        devices.json later is not taken over. Returns notes about such boards for the operator.
+        """
+        notes: List[str] = []
+        public_hashes = {hash_device_key(k) for k in PUBLIC_DEVICE_KEYS}
         now = _utc_now_iso()
         with self._lock:
             cur = self._conn.cursor()
+            deleted = {r["dev_id"] for r in cur.execute("SELECT dev_id FROM deleted_devices")}
             for rec in devices.values():
+                if rec.dev_id in deleted:
+                    notes.append(f"{rec.dev_id}: deleted in the console, so the configured entry is ignored")
+                    continue
                 digest = hash_device_key(rec.key)
                 hint = rec.key[-4:] if len(rec.key) >= 4 else "****"
                 cur.execute(
@@ -217,7 +237,29 @@ class FleetStorage:
                     """,
                     (rec.dev_id, digest, hint, rec.fleet, rec.label, now, now),
                 )
+                if cur.rowcount > 0:
+                    continue
+                registered = cur.execute(
+                    "SELECT key_sha256 FROM device_keys WHERE dev_id = ?", (rec.dev_id,)
+                ).fetchone()["key_sha256"]
+                if registered == digest:
+                    continue
+                if registered in public_hashes:
+                    # A demo or example key gives way to the real one
+                    cur.execute(
+                        "UPDATE device_keys SET key_sha256 = ?, key_hint = ?, updated_utc = ? WHERE dev_id = ?",
+                        (digest, hint, now, rec.dev_id),
+                    )
+                else:
+                    notes.append(
+                        f"{rec.dev_id}: the configured key differs from the registered one and is ignored, "
+                        "the registered one stays valid; to change it, rotate the key in the console"
+                    )
             self._conn.commit()
+            for row in cur.execute("SELECT dev_id, key_sha256 FROM device_keys ORDER BY dev_id"):
+                if row["key_sha256"] in self._rejected_key_hashes:
+                    notes.append(f"{row['dev_id']}: has a demo or example key, which this server does not accept")
+        return notes
 
     def verify_device_key(self, dev_id: str, provided_key: str) -> Optional[DeviceRecord]:
         """Constant-time verification against hashed device_keys registry."""
@@ -233,7 +275,7 @@ class FleetStorage:
                 """,
                 (dev_id,),
             ).fetchone()
-        if row is None or not row["enabled"]:
+        if row is None or not row["enabled"] or row["key_sha256"] in self._rejected_key_hashes:
             return None
         if hmac.compare_digest(row["key_sha256"], provided_hash):
             return DeviceRecord(
@@ -298,9 +340,11 @@ class FleetStorage:
         clean_fleet = (fleet_name or "Default Fleet").strip()[:64] or "Default Fleet"
         clean_label = (label or "").strip()[:80]
         secret_key = raw_key.strip() if raw_key and raw_key.strip() else generate_device_key()
-        if len(secret_key) < 8 or len(secret_key) > 128:
-            raise ValueError("Device key length must be between 8 and 128 characters")
+        if len(secret_key) < MIN_DEVICE_KEY_LEN or len(secret_key) > 128:
+            raise ValueError(f"Device key length must be between {MIN_DEVICE_KEY_LEN} and 128 characters")
         digest = hash_device_key(secret_key)
+        if digest in self._rejected_key_hashes:
+            raise ValueError("Demo and example device keys are not accepted")
         hint = secret_key[-4:]
         now = _utc_now_iso()
         with self._lock, self._conn:
@@ -318,6 +362,7 @@ class FleetStorage:
                 """,
                 (clean_id, digest, hint, clean_fleet, clean_label, now, now),
             )
+            cur.execute("DELETE FROM deleted_devices WHERE dev_id = ?", (clean_id,))
             rec = self._get_registered_device_locked(clean_id)
         if rec is None:
             raise RuntimeError(f"Failed to read created device '{clean_id}'")
@@ -419,7 +464,14 @@ class FleetStorage:
         with self._lock, self._conn:
             cur = self._conn.cursor()
             cur.execute("DELETE FROM device_keys WHERE dev_id = ?", (dev_id,))
-            return cur.rowcount > 0
+            if cur.rowcount == 0:
+                return False
+            # Remembered, so that devices.json does not bring the board back at the next start
+            cur.execute(
+                "INSERT OR REPLACE INTO deleted_devices(dev_id, deleted_utc) VALUES (?, ?)",
+                (dev_id, _utc_now_iso()),
+            )
+            return True
 
     def save_ota_release(
         self,
@@ -860,7 +912,8 @@ class FleetStorage:
                     ensure_ascii=False,
                     separators=(",", ":"),
                 )
-                with self.jsonl_path.open("a", encoding="utf-8") as fh:
+                # A lone surrogate from a bad text field stays a JSON escape instead of failing the write
+                with self.jsonl_path.open("a", encoding="utf-8", errors="backslashreplace") as fh:
                     fh.write(line + "\n")
 
         return acked_ids, new_alerts, duplicates

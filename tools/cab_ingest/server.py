@@ -30,21 +30,28 @@ from pathlib import Path
 import queue
 import re
 import signal
+import socket
 import sys
 import threading
 import time
-from typing import Any, Deque, Dict, List, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, unquote, urlparse
 
-from .auth import SessionManager, is_newer_version, verify_password
-from .config import ServerConfig, load_config
+from .auth import SessionManager, is_damaged_password_hash, is_newer_version, verify_password
+from .config import ConfigError, ServerConfig, load_config
 from .demo_feed import build_scenario_batch
 from .storage import FleetStorage
 from .telegram_bot import TelegramNotifier
-from .validator import ValidationError, validate_ingest_batch
+from .validator import ValidationError, clean_ingest_body, validate_ingest_batch
 
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
+INGEST_PATHS = ("/api/ingest", "/api/v1/ingest")
+# A live stream holds a worker for as long as the page is open, so there are far fewer of them than workers
+MAX_WORKERS = 64
+MAX_STREAM_CLIENTS = 16
+# Workers that only cab uploads may take, so that a busy console never delays an alarm
+INGEST_RESERVED_WORKERS = 8
 VALID_FAULT_MODES = frozenset({"normal", "http_500", "silent", "drop_ack"})
 CSV_FORMULA_RE = re.compile(r"^[\s]*[=+\-@\t\r]")
 
@@ -113,7 +120,7 @@ def _csv_safe(val: Any) -> Any:
 class EventBroker:
     """Thread-safe Server-Sent Events pub/sub fan-out with bounded clients and clean shutdown."""
 
-    def __init__(self, max_clients: int = 64) -> None:
+    def __init__(self, max_clients: int = MAX_STREAM_CLIENTS) -> None:
         self._max_clients = max_clients
         self._lock = threading.Lock()
         self._clients: List[queue.Queue[Optional[str]]] = []
@@ -228,11 +235,16 @@ class IngestApp:
             db_path=config.db_path,
             jsonl_path=config.jsonl_path,
             offline_after_sec=config.offline_after_sec,
+            rejected_device_keys=config.rejected_device_keys,
         )
-        self.storage.sync_configured_devices(config.devices)
-        self.sessions = SessionManager(config.session_secret, config.session_ttl_sec)
+        self.device_notes = self.storage.sync_configured_devices(config.devices)
+        if config.auth_enabled and config.allow_demo_keys:
+            self.device_notes.append("public demo keys are accepted; set TECHBIT_ALLOW_DEMO_KEYS=0 on a real server")
+        self.sessions = SessionManager(
+            config.session_secret, config.session_ttl_sec, password_setting=config.dispatcher_password
+        )
         self.login_limiter = LoginRateLimiter()
-        self.broker = EventBroker(max_clients=64)
+        self.broker = EventBroker()
         self._fault_lock = threading.Lock()
         self._fault_mode = config.fault_mode if config.fault_mode in VALID_FAULT_MODES else "normal"
         self.telegram = TelegramNotifier(
@@ -327,6 +339,8 @@ class IngestApp:
         total_acked = 0
         for _dev_id, dev_key, payload in batches:
             code, resp = self.process_ingest(payload, dev_key)
+            if code == HTTPStatus.UNAUTHORIZED:
+                continue  # This demo truck was deleted, disabled or given a new key in the console
             if code != HTTPStatus.OK:
                 raise RuntimeError(f"Demo ingest failed ({code}): {resp}")
             total_acked += len(resp.get("ack", []))
@@ -347,9 +361,16 @@ class CabIngestHttpServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, server_address: Tuple[str, int], app: IngestApp, max_workers: int = 64) -> None:
+    def __init__(
+        self,
+        server_address: Tuple[str, int],
+        app: IngestApp,
+        max_workers: int = MAX_WORKERS,
+        ingest_reserved: int = INGEST_RESERVED_WORKERS,
+    ) -> None:
         self.app = app
         self._worker_sem = threading.Semaphore(max_workers)
+        self.console_sem = threading.Semaphore(max_workers - ingest_reserved)
         super().__init__(server_address, CabIngestRequestHandler)
 
     def process_request(self, request: Any, client_address: Any) -> None:
@@ -370,13 +391,65 @@ class CabIngestHttpServer(ThreadingHTTPServer):
             self._worker_sem.release()
 
 
+class _DeadlineReader(io.RawIOBase):
+    """Socket reader that also limits the time for one whole request, not only for one read."""
+
+    def __init__(self, sock: socket.socket, idle_sec: float) -> None:
+        super().__init__()
+        self._sock = sock
+        self._idle_sec = idle_sec
+        self.deadline = 0.0
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buf: Any) -> int:
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise socket.timeout("request was not received in time")
+        self._sock.settimeout(min(self._idle_sec, left))
+        try:
+            return self._sock.recv_into(buf)
+        finally:
+            self._sock.settimeout(self._idle_sec)  # Writing the response has its own limit
+
+
 class CabIngestRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     socket_timeout_sec = 15.0
+    # Headers and body together: enough for a 4 MiB OTA image at about 0.6 Mbit/s
+    request_deadline_sec = 60.0
 
     def setup(self) -> None:
         self.request.settimeout(self.socket_timeout_sec)
         super().setup()
+        self.rfile.close()
+        self._reader = _DeadlineReader(self.connection, self.socket_timeout_sec)
+        self.rfile = io.BufferedReader(self._reader)
+
+    def handle_one_request(self) -> None:
+        self._reader.deadline = time.monotonic() + self.request_deadline_sec
+        self._in_console_sem = False
+        try:
+            super().handle_one_request()
+        finally:
+            if self._in_console_sem:
+                self.server.console_sem.release()  # type: ignore[attr-defined]
+
+    def parse_request(self) -> bool:
+        if not super().parse_request():
+            return False
+        # The server reads neither chunked bodies nor the body of a GET or HEAD. On a connection that
+        # stays open they would be taken for the next request, which can be another visitor's.
+        has_body = self.headers.get_all("Content-Length", []) not in ([], ["0"])
+        if "Transfer-Encoding" in self.headers or (has_body and self.command in ("GET", "HEAD")):
+            self.close_connection = True
+        if self.path.split("?", 1)[0] in INGEST_PATHS:
+            return True
+        self._in_console_sem = self.server.console_sem.acquire(blocking=False)  # type: ignore[attr-defined]
+        if not self._in_console_sem:
+            self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "server_busy"})
+        return self._in_console_sem
 
     def log_message(self, fmt: str, *args: Any) -> None:
         sys.stderr.write(f"[cab_ingest] {self.address_string()} - {fmt % args}\n")
@@ -432,6 +505,7 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
         self._send_security_headers(is_api=True)
         if status >= 400:
             self.close_connection = True
+        if self.close_connection:
             self.send_header("Connection", "close")
         if extra_headers:
             for k, v in extra_headers:
@@ -452,6 +526,8 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
     ) -> None:
         self.send_response(status)
         self._send_security_headers(is_api=is_api)
+        if self.close_connection:
+            self.send_header("Connection", "close")
         if extra_headers:
             for k, v in extra_headers:
                 self.send_header(k, v)
@@ -509,12 +585,16 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
         return raw, None
 
     def _read_json_body(
-        self, max_bytes: Optional[int] = None
+        self,
+        max_bytes: Optional[int] = None,
+        prepare: Optional[Callable[[bytes], bytes]] = None,
     ) -> Tuple[Optional[Any], Optional[Tuple[int, Dict[str, Any]]]]:
         limit = max_bytes if max_bytes is not None else self.app.config.max_body_bytes
         raw, err = self._read_raw_body(limit)
         if err is not None or raw is None:
             return None, err
+        if prepare is not None:
+            raw = prepare(raw)
         try:
             return json.loads(raw.decode("utf-8")), None
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -600,7 +680,6 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "too_many_sse_clients"})
             return
 
-        self.request.settimeout(None)
         self.close_connection = True
         self.send_response(HTTPStatus.OK)
         self._send_security_headers(is_api=True)
@@ -878,7 +957,7 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         # Spec Section 9.3 & 9.4 ingest endpoint (authenticated by X-Device-Key)
-        if path in ("/api/ingest", "/api/v1/ingest"):
+        if path in INGEST_PATHS:
             dev_key = self._extract_device_key()
             if not dev_key:
                 self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "invalid_device_key"})
@@ -893,7 +972,7 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return
 
-            payload, err = self._read_json_body()
+            payload, err = self._read_json_body(prepare=clean_ingest_body)
             if err is not None:
                 self._send_json(err[0], err[1])
                 return
@@ -1246,16 +1325,20 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    cfg = load_config(
-        host=args.host,
-        port=args.port,
-        data_dir=args.data_dir,
-        devices_file=args.devices,
-        allow_demo_keys=False if args.no_demo else None,
-        fault_mode=args.fault_mode,
-        dispatcher_user=args.auth_user,
-        dispatcher_password=args.auth_pass,
-    )
+    try:
+        cfg = load_config(
+            host=args.host,
+            port=args.port,
+            data_dir=args.data_dir,
+            devices_file=args.devices,
+            allow_demo_keys=False if args.no_demo else None,
+            fault_mode=args.fault_mode,
+            dispatcher_user=args.auth_user,
+            dispatcher_password=args.auth_pass,
+        )
+    except ConfigError as exc:
+        print(f"TechBIT Dispatcher & Ingest Server did not start: {exc}.", file=sys.stderr)
+        return 2
     srv = create_server(cfg)
 
     if args.seed_demo and cfg.allow_demo_keys:
@@ -1275,6 +1358,8 @@ def main() -> int:
         if cfg.auth_enabled
         else "OPEN (local mode; set TECHBIT_DISPATCHER_PASS to enable)"
     )
+    if is_damaged_password_hash(cfg.dispatcher_password):
+        auth_state += " | the PBKDF2 hash is damaged, nobody can log in: put it in single quotes in .env"
     print(f"TechBIT Dispatcher & Ingest Server running at http://{cfg.host}:{cfg.port}/")
     print(f"  Ingest API : POST http://{cfg.host}:{cfg.port}/api/ingest  (header: X-Device-Key)")
     print(f"  Auth       : {auth_state}")
@@ -1282,6 +1367,8 @@ def main() -> int:
     print(f"  JSONL log  : {cfg.jsonl_path}")
     print(f"  Telegram   : {tg_state}")
     print(f"  Devices    : {len(srv.app.storage.list_registered_devices())} registered | fault_mode={srv.app.fault_mode}")
+    for note in srv.app.device_notes:
+        print(f"               {note}")
 
     try:
         srv.serve_forever()

@@ -1,0 +1,12 @@
+# Local settings, secrets and fleet data: the container gets them from env_file and volumes.
+.env*
+!.env.example
+config/
+**/devices.json
+**/data/
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/*.jsonl
+**/__pycache__/
+**/*.pyc

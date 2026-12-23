@@ -1,6 +1,17 @@
 # Caddy reverse proxy with automatic Let's Encrypt HTTPS (ISRG Root X1).
 # SIMCom A7670E modems pin ISRG Root X1 (valid until 2035) via AT+CCERTDOWN.
 
+{
+	servers {
+		timeouts {
+			read_header 15s
+			# On HTTP/1.1 this also ends a longer response, so it leaves room for an OTA download
+			# over weak LTE. The strict limit (60 s per request) is in server.py.
+			read_body 5m
+		}
+	}
+}
+
 {$TECHBIT_DOMAIN:localhost} {
 	encode zstd gzip
 
@@ -12,12 +23,18 @@
 		-Server
 	}
 
-	# Modem telemetry ingest & OTA binary download (authenticated per board via X-Device-Key)
+	# Modem telemetry ingest & OTA binary download (authenticated per board via X-Device-Key).
+	# request_buffers: Caddy receives the body itself and only then takes one of the server's
+	# workers. 64KiB is the largest body the server accepts, except for an OTA upload.
 	handle /api/ingest {
-		reverse_proxy cab-ingest:8787
+		reverse_proxy cab-ingest:8787 {
+			request_buffers 64KiB
+		}
 	}
 	handle /api/v1/ingest {
-		reverse_proxy cab-ingest:8787
+		reverse_proxy cab-ingest:8787 {
+			request_buffers 64KiB
+		}
 	}
 	handle /api/ota/download/* {
 		reverse_proxy cab-ingest:8787
@@ -34,8 +51,10 @@
 	}
 
 	# Dispatcher Web Console & API
-	# Protected by built-in session login when TECHBIT_DISPATCHER_PASS is set in .env.
+	# Protected by the built-in session login (TECHBIT_DISPATCHER_PASS in .env).
 	handle {
-		reverse_proxy cab-ingest:8787
+		reverse_proxy cab-ingest:8787 {
+			request_buffers 64KiB
+		}
 	}
 }

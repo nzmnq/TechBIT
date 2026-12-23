@@ -13,7 +13,7 @@ import json
 import os
 from pathlib import Path
 import secrets
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
 
 # Default local-only demo device keys used ONLY when no devices.json is present
@@ -24,6 +24,18 @@ DEMO_DEVICE_KEYS: Dict[str, Dict[str, str]] = {
     "CAB_789ABC": {"key": "demo-dev-key-cab-03", "fleet": "Львів-Транс (Демо)", "label": "Volvo FH 500"},
     "CAB_DEF012": {"key": "demo-dev-key-cab-04", "fleet": "Львів-Транс (Демо)", "label": "Scania R450"},
 }
+
+# Keys from devices.json.example. They are public, like the demo keys above.
+EXAMPLE_DEVICE_KEYS: Tuple[str, ...] = (
+    "replace-with-32-byte-random-hex-from-nvs",
+    "replace-with-another-unique-device-key",
+)
+PUBLIC_DEVICE_KEYS: Tuple[str, ...] = EXAMPLE_DEVICE_KEYS + tuple(d["key"] for d in DEMO_DEVICE_KEYS.values())
+MIN_DEVICE_KEY_LEN = 16
+
+
+class ConfigError(ValueError):
+    """Settings the server must not start with. The text is shown to the operator."""
 
 
 @dataclass(frozen=True)
@@ -78,6 +90,11 @@ class ServerConfig:
     def cookie_secure(self) -> bool:
         return self.public_base_url.lower().startswith("https://")
 
+    @property
+    def rejected_device_keys(self) -> Tuple[str, ...]:
+        """Public keys that must not work here, even if the database already has them."""
+        return EXAMPLE_DEVICE_KEYS if self.allow_demo_keys else PUBLIC_DEVICE_KEYS
+
     def verify_device_key(self, dev_id: str, provided_key: str) -> Optional[DeviceRecord]:
         """Constant-time verification of X-Device-Key for static configured devices."""
         if not dev_id or not provided_key:
@@ -106,6 +123,19 @@ def load_devices_file(path: Path) -> Dict[str, DeviceRecord]:
                 fleet=str(val.get("fleet", "Default Fleet")),
                 label=str(val.get("label", "")),
             )
+    weak = [
+        rec.dev_id
+        for rec in out.values()
+        if len(rec.key.strip()) < MIN_DEVICE_KEY_LEN or rec.key.strip().lower().startswith("replace-with")
+    ]
+    if weak:
+        raise ConfigError(
+            f"{path}: placeholder or too short device key for {', '.join(weak)}. "
+            f"Give every board its own random key of at least {MIN_DEVICE_KEY_LEN} characters "
+            '(python3 -c "import secrets; print(secrets.token_hex(16))"), '
+            "or remove the board from the file. A board that is already registered keeps its old key: "
+            "after the start, rotate its key in the console and write the rotated key to the cab"
+        )
     return out
 
 
@@ -143,6 +173,12 @@ def load_config(
         else os.environ.get("TECHBIT_DISPATCHER_PASS", "").strip()
     )
     is_local_host = resolved_host in ("127.0.0.1", "localhost", "::1")
+    if not is_local_host and not disp_pass:
+        raise ConfigError(
+            f"no dispatcher password, but the server would listen on {resolved_host or 'all interfaces'}. "
+            "Without a password anyone who can reach it controls the console. "
+            "Set TECHBIT_DISPATCHER_PASS, or use --host 127.0.0.1 for an open local demo"
+        )
     default_demo = is_local_host and not bool(disp_pass)
 
     demo_allowed = (

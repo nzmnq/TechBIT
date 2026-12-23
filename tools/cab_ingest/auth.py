@@ -36,22 +36,36 @@ def make_password_hash(password: str, iterations: int = 200_000) -> str:
     return f"pbkdf2_sha256${iterations}${salt}${dk.hex()}"
 
 
+def _parse_password_hash(configured: str) -> Optional[Tuple[int, bytes, bytes]]:
+    """Splits a PBKDF2 setting into (iterations, salt, digest); None if it is damaged."""
+    parts = configured.split("$")
+    if len(parts) != 4:
+        return None
+    try:
+        iterations = int(parts[1])
+        salt = bytes.fromhex(parts[2])
+        expected = bytes.fromhex(parts[3])
+    except ValueError:
+        return None
+    if iterations < 10_000 or not salt or len(expected) != hashlib.sha256().digest_size:
+        return None
+    return iterations, salt, expected
+
+
+def is_damaged_password_hash(configured: str) -> bool:
+    """True for a PBKDF2 setting that no password can match, e.g. one cut at a `$` in .env."""
+    return configured.startswith("pbkdf2_sha256") and _parse_password_hash(configured) is None
+
+
 def verify_password(provided: str, configured: str) -> bool:
     """Constant-time password check supporting PBKDF2 hashes or plain .env values."""
     if not provided or not configured:
         return False
-    if configured.startswith("pbkdf2_sha256$"):
-        parts = configured.split("$")
-        if len(parts) != 4:
+    if configured.startswith("pbkdf2_sha256"):
+        parsed = _parse_password_hash(configured)
+        if parsed is None:
             return False
-        try:
-            iterations = int(parts[1])
-            salt = bytes.fromhex(parts[2])
-            expected = bytes.fromhex(parts[3])
-        except ValueError:
-            return False
-        if iterations < 10_000:
-            return False
+        iterations, salt, expected = parsed
         actual = hashlib.pbkdf2_hmac("sha256", provided.encode("utf-8"), salt, iterations)
         return hmac.compare_digest(actual, expected)
 
@@ -100,8 +114,13 @@ class SessionManager:
 
     COOKIE_NAME = "techbit_session"
 
-    def __init__(self, secret: str, ttl_sec: int = 43200) -> None:
-        self._secret = (secret or secrets.token_hex(32)).encode("utf-8")
+    def __init__(self, secret: str, ttl_sec: int = 43200, password_setting: str = "") -> None:
+        # The password setting is part of the signing key, so a new password ends all sessions
+        self._secret = hmac.new(
+            (secret or secrets.token_hex(32)).encode("utf-8"),
+            password_setting.encode("utf-8"),
+            hashlib.sha256,
+        ).digest()
         self.ttl_sec = max(300, int(ttl_sec))
         self._lock = threading.Lock()
         self._revoked: Dict[str, int] = {}
