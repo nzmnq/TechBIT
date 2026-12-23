@@ -904,6 +904,12 @@ export default function DatasetPage() {
                         <span>{copiedWifi ? 'Є' : 'Копія'}</span>
                       </button>
                     </div>
+                    {!source.wifiUrls?.length && (
+                      <p className="small muted">
+                        Зараз стенд приймає дані лише з цього комп&apos;ютера. Щоб плата надсилала їх по Wi-Fi,
+                        запустіть стенд зі змінною WORKBENCH_HOST=0.0.0.0.
+                      </p>
+                    )}
                   </div>
 
                   <form className="field" onSubmit={handleIpPoll}>
@@ -976,6 +982,12 @@ export default function DatasetPage() {
 
                         {s.mechanic_notes && (
                           <div className="small muted">{s.mechanic_notes}</div>
+                        )}
+
+                        {s.not_on_disk && (
+                          <span className="tag" data-sev="crit" role="alert">
+                            Не записано на диск: завантажте файли зараз
+                          </span>
                         )}
 
                         <div className="session-actions">

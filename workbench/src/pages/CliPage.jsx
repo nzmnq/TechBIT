@@ -906,7 +906,7 @@ export default function CliPage() {
                 value={cliTarget}
                 onChange={(e) => setCliTarget(e.target.value)}
               >
-                <option value="all">Усі (USB + Логер + Wi-Fi)</option>
+                <option value="all">Усі (USB + Логер)</option>
                 <option value="logger">Тільки Логер (127.0.0.1)</option>
                 <option value="1">Тільки USB 1</option>
                 <option value="2">Тільки USB 2</option>
