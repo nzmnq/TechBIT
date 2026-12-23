@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import s from './PriceReel.module.css';
 
-type Phase = 'rest' | 'armed' | 'spin';
+type Phase = 'rest' | 'spin';
 
 /** Digits that pass by before a reel stops; later reels run longer. */
 const TURN = 14;
@@ -16,8 +16,9 @@ function strip(digit: number, index: number) {
 
 /**
  * A figure whose digits spin like slot-machine reels once, when it scrolls into view.
- * The server sends plain text, and plain text is what stays when the reels stop. With
- * reduced motion, or when the figure is already on screen at load, nothing moves.
+ * Plain text is what the server sends, what stands until the reels start and what stays
+ * when they stop. With reduced motion, or when the figure is already on screen at load,
+ * nothing moves.
  */
 export function PriceReel({ value }: { value: string }) {
   const ref = useRef<HTMLSpanElement | null>(null);
@@ -32,10 +33,7 @@ export function PriceReel({ value }: { value: string }) {
         if (!entry) return;
         if (!entry.isIntersecting) {
           // Above the viewport (a restored scroll position) there is nothing to play.
-          if (entry.boundingClientRect.top > 0) {
-            armed = true;
-            setPhase('armed');
-          }
+          if (entry.boundingClientRect.top > 0) armed = true;
           return;
         }
         observer.disconnect();
@@ -69,7 +67,6 @@ export function PriceReel({ value }: { value: string }) {
                   <span key={c} className={s.window}>
                     <span
                       className={s.reel}
-                      data-spin={phase === 'spin'}
                       style={{ '--steps': TURN + index * 3, '--i': index } as CSSProperties}
                       onAnimationEnd={index === lastReel ? () => setPhase('rest') : undefined}
                     >

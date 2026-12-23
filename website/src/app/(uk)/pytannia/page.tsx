@@ -9,9 +9,9 @@ import { ContactActions } from '@/components/ContactActions';
 export const metadata = buildPageMetadata({
   locale: 'uk',
   path: '/pytannia/',
-  title: 'Часті питання про WheelGuard (FAQ)',
+  title: 'Часті питання про контроль коліс',
   description:
-    'Відповіді на практичні питання власників автопарків і механіків про WheelGuard: комплектація на тягачі й причепи, змінні напівпричепи, живлення без батарейок у колесах, 1 SIM-картка та ціна за запитом.',
+    'Відповіді власникам автопарків про WheelGuard: комплектація тягачів і причепів, змінні напівпричепи, живлення, SIM-картка та ціна за запитом.',
 });
 
 export default function FaqPage() {

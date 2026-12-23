@@ -15,11 +15,19 @@ export const FAQ_UK: readonly FaqItem[] = [
     question: 'Чому система не видає хибних тривог на затяжних спусках у горах?',
     answer:
       'Власний інтелектуальний алгоритм WheelGuard розпізнає штатний режим роботи гальм під час тривалого спуску й відсіює хибні спрацювання. Тривога вмикається лише тоді, коли виникає реальна загроза перегріву чи зносу конкретного колісного вузла.',
+    article: {
+      href: '/statti/perehriv-halm-na-spuskakh-iak-vidriznyty-normu-vid-avarii/',
+      label: 'Як відрізнити нагрів на спуску від несправності',
+    },
   },
   {
     question: 'Як працює WheelGuard, коли один тягач постійно міняє напівпричепи?',
     answer:
       'Між тягачем і напівпричепом немає жодного додаткового кабелю чи роз’єму в кабіну. Щойно тягач підчіплює інший оснащений напівпричіп, кабінний блок автоматично розпізнає його й одразу виводить стан його коліс на екран без ручного налаштування водія.',
+    article: {
+      href: '/statti/kontrol-koles-prychipa-koli-tiagachi-zminiuiutsia/',
+      label: 'Контроль коліс причепа, коли тягачі змінюються',
+    },
   },
   {
     question: 'Чи є батарейки в колесах і чи заважає система під час шиномонтажу?',
@@ -40,6 +48,10 @@ export const FAQ_UK: readonly FaqItem[] = [
     question: 'Чи замінює WheelGuard шинну систему контролю тиску TPMS?',
     answer:
       'Ні, це різні завдання. Шинна TPMS стежить за тиском повітря в колесі й бачить прокол. WheelGuard контролює безпосередньо стан гальмівних і ступичних вузлів, де перегрів настає значно раніше, ніж тепло встигне прогріти повітря всередині шини. Системи вільно працюють паралельно.',
+    article: {
+      href: '/statti/tpms-chy-kontrol-temperatury-halm/',
+      label: 'Чим TPMS відрізняється від контролю гальм і ступиць',
+    },
   },
   {
     question: 'Скільки коштує комплект WheelGuard і чи є обов’язкова абонплата?',
@@ -52,7 +64,3 @@ export const FAQ_UK: readonly FaqItem[] = [
       'Зателефонуйте Матвію Івкову за номером +380 (96) 923-04-68 або напишіть у Telegram (@Techbitcorp), Viber чи на techbit.corp@gmail.com. Підкажіть кількість тягачів, причепів і типову схему осей — підготуємо специфікацію та прорахунок.',
   },
 ];
-
-/* Picked by hand: the questions a fleet owner asks before calling, price first. */
-const HOME_PREVIEW_INDEXES = [8, 1, 2, 3, 9] as const;
-export const FAQ_HOME_PREVIEW: readonly FaqItem[] = HOME_PREVIEW_INDEXES.map((i) => FAQ_UK[i]);

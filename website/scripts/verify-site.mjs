@@ -41,6 +41,7 @@ const REQUIRED_STATIC_FILES = [
   'llms.txt',
   '_headers',
   'favicon.svg',
+  'favicon.ico',
   'og/og-uk.png',
   'og/og-en.png',
   'og/logo-mark.svg',
@@ -140,7 +141,7 @@ for (const { route, lang, expectHreflang } of EXPECTED_ROUTES) {
   const titleMatch = /<title>([^<]+)<\/title>/i.exec(html);
   if (!titleMatch) {
     fail(`${route}: missing <title>`);
-  } else if ((titleMatch[1].match(/WheelGuard/g) || []).length > 2) {
+  } else if ((titleMatch[1].match(/WheelGuard/g) || []).length > 1) {
     fail(`${route}: duplicated WheelGuard in title: "${titleMatch[1]}"`);
   }
 

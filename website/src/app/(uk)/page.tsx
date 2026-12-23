@@ -1,12 +1,7 @@
 import Link from 'next/link';
 import { BRAND, CONTACTS, TEAM_MEMBERS, VERIFIED_STATS } from '@/lib/site-config';
-import {
-  buildFaqJsonLd,
-  buildPageMetadata,
-} from '@/lib/seo';
+import { buildPageMetadata } from '@/lib/seo';
 import { getAllArticles } from '@/lib/articles';
-import { FAQ_HOME_PREVIEW } from '@/lib/faq-data';
-import { JsonLd } from '@/components/JsonLd';
 import { BlackStage } from '@/components/BlackStage';
 import { WheelGuardSchematic } from '@/components/WheelGuardSchematic';
 import { STAGE_SHOTS } from '@/lib/stage-shots';
@@ -46,7 +41,7 @@ const KEY_METRICS = [
   },
   {
     value: VERIFIED_STATS.atriMarginalCost.value,
-    label: 'маржинальна собівартість руху фури',
+    label: 'середні витрати на кілометр пробігу, США',
     source: 'ATRI, 2025/2026',
     heat: false,
   },
@@ -57,8 +52,6 @@ export default function HomePage() {
 
   return (
     <>
-      <JsonLd data={buildFaqJsonLd(FAQ_HOME_PREVIEW)} />
-
       {/* ================= HERO: HEADLINE + BLACK STAGE WITH THE RENDERS ================= */}
       <BlackStage
         title={['Перегрів колеса', 'помітно']}

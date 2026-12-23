@@ -21,6 +21,8 @@ export interface ArticleMeta {
   /** `mdx` is written in this repository. `md` comes from the backend and is not trusted. */
   format: 'md' | 'mdx';
   title: string;
+  /** Shorter title for search results, without the brand. The page heading stays `title`. */
+  seoTitle: string;
   description: string;
   lead: string;
   category: string;
@@ -95,6 +97,7 @@ function readArticle(slug: string, file: string): ArticleData {
     slug,
     format: file.endsWith('.mdx') ? 'mdx' : 'md',
     title: String(data.title ?? ''),
+    seoTitle: String(data.seoTitle ?? ''),
     description: String(data.description ?? ''),
     lead: String(data.lead ?? ''),
     category: String(data.category ?? 'Технічний розбір'),

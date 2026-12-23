@@ -9,9 +9,9 @@ import { ArrowRightIcon } from '@/components/Icons';
 export const metadata = buildPageMetadata({
   locale: 'en',
   path: '/en/market/',
-  title: 'Market & Risk Context — Wheel-End Failures in Commercial Fleets',
+  title: 'Wheel-End Failure Costs for Fleets',
   description:
-    'Verified industry benchmarks behind WheelGuard: wheel-end fire share (TT Club 2026), hub repair costs in Ukraine, daily truck downtime (TMC/FleetNet America), and marginal operating costs (ATRI).',
+    'Benchmarks on truck wheel-end risk: TT Club fire share, hub repair in Ukraine, TMC/FleetNet downtime cost and ATRI operating cost per km.',
 });
 
 export default function EnMarketPage() {
