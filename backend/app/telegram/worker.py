@@ -1,0 +1,265 @@
+"""Slow work next to the chat: files, publishing and cards. All state is in the database."""
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from aiogram import Bot
+from aiogram.enums import ParseMode
+from aiogram.exceptions import (
+    TelegramAPIError,
+    TelegramBadRequest,
+    TelegramForbiddenError,
+    TelegramNetworkError,
+    TelegramRetryAfter,
+    TelegramServerError,
+)
+from aiohttp import ClientError
+from sqlalchemy import or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.articles import media, publishing, service
+from app.articles.assemble import assemble
+from app.articles.media import Converted, MediaError
+from app.articles.models import Block, Draft, DraftCard, MediaState, Status
+from app.articles.publishing import Publisher
+from app.config import Settings
+from app.db import Sessions
+from app.telegram import cards
+from app.telegram.cards import Card
+from app.users.models import Role, User
+
+logger = logging.getLogger(__name__)
+
+TICK = 1.0
+# Pauses between attempts to get a file from Telegram.
+DOWNLOAD_PAUSES = (2, 5, 15)
+DOWNLOAD_TIMEOUT = 120
+NETWORK_PAUSE = 10
+BROKEN_CARD_PAUSE = 60
+
+NOT_DOWNLOADED = "не вдалося отримати файл з Telegram, надішліть його ще раз"
+NOT_CONVERTED = "не вдалося обробити файл"
+
+
+class Worker:
+    def __init__(self, bot: Bot, sessions: Sessions, settings: Settings, publisher: Publisher | None) -> None:
+        self.bot = bot
+        self.sessions = sessions
+        self.settings = settings
+        self.publisher = publisher
+
+    async def run(self) -> None:
+        async with asyncio.TaskGroup() as group:
+            for step in (self.convert_next, self.publish_waiting, self.draw_due_cards):
+                group.create_task(self._repeat(step))
+
+    async def _repeat(self, step: Callable[[], Awaitable[bool]]) -> None:
+        """`step` returns True when there may be more work right now."""
+        while True:
+            try:
+                more = await step()
+            except Exception:
+                logger.exception("Worker step %s failed", step.__name__)
+                more = False
+            if not more:
+                await asyncio.sleep(TICK)
+
+    # Media
+
+    async def convert_next(self) -> bool:
+        async with self.sessions() as session:
+            block = await session.scalar(
+                select(Block)
+                .join(Draft, Draft.id == Block.draft_id)
+                .where(Block.media_state == MediaState.PENDING, Draft.status != Status.DELETED)
+                .order_by(Block.id)
+                .limit(1)
+            )
+        if block is None:
+            return False
+        converted, error = None, None
+        source = self._source_of(block)
+        try:
+            if not block.source_path:
+                await self._download(block.telegram_file_id, source)
+            stem = f"{block.draft_id}/{block.id}"
+            converted = await media.convert(block.kind, source, self.settings.media_dir, stem)
+        except MediaError as refusal:
+            error = str(refusal)
+        except Exception:
+            # Left pending, this block would be taken again and again and hold up all the others.
+            logger.exception("Block %s was not converted", block.id)
+            error = NOT_CONVERTED
+        await self._store(block, converted, error)
+        source.unlink(missing_ok=True)
+        return True
+
+    def _source_of(self, block: Block) -> Path:
+        if block.source_path:
+            return self.settings.media_dir / block.source_path
+        return self.settings.media_dir / str(block.draft_id) / f"in-{block.id}"
+
+    async def _download(self, file_id: str, target: Path) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        for pause in (*DOWNLOAD_PAUSES, None):
+            try:
+                await self.bot.download(file_id, target, timeout=DOWNLOAD_TIMEOUT)
+                return
+            except TelegramBadRequest as error:
+                logger.warning("Telegram refused to give a file: %s", error)
+                break
+            except (TelegramAPIError, ClientError, TimeoutError) as error:
+                # Only the type: the address of a file contains the bot token.
+                logger.warning("File was not downloaded: %s", type(error).__name__)
+                if pause:
+                    await asyncio.sleep(max(pause, getattr(error, "retry_after", 0)))
+        raise MediaError(NOT_DOWNLOADED)
+
+    async def _store(self, taken: Block, converted: Converted | None, error: str | None) -> None:
+        """The person could remove the block, replace its file or delete the draft in the meantime."""
+        async with self.sessions() as session:
+            query = select(Draft).where(Draft.id == taken.draft_id).with_for_update()
+            draft = await session.scalar(query)
+            if draft is None or draft.status is Status.DELETED:
+                media.remove_files(self.settings.media_dir, taken.draft_id)
+                return
+            block = next((block for block in draft.blocks if block.id == taken.id), None)
+            if block is None:
+                for path in (converted.file, converted.poster) if converted else ():
+                    if path:
+                        (self.settings.media_dir / path).unlink(missing_ok=True)
+                return
+            if block.telegram_file_id != taken.telegram_file_id:
+                return
+            block.source_path = None
+            block.media_error = error
+            block.media_state = MediaState.READY if converted else MediaState.FAILED
+            if converted:
+                block.file_path, block.poster_path = converted.file, converted.poster
+                block.width, block.height = converted.width, converted.height
+            service.touch(draft)
+            await session.commit()
+
+    # Publishing
+
+    async def publish_waiting(self) -> bool:
+        async with self.sessions() as session:
+            query = select(Draft.id).where(Draft.status == Status.PUBLISHING).order_by(Draft.updated_at)
+            waiting = list(await session.scalars(query))
+        for draft_id in waiting:
+            # Marks the draft as failed by itself when something goes wrong.
+            await publishing.publish_draft(self.sessions, self.publisher, self.settings, draft_id)
+        return False
+
+    # Cards
+
+    async def draw_due_cards(self) -> bool:
+        async with self.sessions() as session:
+            query = select(Draft.id).where(Draft.card_due_at <= service.now()).order_by(Draft.card_due_at)
+            due = list(await session.scalars(query))
+        for draft_id in due:
+            await self._draw(draft_id)
+        return False
+
+    async def _draw(self, draft_id: int) -> None:
+        async with self.sessions() as session:
+            draft = await service.get(session, draft_id)
+            viewers = await self._viewers(session, draft)
+        seen, resend, pause = draft.card_due_at, draft.card_resend, 0
+        shown = {card.chat_id: card.message_id for card in draft.cards}
+        try:
+            assembled = assemble(draft, self.settings.media_dir)
+            for viewer in viewers:
+                card = cards.render(draft, assembled, viewer, self.settings)
+                move = resend and viewer.id == draft.author_id
+                delay = await self._try_to_show(draft, card, viewer.telegram_id, shown, move)
+                pause = max(pause, delay)
+                if move and not delay:
+                    resend = False
+        except Exception:
+            logger.exception("Cards of draft %s were not drawn", draft_id)
+            pause = BROKEN_CARD_PAUSE
+        retry_at = service.now() + timedelta(seconds=pause) if pause else None
+        await self._settle(draft_id, seen, retry_at, resend)
+
+    async def _viewers(self, session: AsyncSession, draft: Draft) -> list[User]:
+        """The author, chats that already have a card and, during a review, every administrator."""
+        chats = [card.chat_id for card in draft.cards]
+        wanted = [User.telegram_id.in_(chats), User.id == draft.author_id]
+        if draft.status is Status.REVIEW:
+            wanted.append(User.role == Role.ADMIN)
+        query = select(User).where(
+            or_(*wanted), User.telegram_id.is_not(None), User.role.in_((Role.ADMIN, Role.AUTHOR))
+        )
+        return list(await session.scalars(query.order_by(User.id)))
+
+    async def _try_to_show(
+        self, draft: Draft, card: Card, chat_id: int, shown: dict[int, int], move: bool
+    ) -> int:
+        """Returns after how many seconds to try again, 0 when there is no need."""
+        try:
+            await self._show(draft, card, chat_id, shown.get(chat_id), move)
+        except TelegramRetryAfter as error:
+            return error.retry_after
+        except (TelegramNetworkError, TelegramServerError) as error:
+            logger.warning("Card of draft %s did not reach chat %s: %s", draft.id, chat_id, error)
+            return NETWORK_PAUSE
+        except TelegramForbiddenError:
+            logger.info("Chat %s blocked the bot", chat_id)
+        except TelegramAPIError as error:
+            logger.warning("Telegram refused the card of draft %s in chat %s: %s", draft.id, chat_id, error)
+        return 0
+
+    async def _show(self, draft: Draft, card: Card, chat_id: int, old: int | None, move: bool) -> None:
+        deleted = draft.status is Status.DELETED
+        if old and (deleted or not move):
+            try:
+                await self.bot.edit_message_text(
+                    card.text,
+                    chat_id=chat_id,
+                    message_id=old,
+                    reply_markup=card.keyboard,
+                    parse_mode=ParseMode.HTML,
+                )
+                return
+            except TelegramBadRequest as error:
+                if "message is not modified" in error.message:
+                    return
+                gone = ("message to edit not found", "message can't be edited")
+                if not any(reason in error.message for reason in gone):
+                    raise
+        if deleted:
+            return
+        message = await self.bot.send_message(
+            chat_id, card.text, reply_markup=card.keyboard, parse_mode=ParseMode.HTML
+        )
+        async with self.sessions() as session:
+            await session.merge(DraftCard(draft_id=draft.id, chat_id=chat_id, message_id=message.message_id))
+            await session.commit()
+        if old:
+            await self._remove(chat_id, old)
+
+    async def _remove(self, chat_id: int, message_id: int) -> None:
+        try:
+            await self.bot.delete_message(chat_id, message_id)
+        except TelegramBadRequest:
+            # Already gone, or older than 48 hours: then at least take its buttons away.
+            try:
+                await self.bot.edit_message_text("Нова картка нижче.", chat_id=chat_id, message_id=message_id)
+            except TelegramAPIError as error:
+                logger.info("Old card in chat %s was not removed: %s", chat_id, error)
+        except TelegramAPIError as error:
+            logger.warning("Old card in chat %s was not removed: %s", chat_id, error)
+
+    async def _settle(self, draft_id: int, seen: datetime, retry_at: datetime | None, resend: bool) -> None:
+        async with self.sessions() as session:
+            await session.execute(
+                update(Draft)
+                # Changed in the meantime: the draft is due again, with what is new.
+                .where(Draft.id == draft_id, Draft.card_due_at == seen)
+                .values(card_due_at=retry_at, card_resend=resend)
+            )
+            await session.commit()

@@ -1,0 +1,67 @@
+# Local development: images are built from this folder and the site runs next to the backend.
+# On a server, start only compose.yaml: docker compose -f compose.yaml up -d
+services:
+  migrate:
+    build: &build
+      context: .
+      target: app
+
+  api:
+    build: *build
+    ports: ["127.0.0.1:8000:8000"]
+
+  bot:
+    build: *build
+    environment:
+      SITE_CHECK_URL: http://site:3000
+      SITE_ARTICLES_DIR: /site/articles
+      SITE_MEDIA_DIR: /site/media
+    volumes:
+      - ../website/src/content/articles:/site/articles
+      - ../website/public/media/articles:/site/media
+
+  db:
+    ports: ["127.0.0.1:5432:5432"]
+
+  site:
+    image: node:22-slim
+    init: true
+    working_dir: /site
+    environment:
+      NEXT_TELEMETRY_DISABLED: "1"
+    command:
+      - sh
+      - -c
+      - |
+        if ! cmp -s package-lock.json node_modules/.installed-lock; then
+          npm ci --no-audit --no-fund && cp package-lock.json node_modules/.installed-lock
+        fi
+        exec npx next dev --turbopack -H 0.0.0.0 -p 3000
+    ports: ["127.0.0.1:3000:3000"]
+    volumes:
+      - ../website:/site
+      - site_modules:/site/node_modules
+      - site_next:/site/.next
+
+  test:
+    profiles: ["test"]
+    build:
+      context: .
+      target: test
+    image: techbit-backend:test
+    init: true
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_USER: techbit
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      POSTGRES_DB: ${TEST_DB:-techbit_test}
+    volumes:
+      - .:/app:ro
+      - ../website:/website:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  site_modules:
+  site_next:

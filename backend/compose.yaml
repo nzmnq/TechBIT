@@ -1,0 +1,67 @@
+# Shared by every machine. compose.override.yaml adds what only the local Mac needs.
+name: techbit
+
+x-backend: &backend
+  image: ${BACKEND_IMAGE:-techbit-backend:local}
+  restart: unless-stopped
+  init: true
+  security_opt: ["no-new-privileges:true"]
+  environment: &backend-env
+    POSTGRES_HOST: db
+    POSTGRES_USER: techbit
+    POSTGRES_DB: techbit
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+    TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+    TELEGRAM_API_URL: ${TELEGRAM_API_URL:-https://api.telegram.org}
+    API_URL: ${API_URL:-http://localhost:8000}
+    SITE_URL: ${SITE_URL:-http://localhost:3000}
+    SITE_CHECK_URL: ${SITE_CHECK_URL:-}
+  volumes:
+    - media:/data/media
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: techbit
+      POSTGRES_DB: techbit
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U techbit -d techbit"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *backend
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 4s
+      retries: 6
+
+  # Exactly one instance: Telegram gives updates to a single reader per bot token.
+  bot:
+    <<: *backend
+    command: ["python", "-m", "app.telegram"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  db:
+  media:
