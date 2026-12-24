@@ -19,13 +19,15 @@ from __future__ import annotations
 
 import argparse
 import base64
-from collections import deque
+from collections import Counter, deque
 import csv
 import hmac
+from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
+import os
 from pathlib import Path
 import queue
 import re
@@ -34,26 +36,34 @@ import socket
 import sys
 import threading
 import time
-from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, List, Optional, Set, Tuple
 from urllib.parse import parse_qs, unquote, urlparse
 
 from .auth import SessionManager, is_damaged_password_hash, is_newer_version, verify_password
 from .config import ConfigError, ServerConfig, load_config
-from .demo_feed import build_scenario_batch
-from .storage import FleetStorage
+from .demo_feed import add_heating, build_scenario_batch
+from .storage import ARCHIVE_ESCAPES, FleetStorage
 from .telegram_bot import TelegramNotifier
 from .validator import ValidationError, clean_ingest_body, validate_ingest_batch
 
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
+CLEANING_INTERVAL_SEC = 24 * 3600
 INGEST_PATHS = ("/api/ingest", "/api/v1/ingest")
+# cab_screen_v2 keeps the reply in 1024 bytes together with the closing zero and cuts off the rest
+MAX_CAB_REPLY_BYTES = 1022
 # A live stream holds a worker for as long as the page is open, so there are far fewer of them than workers
 MAX_WORKERS = 64
 MAX_STREAM_CLIENTS = 16
 # Workers that only cab uploads may take, so that a busy console never delays an alarm
 INGEST_RESERVED_WORKERS = 8
+# A cab batch has 6 levels. Python's own limit is about 1000 or 10000, depending on its version, and a body
+# that json.loads has only just managed to read can be too deep for json.dumps in the archive
+MAX_JSON_DEPTH = 32
 VALID_FAULT_MODES = frozenset({"normal", "http_500", "silent", "drop_ack"})
 CSV_FORMULA_RE = re.compile(r"^[\s]*[=+\-@\t\r]")
+# A spreadsheet that splits at ";" ignores the quotes written for ",", so a cell or a row can start inside a text
+CSV_INNER_FORMULA_RE = re.compile(r'[;\t\r\n][\s"]*(?=[=+\-@])')
 
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -62,6 +72,8 @@ CONTENT_TYPES = {
     ".svg": "image/svg+xml",
     ".json": "application/json; charset=utf-8",
     ".ico": "image/x-icon",
+    ".woff2": "font/woff2",
+    ".txt": "text/plain; charset=utf-8",
 }
 
 CSP_HEADER = (
@@ -105,16 +117,38 @@ CSV_COLUMNS = [
 ]
 
 
+def _json_bytes(body: Any) -> bytes:
+    return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
 def _csv_safe(val: Any) -> Any:
     """Neutralizes Excel/Calc DDE formula injection on exported string cells."""
     if val is None:
         return ""
     if isinstance(val, (int, float)):
         return val
-    text = str(val)
+    text = str(val).replace("\x00", "")  # Spreadsheets skip NUL, so a formula sign could hide behind it
+    safe = CSV_INNER_FORMULA_RE.sub(r"\g<0>'", text)
     if text and CSV_FORMULA_RE.match(text):
-        return "'" + text
-    return text
+        return "'" + safe
+    return safe
+
+
+def _check_json_depth(value: Any) -> None:
+    """Raises ValueError for too deep nesting. Goes level by level, so it cannot run out of stack itself."""
+    level = [value]
+    for _ in range(MAX_JSON_DEPTH):
+        level = [v for x in level if isinstance(x, (dict, list)) for v in (x.values() if isinstance(x, dict) else x)]
+    if level:
+        raise ValueError(f"nested deeper than {MAX_JSON_DEPTH} levels")
+
+
+def _netloc(url: str) -> Optional[str]:
+    """Host and port of an address, or None for one that cannot be read, such as "http://["."""
+    try:
+        return urlparse(url).netloc.lower()
+    except ValueError:
+        return None
 
 
 class EventBroker:
@@ -253,6 +287,36 @@ class IngestApp:
             public_base_url=config.public_base_url,
             on_label_callback=self._on_telegram_label,
         )
+        self._stop_cleaning = threading.Event()
+        self._cleaner: Optional[threading.Thread] = None
+
+    def erase_locations(self, dev_id: str) -> Optional[int]:
+        erased = self.storage.erase_locations(dev_id)
+        if erased is not None:
+            self.broker.publish("devices_updated", {"dev_id": dev_id})
+        return erased
+
+    def erase_old_locations(self) -> int:
+        if not self.config.location_days:
+            return 0
+        before = datetime.now(timezone.utc) - timedelta(days=self.config.location_days)
+        return self.storage.erase_locations_before(before.strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+    def start_cleaning(self) -> None:
+        """Erases old places now and then once a day."""
+
+        def loop() -> None:
+            while True:
+                try:
+                    self.erase_old_locations()
+                except Exception as exc:  # The next day it tries again, but the operator must know
+                    print(f"Old locations were NOT erased: {exc!r}", file=sys.stderr)
+                if self._stop_cleaning.wait(CLEANING_INTERVAL_SEC):
+                    return
+
+        if self.config.location_days and self._cleaner is None:
+            self._cleaner = threading.Thread(target=loop, name="location-cleaner", daemon=True)
+            self._cleaner.start()
 
     @property
     def fault_mode(self) -> str:
@@ -286,6 +350,7 @@ class IngestApp:
             "url": url,
             "sha256": active["sha256"],
             "size": active["size_bytes"],
+            "sig": active["sig"],  # Empty for an unsigned release: the cab then refuses to install it
         }
 
     def process_ingest(
@@ -327,15 +392,31 @@ class IngestApp:
         )
 
         fw_hint = self._ota_hint_for_fw(batch.fw, base_url=base_url)
-        if self.fault_mode == "drop_ack":
-            return HTTPStatus.OK, {"ack": [], "cfg": self.config.cfg_version, "fw": fw_hint}
-
-        return HTTPStatus.OK, {"ack": acked_ids, "cfg": self.config.cfg_version, "fw": fw_hint}
+        reply = {
+            "ack": [] if self.fault_mode == "drop_ack" else acked_ids,
+            "cfg": self.config.cfg_version,
+            "fw": fw_hint,
+        }
+        size = len(_json_bytes(reply))
+        if fw_hint is not None and size > MAX_CAB_REPLY_BYTES:
+            # The ack matters more: without it the cab sends the same records again
+            reply["fw"] = None
+            print(
+                f"[cab_ingest] {batch.dev_id}: update {fw_hint['ver']} not offered, "
+                f"the reply would take {size} bytes of {MAX_CAB_REPLY_BYTES}",
+                file=sys.stderr,
+            )
+        return HTTPStatus.OK, reply
 
     def run_demo_scenario(self, scenario: str) -> Dict[str, Any]:
         if not self.config.allow_demo_keys:
             raise PermissionError("Demo scenarios are disabled in production mode")
         batches = build_scenario_batch(scenario)
+        known = {v["dev_id"]: v for v in self.storage.get_fleet_overview()["vehicles"]}
+        for dev_id, dev_key, payload in batches:
+            # The key first: a real board may have the ID of a demo truck, and its data must stay
+            if dev_id in known and self.storage.verify_device_key(dev_id, dev_key) and add_heating(payload, known[dev_id]):
+                self.storage.hide_from_chart(dev_id, since_utc=payload["recs"][0]["t"])
         total_acked = 0
         for _dev_id, dev_key, payload in batches:
             code, resp = self.process_ingest(payload, dev_key)
@@ -352,14 +433,19 @@ class IngestApp:
         }
 
     def close(self) -> None:
+        self._stop_cleaning.set()
         self.broker.close()
         self.telegram.stop()
+        if self._cleaner is not None:
+            self._cleaner.join(timeout=5.0)
         self.storage.close()
 
 
 class CabIngestHttpServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    # The default queue of 5 resets connections as soon as two or three pages are opened at the same moment
+    request_queue_size = 128
 
     def __init__(
         self,
@@ -371,10 +457,13 @@ class CabIngestHttpServer(ThreadingHTTPServer):
         self.app = app
         self._worker_sem = threading.Semaphore(max_workers)
         self.console_sem = threading.Semaphore(max_workers - ingest_reserved)
+        # Connections whose worker waits for the client: silent, slow, or idle after an answer
+        self.waiting: Set[_DeadlineReader] = set()
+        self.waiting_lock = threading.Lock()
         super().__init__(server_address, CabIngestRequestHandler)
 
     def process_request(self, request: Any, client_address: Any) -> None:
-        if not self._worker_sem.acquire(blocking=False):
+        if not self._worker_sem.acquire(blocking=False) and not self._replace_waiting():
             self.shutdown_request(request)
             return
         t = threading.Thread(
@@ -384,34 +473,77 @@ class CabIngestHttpServer(ThreadingHTTPServer):
         )
         t.start()
 
+    def _replace_waiting(self) -> bool:
+        """Closes the connection that has waited for its client the longest and takes over its worker."""
+        for attempt in range(10):  # For a moment all of them may be busy with complete requests
+            with self.waiting_lock:
+                # First from the address that has the most of them, so that a flood pushes out mostly itself
+                count = Counter(r.ip for r in self.waiting)
+                longest = min(
+                    (r for r in self.waiting if r.replaceable), key=lambda r: (-count[r.ip], r.since), default=None
+                )
+                # One that has waited for a few milliseconds is in use, and some worker is probably about to finish
+                if longest is not None and (attempt or time.monotonic() - longest.since > 0.005):
+                    self.waiting.discard(longest)
+                    longest.interrupt()
+            if self._worker_sem.acquire(timeout=0.1 if attempt else 0.02):
+                return True
+        return False
+
     def _bounded_worker(self, request: Any, client_address: Any) -> None:
         try:
             self.process_request_thread(request, client_address)
         finally:
             self._worker_sem.release()
 
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        if not isinstance(sys.exc_info()[1], ConnectionError):  # A client that has gone is not our error
+            super().handle_error(request, client_address)
+
 
 class _DeadlineReader(io.RawIOBase):
     """Socket reader that also limits the time for one whole request, not only for one read."""
 
-    def __init__(self, sock: socket.socket, idle_sec: float) -> None:
+    def __init__(self, sock: socket.socket, idle_sec: float, server: CabIngestHttpServer, ip: str) -> None:
         super().__init__()
         self._sock = sock
         self._idle_sec = idle_sec
+        self._server = server
+        self.ip = ip
         self.deadline = 0.0
+        self.since = 0.0  # The start of the wait that is going on now
+        self.replaceable = True
+        self.interrupted = False
 
     def readable(self) -> bool:
         return True
 
     def readinto(self, buf: Any) -> int:
-        left = self.deadline - time.monotonic()
-        if left <= 0:
+        now = time.monotonic()
+        if self.interrupted:
+            raise socket.timeout("a newer connection needed the worker")
+        if now >= self.deadline:
             raise socket.timeout("request was not received in time")
-        self._sock.settimeout(min(self._idle_sec, left))
+        self._sock.settimeout(min(self._idle_sec, self.deadline - now))
+        self.since = now
+        with self._server.waiting_lock:
+            self._server.waiting.add(self)
         try:
-            return self._sock.recv_into(buf)
+            got = self._sock.recv_into(buf)
         finally:
+            with self._server.waiting_lock:
+                self._server.waiting.discard(self)
             self._sock.settimeout(self._idle_sec)  # Writing the response has its own limit
+        if self.interrupted and not got:  # An ordinary end of the stream would let half a request run
+            raise socket.timeout("a newer connection needed the worker")
+        return got
+
+    def interrupt(self) -> None:
+        self.interrupted = True  # For good: the next request on this connection would get a new deadline
+        try:
+            self._sock.shutdown(socket.SHUT_RD)  # Wakes up recv_into; a request that is already complete still gets its answer
+        except OSError:
+            pass  # The client has already gone
 
 
 class CabIngestRequestHandler(BaseHTTPRequestHandler):
@@ -419,22 +551,31 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
     socket_timeout_sec = 15.0
     # Headers and body together: enough for a 4 MiB OTA image at about 0.6 Mbit/s
     request_deadline_sec = 60.0
+    # The slowest that an answer may be read, in bytes per second: 4 MiB then take the 5 minutes of the Caddyfile
+    min_read_rate = 14_000
 
     def setup(self) -> None:
         self.request.settimeout(self.socket_timeout_sec)
         super().setup()
         self.rfile.close()
-        self._reader = _DeadlineReader(self.connection, self.socket_timeout_sec)
+        self._reader = _DeadlineReader(
+            self.connection, self.socket_timeout_sec, self.server, self.client_address[0]  # type: ignore[arg-type]
+        )
         self.rfile = io.BufferedReader(self._reader)
 
     def handle_one_request(self) -> None:
         self._reader.deadline = time.monotonic() + self.request_deadline_sec
+        self._reader.replaceable = True
         self._in_console_sem = False
+        self._body_unread = False
+        self.headers = self.MessageClass()  # Else a request that cannot be read is logged as the previous visitor's
         try:
             super().handle_one_request()
         finally:
             if self._in_console_sem:
                 self.server.console_sem.release()  # type: ignore[attr-defined]
+        if self._body_unread:
+            self._skip_body()
 
     def parse_request(self) -> bool:
         if not super().parse_request():
@@ -444,15 +585,27 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
         has_body = self.headers.get_all("Content-Length", []) not in ([], ["0"])
         if "Transfer-Encoding" in self.headers or (has_body and self.command in ("GET", "HEAD")):
             self.close_connection = True
-        if self.path.split("?", 1)[0] in INGEST_PATHS:
+        self._body_unread = has_body
+        if "\0" in self.path or _netloc(self.path) is None:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid_path"})
+            return False
+        if self.command == "POST" and self.path.split("?", 1)[0] in INGEST_PATHS:
             return True
         self._in_console_sem = self.server.console_sem.acquire(blocking=False)  # type: ignore[attr-defined]
         if not self._in_console_sem:
             self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "server_busy"})
+        # A console request that has begun, such as an OTA upload, is not cut off: it cannot take the reserved workers
+        self._reader.replaceable = not self._in_console_sem
         return self._in_console_sem
 
+    # Control characters from a request could clear the terminal or fake a log line; a lone 0x9b works like ESC [.
+    # The backslash is escaped too, or a typed "\x1b" would look like a real one.
+    _log_escapes = {c: f"\\x{c:02x}" for c in (*range(0x20), *range(0x7F, 0xA0))}
+    _log_escapes[ord("\\")] = "\\\\"
+
     def log_message(self, fmt: str, *args: Any) -> None:
-        sys.stderr.write(f"[cab_ingest] {self.address_string()} - {fmt % args}\n")
+        line = f"[cab_ingest] {self._client_ip()} - {fmt % args}"
+        sys.stderr.write(line.translate(self._log_escapes) + "\n")
 
     @property
     def app(self) -> IngestApp:
@@ -485,6 +638,11 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
         scheme = "https" if self._is_https() else "http"
         return f"{scheme}://{host}"
 
+    def end_headers(self) -> None:
+        if self._reader.interrupted and not self.close_connection:
+            self.send_header("Connection", "close")  # Nothing more is read from it, so a proxy must not use it again
+        super().end_headers()
+
     def _send_security_headers(self, *, is_api: bool) -> None:
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
@@ -500,7 +658,7 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
         *,
         extra_headers: Optional[List[Tuple[str, str]]] = None,
     ) -> None:
-        raw = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        raw = _json_bytes(body)
         self.send_response(status)
         self._send_security_headers(is_api=True)
         if status >= 400:
@@ -513,7 +671,7 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
-        self.wfile.write(raw)
+        self._write_body(raw)
 
     def _send_bytes(
         self,
@@ -534,9 +692,40 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(data)
+        self._write_body(data)
+
+    def _write_body(self, data: bytes) -> None:
+        # The limit is for the whole write, however steadily the client reads, so a large answer gets more time
+        self.connection.settimeout(self.socket_timeout_sec + len(data) / self.min_read_rate)
+        try:
+            self.wfile.write(data)
+        finally:
+            self.connection.settimeout(self.socket_timeout_sec)
+
+    def _header_text(self, name: str) -> str:
+        """A header that may hold Ukrainian text: http.client takes every byte of it for a latin-1 character."""
+        text = self.headers.get(name, "")
+        try:
+            text = text.encode("latin-1").decode("utf-8")
+        except UnicodeDecodeError:
+            pass  # The client did send latin-1
+        return text.strip()
+
+    def _skip_body(self) -> None:
+        """Takes in the body of a request that was answered without it.
+
+        Closing the connection over unread data resets it, and a client that is still sending sees that and not the answer.
+        """
+        self._reader.replaceable = True
+        try:
+            left = int(self.headers.get("Content-Length", "0"))
+            while left > 0 and (chunk := self.rfile.read(min(left, 65536))):
+                left -= len(chunk)
+        except (ValueError, OSError):  # A length that is not a number, or the client is too slow or has gone
+            self.close_connection = True
 
     def _read_exact(self, length: int) -> Optional[bytes]:
+        self._body_unread = False
         chunks: List[bytes] = []
         remaining = length
         while remaining > 0:
@@ -596,8 +785,12 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
         if prepare is not None:
             raw = prepare(raw)
         try:
-            return json.loads(raw.decode("utf-8")), None
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            body = json.loads(raw.decode("utf-8"))
+            _check_json_depth(body)
+            if prepare is None:  # A cab's record is stored without an unreadable text, a person is told about it
+                json.dumps(body, ensure_ascii=False).encode("utf-8")  # Raises for half of a surrogate pair
+            return body, None
+        except (ValueError, RecursionError) as exc:  # A plain ValueError: an integer with thousands of digits
             return None, (HTTPStatus.BAD_REQUEST, {"error": "invalid_json", "detail": str(exc)})
 
     def _extract_device_key(self) -> str:
@@ -616,9 +809,9 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
         return self.app.sessions.verify_token(token)
 
     def _check_csrf(self) -> bool:
-        if not self.app.config.auth_enabled:
-            return True
         fetch_site = self.headers.get("Sec-Fetch-Site", "").strip().lower()
+        if not self.app.config.auth_enabled:  # Scripts may do anything then, but not a foreign page in the same browser
+            return fetch_site in ("", "same-origin", "none")
         if fetch_site:
             if fetch_site not in ("same-origin", "none"):
                 return False
@@ -626,9 +819,9 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
             host = self.headers.get("Host", "").strip().lower()
             origin = self.headers.get("Origin", "").strip()
             referer = self.headers.get("Referer", "").strip()
-            if origin and host and urlparse(origin).netloc.lower() != host:
+            if origin and host and _netloc(origin) != host:
                 return False
-            if referer and host and urlparse(referer).netloc.lower() != host:
+            if referer and host and _netloc(referer) != host:
                 return False
 
         # Reject browser "simple" form content-types without custom header
@@ -657,7 +850,7 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
             return
 
-        if not target.is_file():
+        if not os.path.isfile(target):  # Path.is_file() raises for a name that is too long
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
             return
 
@@ -680,27 +873,26 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "too_many_sse_clients"})
             return
 
-        self.close_connection = True
-        self.send_response(HTTPStatus.OK)
-        self._send_security_headers(is_api=True)
-        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-        self.send_header("Connection", "close")
-        self.send_header("X-Accel-Buffering", "no")
-        self.end_headers()
+        try:  # From here on, or a client that has already gone would keep its place for ever
+            self.close_connection = True
+            self.send_response(HTTPStatus.OK)
+            self._send_security_headers(is_api=True)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Connection", "close")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
 
-        try:
             self.wfile.write(b'event: connected\ndata: {"ok":true}\n\n')
             self.wfile.flush()
             while True:
                 try:
                     frame = q.get(timeout=15.0)
-                    if frame is None:
-                        break
-                    self.wfile.write(frame.encode("utf-8"))
-                    self.wfile.flush()
                 except queue.Empty:
-                    self.wfile.write(b": keepalive\n\n")
-                    self.wfile.flush()
+                    frame = ": keepalive\n\n"
+                if frame is None or not self._current_user():  # The person has logged out or the session has expired
+                    break
+                self.wfile.write(frame.encode("utf-8"))
+                self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             pass
         finally:
@@ -722,7 +914,7 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
         suffix = "labeled" if labeled_only else "all"
 
         if fmt == "jsonl":
-            lines = [json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in rows]
+            lines = [json.dumps(r, ensure_ascii=False, separators=(",", ":")).translate(ARCHIVE_ESCAPES) for r in rows]
             payload = ("\n".join(lines) + ("\n" if lines else "")).encode("utf-8")
             self._send_bytes(
                 HTTPStatus.OK,
@@ -817,10 +1009,10 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
         if urlparse(self.path).path == "/api/health":
             self.send_response(HTTPStatus.OK)
             self._send_security_headers(is_api=True)
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-            return
-        self.send_response(HTTPStatus.NOT_FOUND)
+        else:
+            self.send_response(HTTPStatus.NOT_FOUND)
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -986,7 +1178,7 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
         # Spec 9.4 fault injection toggle: allows X-Admin-Token OR dispatcher session (when token unset)
         if path == "/api/admin/fault-mode":
             if self.app.config.admin_token:
-                provided = self.headers.get("X-Admin-Token", "").strip()
+                provided = self._header_text("X-Admin-Token")
                 if not hmac.compare_digest(
                     self.app.config.admin_token.encode("utf-8"), provided.encode("utf-8")
                 ):
@@ -1097,7 +1289,7 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
                 actor = str(payload.get("actor", f"web:{actor_user}")).strip() or f"web:{actor_user}"
             try:
                 updated = self.app.storage.set_alert_label(alert_id, label, note=note, labeled_by=actor)
-            except ValueError as exc:
+            except (ValueError, OverflowError) as exc:  # The second one: SQLite cannot hold such a number
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return
             if updated is None:
@@ -1123,6 +1315,7 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
                     fleet_name=str(payload.get("fleet_name", "Default Fleet")),
                     label=str(payload.get("label", "")),
                     raw_key=str(payload.get("key", "")) or None,
+                    driver_phone=str(payload.get("driver_phone") or ""),
                 )
             except ValueError as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
@@ -1147,6 +1340,21 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"ok": True, "device": rec, "device_key": new_key})
             return
 
+        # The driver or the company asked to erase where the truck has been
+        if path.startswith("/api/devices/") and path.endswith("/erase-locations"):
+            parts = path.strip("/").split("/")
+            if len(parts) != 4:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid_device_path"})
+                return
+            self._drain_optional_body()
+            dev_id = unquote(parts[2])
+            erased = self.app.erase_locations(dev_id)
+            if erased is None:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "device_not_found"})
+                return
+            self._send_json(HTTPStatus.OK, {"ok": True, "dev_id": dev_id, "erased": erased})
+            return
+
         # OTA Firmware Release Upload & Activation
         if path == "/api/ota/releases":
             ctype = self.headers.get("Content-Type", "").lower()
@@ -1156,7 +1364,8 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
                     self._send_json(err[0], err[1])  # type: ignore[index]
                     return
                 version = self.headers.get("X-FW-Version", "").strip()
-                notes = self.headers.get("X-FW-Notes", "").strip()
+                notes = self._header_text("X-FW-Notes")
+                sig = self.headers.get("X-FW-Sig", "").strip()
                 activate = self.headers.get("X-FW-Active", "0").strip().lower() in ("1", "true", "yes")
             else:
                 max_json = int(self.app.config.max_ota_bytes * 1.4) + 4096
@@ -1169,6 +1378,7 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
                     return
                 version = str(payload.get("version", "")).strip()
                 notes = str(payload.get("notes", "")).strip()
+                sig = str(payload.get("sig") or "").strip()
                 activate = bool(payload.get("activate", False))
                 b64_data = str(payload.get("data_b64", "")).strip()
                 try:
@@ -1183,6 +1393,7 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
                     data=raw_bin,
                     ota_dir=self.app.config.ota_dir,
                     notes=notes,
+                    sig=sig,
                     activate=activate,
                     max_bytes=self.app.config.max_ota_bytes,
                 )
@@ -1255,12 +1466,17 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
             if not isinstance(payload, dict):
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "body_must_be_object"})
                 return
-            updated = self.app.storage.update_device(
-                dev_id,
-                fleet_name=str(payload["fleet_name"]) if "fleet_name" in payload else None,
-                label=str(payload["label"]) if "label" in payload else None,
-                enabled=bool(payload["enabled"]) if "enabled" in payload else None,
-            )
+            try:
+                updated = self.app.storage.update_device(
+                    dev_id,
+                    fleet_name=str(payload["fleet_name"]) if "fleet_name" in payload else None,
+                    label=str(payload["label"]) if "label" in payload else None,
+                    enabled=bool(payload["enabled"]) if payload.get("enabled") is not None else None,
+                    driver_phone=str(payload["driver_phone"] or "") if "driver_phone" in payload else None,
+                )
+            except ValueError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
             if updated is None:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "device_not_found"})
                 return
@@ -1294,6 +1510,7 @@ def create_server(config: ServerConfig, silent_sleep_sec: float = 8.0) -> CabIng
     app = IngestApp(config=config, silent_sleep_sec=silent_sleep_sec)
     if config.telegram_poll_callbacks:
         app.telegram.start_polling()
+    app.start_cleaning()
     return CabIngestHttpServer((config.host, config.port), app)
 
 
@@ -1365,6 +1582,7 @@ def main() -> int:
     print(f"  Auth       : {auth_state}")
     print(f"  Database   : {cfg.db_path}")
     print(f"  JSONL log  : {cfg.jsonl_path}")
+    print(f"  Locations  : {f'erased after {cfg.location_days} days' if cfg.location_days else 'kept for ever'}")
     print(f"  Telegram   : {tg_state}")
     print(f"  Devices    : {len(srv.app.storage.list_registered_devices())} registered | fault_mode={srv.app.fault_mode}")
     for note in srv.app.device_notes:

@@ -98,6 +98,31 @@ def _build_wheels(
     ]
 
 
+def add_heating(payload: Dict[str, Any], before: Dict[str, Any], minutes: int = 10) -> bool:
+    """Puts the last minutes before an alarm into the payload, one record a minute as the cab sends them.
+
+    `before` is the truck as the server knows it. The chart then shows how the wheel heated up, not a sudden jump.
+    """
+    alarm = payload["recs"][-1]
+    if len(payload["recs"]) > 1 or not alarm["alarmId"] or not before["last_rec_utc"] or before["severity"] >= 2:
+        return False
+    end = datetime.strptime(alarm["t"], "%Y-%m-%dT%H:%M:%SZ")
+    old = {w["w"]: w["c"] for w in before["wheels"]}
+    for left in range(1, minutes):
+        share = (1 - left / minutes) ** 2.5
+        payload["recs"].insert(0, {
+            **alarm,
+            "id": _next_rec_id(17),
+            "t": (end - timedelta(minutes=left)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "type": "state",
+            "alarmId": 0,
+            "wheel": "",
+            "reason": "NORMAL",
+            "wheels": _build_wheels([(old.get(w["w"]) or w["c"]) * (1 - share) + w["c"] * share for w in alarm["wheels"]]),
+        })
+    return True
+
+
 def build_seed_batches() -> List[Tuple[str, str, Dict[str, Any]]]:
     """Builds 12 historical telemetry points per truck + one realistic warning on TR_002."""
     now = datetime.now(timezone.utc)
@@ -106,8 +131,9 @@ def build_seed_batches() -> List[Tuple[str, str, Dict[str, Any]]]:
     for t_idx, truck in enumerate(DEMO_TRUCKS):
         recs: List[Dict[str, Any]] = []
         base = truck["base_temps"]
+        quiet = 10 if t_idx == 0 else 0  # The first truck gets the alarms of the demo: leave time for its wheel to heat up
         for step in range(12):
-            ts = (now - timedelta(minutes=(11 - step) * 10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            ts = (now - timedelta(minutes=(11 - step) * 10 + quiet)).strftime("%Y-%m-%dT%H:%M:%SZ")
             wave = math.sin((step + t_idx) * 0.65) * 1.4
             temps = [round(b + wave + (step * 0.15 if truck["kmh"] > 0 else -step * 0.1), 1) for b in base]
             vibs = [0] * 8

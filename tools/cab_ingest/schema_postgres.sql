@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS devices (
     max_delta_c     REAL NOT NULL DEFAULT 0.0,
     hottest_wheel   TEXT NOT NULL DEFAULT '',
     alarm_reason    TEXT NOT NULL DEFAULT 'NORMAL',
+    muted           BOOLEAN NOT NULL DEFAULT FALSE,
     wheels_json     JSONB NOT NULL DEFAULT '[]'::jsonb,
     total_records   BIGINT NOT NULL DEFAULT 0
 );
@@ -41,6 +42,7 @@ CREATE TABLE IF NOT EXISTS telemetry_records (
     tractor_id      TEXT NOT NULL,
     trailer_id      TEXT NOT NULL,
     unbound         BOOLEAN NOT NULL DEFAULT FALSE,
+    muted           BOOLEAN NOT NULL DEFAULT FALSE,
     alarm_id        INTEGER NOT NULL DEFAULT 0,
     wheel_code      TEXT NOT NULL DEFAULT '',
     reason          TEXT NOT NULL DEFAULT 'NORMAL',
@@ -57,6 +59,12 @@ SELECT create_hypertable('telemetry_records', 'ts_utc', chunk_time_interval => I
 
 CREATE INDEX IF NOT EXISTS idx_tel_dev_ts ON telemetry_records (dev_id, ts_utc DESC);
 CREATE INDEX IF NOT EXISTS idx_tel_trailer_ts ON telemetry_records (trailer_id, ts_utc DESC) WHERE trailer_id <> '';
+
+-- A board whose places were erased on request: records measured before this moment are stored without a place
+CREATE TABLE IF NOT EXISTS location_erasures (
+    dev_id     TEXT PRIMARY KEY,
+    erased_utc TIMESTAMPTZ NOT NULL
+);
 
 -- Optional compression & retention (uncomment in production):
 -- ALTER TABLE telemetry_records SET (
@@ -88,6 +96,7 @@ CREATE TABLE IF NOT EXISTS alerts (
     tractor_id      TEXT NOT NULL,
     trailer_id      TEXT NOT NULL,
     unbound         BOOLEAN NOT NULL DEFAULT FALSE,
+    muted           BOOLEAN NOT NULL DEFAULT FALSE,
     alert_type      TEXT NOT NULL,
     alarm_id        INTEGER NOT NULL DEFAULT 0,
     severity        SMALLINT NOT NULL DEFAULT 2,
@@ -116,8 +125,10 @@ CREATE TABLE IF NOT EXISTS device_keys (
     label       TEXT NOT NULL DEFAULT '',
     enabled     BOOLEAN NOT NULL DEFAULT TRUE,
     created_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_utc TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    updated_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    driver_phone TEXT NOT NULL DEFAULT ''
 );
+ALTER TABLE device_keys ADD COLUMN IF NOT EXISTS driver_phone TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS deleted_devices (
     dev_id      TEXT PRIMARY KEY,
@@ -129,6 +140,7 @@ CREATE TABLE IF NOT EXISTS ota_releases (
     filename       TEXT NOT NULL,
     size_bytes     INTEGER NOT NULL,
     sha256         TEXT NOT NULL,
+    sig            TEXT NOT NULL DEFAULT '',
     notes          TEXT NOT NULL DEFAULT '',
     is_active      BOOLEAN NOT NULL DEFAULT FALSE,
     uploaded_utc   TIMESTAMPTZ NOT NULL DEFAULT NOW(),

@@ -29,12 +29,14 @@ def format_telegram_alert(alert: Dict[str, Any], public_base_url: str = "") -> T
     trailer = alert.get("trailer") or "без причепа"
     wheel_uk = alert.get("wheel_uk") or alert.get("wheel") or "—"
     reason_uk = alert.get("reason_uk") or alert.get("reason") or "Аномалія"
-    temp = alert.get("max_temp_c")
-    delta = alert.get("max_delta_c")
+    temp = alert.get("wheel_c", alert.get("max_temp_c"))
+    # The difference on the axle of this wheel. The largest one of the truck can belong to another axle.
+    pair = alert.get("pair_c")
+    delta = abs(temp - pair) if temp is not None and pair is not None else None
     kmh = alert.get("kmh")
-    lat = alert.get("lat")
-    lon = alert.get("lon")
     unbound = bool(alert.get("unbound", False))
+    if unbound:  # Only the wheel and the reason belong to the other truck, the numbers are of the one that heard it
+        temp = delta = kmh = None
 
     if alert_type == "moving_with_red":
         header = "СТІЙ — ВОДІЙ ПРОДОВЖУЄ РУХ ІЗ ЧЕРВОНОЮ ТРИВОГОЮ"
@@ -64,8 +66,11 @@ def format_telegram_alert(alert: Dict[str, Any], public_base_url: str = "") -> T
         if metrics:
             lines.append("Показники: " + " · ".join(metrics))
 
-    if lat is not None and lon is not None:
-        lines.append(f"Карта: https://maps.google.com/?q={lat:.5f},{lon:.5f}")
+    # The flag is about the modules of this truck, so it says nothing about another truck's trailer
+    if alert.get("muted") and not unbound and alert_type != "trailer_changed":
+        lines.append("Тривоги вимкнено (пробний режим): прилад міг не попередити водія")
+
+    # No place here: the server can erase it from its own files, but not from the chat
     if public_base_url:
         lines.append(f"Кабінет: {public_base_url}/#vehicle={alert.get('dev_id', '')}")
 

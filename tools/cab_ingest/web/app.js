@@ -1,1728 +1,667 @@
-/* TechBIT Fleet Dispatcher Console — Strict-CSP, zero-dependency, WCAG 2.2 AA client */
-(function () {
-  "use strict";
+// The dispatcher cabinet: loads the data, keeps it fresh and reacts to clicks. The pages themselves are in screens.js
+// and engineer.js, the wording is in words.js.
 
-  const SVG_NS = "http://www.w3.org/2000/svg";
-  const MAX_OTA_BYTES = 4 * 1024 * 1024;
+import { Chart } from "./chart.js";
+import { patch } from "./dom.js";
+import { engineerPage, MAX_FIRMWARE_BYTES, UNSIGNED } from "./engineer.js";
+import { FleetMap } from "./fleet_map.js";
+import { alarmsPage, firstWheel, loginPage, mapPage, noServerPage, trucksPage, truckPage } from "./screens.js";
+import { cap, clock, describe, errorText, headline, kind, kindWords, phoneText, place, temp, truckName, wheelAt } from "./words.js";
 
-  const ML_LABELS = [
-    { key: "brake_caliper", text: "Супорт / гальмо" },
-    { key: "bearing", text: "Підшипник" },
-    { key: "sensor_cable", text: "Датчик / кабель" },
-    { key: "false_alarm", text: "Хибна тривога" },
-  ];
+const $ = (id) => document.getElementById(id);
+const main = $("main");
 
-  const VIB_WORDS = ["норма", "підвищена", "висока"];
+const state = {
+  route: { page: "trucks", id: null },
+  login: false,
+  authEnabled: false,
+  fleet: null,
+  waiting: [],
+  answered: [],
+  detail: null,
+  devices: null,
+  ota: null,
+  wheel: null, // The one a person has chosen
+  first: null, // The one the page has chosen, see holdWheel()
+  hours: 24,
+  search: "",
+  phoneFor: null,
+  changing: null,
+  newKey: null,
+  confirm: null,
+  lostAt: null,
+  freshAt: null,
+};
 
-  const state = {
-    authEnabled: false,
-    authenticated: false,
-    user: null,
-    fleet: null,
-    vehicleDetail: null,
-    allAlerts: [],
-    devices: [],
-    otaReleases: [],
-    activeOta: null,
-    selectedDev: null,
-    selectedWheel: null,
-    historyHours: 0,
-    filter: "all",
-    search: "",
-    alertScope: "all",
-    activeTab: "alerts",
-    sse: null,
-    map: null,
-    toastTimer: null,
-    pollTimer: null,
-    refreshTimer: null,
-    refreshInFlight: false,
-    refreshQueued: false,
-    selectSeq: 0,
-    pendingConfirmKey: null,
-    confirmTimer: null,
-  };
+/* ---- Server ---- */
 
-  const $ = (id) => document.getElementById(id);
+class NeedsLogin extends Error {}
 
-  function el(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text !== undefined && text !== null) node.textContent = String(text);
-    return node;
-  }
-
-  function svgEl(tag, attrs) {
-    const node = document.createElementNS(SVG_NS, tag);
-    if (attrs) {
-      for (const [k, v] of Object.entries(attrs)) {
-        node.setAttribute(k, String(v));
-      }
-    }
-    return node;
-  }
-
-  function showToast(message) {
-    const toast = $("toast");
-    toast.textContent = message;
-    toast.hidden = false;
-    if (state.toastTimer) window.clearTimeout(state.toastTimer);
-    state.toastTimer = window.setTimeout(() => {
-      toast.hidden = true;
-    }, 3000);
-  }
-
-  function formatAgeUk(sec) {
-    if (sec === undefined || sec === null || sec > 900000) return "—";
-    if (sec < 60) return sec + " с тому";
-    const min = Math.floor(sec / 60);
-    if (min < 60) return min + " хв тому";
-    const hrs = Math.floor(min / 60);
-    return hrs + " год тому";
-  }
-
-  function formatShortTime(iso) {
-    if (!iso || iso.length < 19) return iso || "—";
-    return iso.slice(5, 10) + " " + iso.slice(11, 19);
-  }
-
-  function formatBytes(n) {
-    if (!n || n < 1024) return (n || 0) + " Б";
-    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " КБ";
-    return (n / (1024 * 1024)).toFixed(2) + " МБ";
-  }
-
-  function statusMeta(v) {
-    if (v.moving_with_red) return { label: "РУХ ІЗ СТІЙ", cls: "st-red", itemCls: "sev-red" };
-    if (v.status_code === "red") return { label: "СТІЙ", cls: "st-red", itemCls: "sev-red" };
-    if (v.status_code === "yellow") return { label: "Увага", cls: "st-yellow", itemCls: "sev-yellow" };
-    if (v.status_code === "offline") return { label: "Офлайн", cls: "st-offline", itemCls: "sev-offline" };
-    return { label: "В нормі", cls: "st-ok", itemCls: "sev-ok" };
-  }
-
-  function parseWheelCode(code) {
-    const m = /^([TP])([1-4])-([LR])$/.exec(code || "");
-    if (!m) return null;
-    return {
-      code,
-      trailer: m[1] === "P",
-      axle: Number(m[2]),
-      right: m[3] === "R",
-      partner: m[1] + m[2] + "-" + (m[3] === "R" ? "L" : "R"),
-    };
-  }
-
-  /* ---- Theme Switch (instant 1-frame snap per better-ui / Spec 8.3) ---- */
-  function applyTheme(theme, persist) {
-    const root = document.documentElement;
-    root.classList.add("theme-switching");
-    root.setAttribute("data-theme", theme);
-    const toggleBtn = $("theme-toggle");
-    if (toggleBtn) {
-      const isNight = theme === "night";
-      toggleBtn.setAttribute("aria-pressed", isNight ? "true" : "false");
-      toggleBtn.setAttribute("aria-label", isNight ? "Увімкнути денну тему" : "Увімкнути нічну тему");
-    }
-    void root.offsetHeight;
-    window.requestAnimationFrame(() => root.classList.remove("theme-switching"));
-    if (persist) {
-      try {
-        window.localStorage.setItem("techbit_theme", theme);
-      } catch (_e) {
-        /* ignore private mode */
-      }
-    }
-  }
-
-  function initTheme() {
-    let saved = "day";
-    try {
-      const stored = window.localStorage.getItem("techbit_theme");
-      if (stored === "night" || stored === "day") saved = stored;
-    } catch (_e) {
-      /* ignore */
-    }
-    applyTheme(saved, false);
-    $("theme-toggle").addEventListener("click", () => {
-      const cur = document.documentElement.getAttribute("data-theme");
-      applyTheme(cur === "night" ? "day" : "night", true);
-    });
-  }
-
-  /* ---- API Helpers ---- */
-  class AuthError extends Error {}
-
-  async function apiRequest(method, path, body) {
-    const opts = {
+async function api(method, path, body) {
+  let response;
+  try {
+    response = await fetch(path, {
       method,
       cache: "no-store",
       credentials: "same-origin",
-      headers: { "X-Requested-With": "fetch" },
-    };
-    if (body !== undefined) {
-      opts.headers["Content-Type"] = "application/json";
-      opts.body = JSON.stringify(body);
-    }
-    const resp = await fetch(path, opts);
-    if (resp.status === 401 && path !== "/api/auth/login") {
-      enterLoginGate();
-      throw new AuthError("Потрібна авторизація");
-    }
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(data.error || "HTTP " + resp.status);
-    return data;
-  }
-
-  const apiGet = (path) => apiRequest("GET", path);
-  const apiPost = (path, body) => apiRequest("POST", path, body);
-  const apiPatch = (path, body) => apiRequest("PATCH", path, body);
-  const apiDelete = (path) => apiRequest("DELETE", path);
-
-  /* ---- Auth Gate Lifecycle ---- */
-  function enterLoginGate() {
-    state.authenticated = false;
-    if (state.sse) {
-      state.sse.close();
-      state.sse = null;
-    }
-    if (state.pollTimer) {
-      window.clearInterval(state.pollTimer);
-      state.pollTimer = null;
-    }
-    $("app-root").hidden = true;
-    $("login-gate").hidden = false;
-    const passInput = $("login-pass");
-    passInput.value = "";
-    passInput.removeAttribute("aria-invalid");
-    passInput.removeAttribute("aria-describedby");
-    $("login-error").hidden = true;
-    passInput.focus();
-  }
-
-  function enterConsole(focusMain) {
-    state.authenticated = true;
-    $("login-gate").hidden = true;
-    $("app-root").hidden = false;
-    $("logout-btn").hidden = !state.authEnabled;
-    refreshAll();
-    connectSse();
-    if (!state.pollTimer) {
-      state.pollTimer = window.setInterval(refreshAll, 30000);
-    }
-    if (focusMain) {
-      $("main-workspace").focus();
-    }
-  }
-
-  async function bootAuth() {
-    try {
-      const me = await apiGet("/api/auth/me");
-      state.authEnabled = Boolean(me.auth_enabled);
-      state.user = me.user || null;
-      if (state.authEnabled && !me.authenticated) {
-        enterLoginGate();
-        return;
-      }
-      enterConsole(false);
-    } catch (err) {
-      showToast("Помилка запуску: " + err.message);
-    }
-  }
-
-  /* ---- Data Refresh (Debounced & Race-Safe) ---- */
-  function scheduleRefresh() {
-    if (state.refreshTimer) return;
-    state.refreshTimer = window.setTimeout(() => {
-      state.refreshTimer = null;
-      refreshAll();
-    }, 220);
-  }
-
-  async function loadVehicleDetail(devId) {
-    if (!devId) {
-      state.vehicleDetail = null;
-      return;
-    }
-    const qs = `?hours=${state.historyHours}&limit=160`;
-    return apiGet("/api/vehicles/" + encodeURIComponent(devId) + qs);
-  }
-
-  async function refreshAll() {
-    if (state.authEnabled && !state.authenticated) return;
-    if (state.refreshInFlight) {
-      state.refreshQueued = true;
-      return;
-    }
-    state.refreshInFlight = true;
-    const reqSeq = ++state.selectSeq;
-    try {
-      const [fleet, alertsResp, devResp, otaResp] = await Promise.all([
-        apiGet("/api/fleet"),
-        apiGet("/api/alerts?limit=80"),
-        apiGet("/api/devices"),
-        apiGet("/api/ota/releases"),
-      ]);
-      state.fleet = fleet;
-      state.allAlerts = alertsResp.alerts || [];
-      state.devices = devResp.devices || [];
-      state.otaReleases = otaResp.releases || [];
-      state.activeOta = otaResp.active || null;
-
-      if (fleet.vehicles.length > 0) {
-        const stillExists = fleet.vehicles.some((v) => v.dev_id === state.selectedDev);
-        if (!stillExists) {
-          state.selectedDev = fleet.vehicles[0].dev_id;
-          state.selectedWheel = null;
-        }
-      } else {
-        state.selectedDev = null;
-        state.vehicleDetail = null;
-      }
-
-      if (state.selectedDev) {
-        const detail = await loadVehicleDetail(state.selectedDev);
-        if (reqSeq === state.selectSeq) {
-          state.vehicleDetail = detail;
-        }
-      }
-
-      renderAll();
-    } catch (err) {
-      if (!(err instanceof AuthError)) {
-        showToast("Помилка оновлення: " + err.message);
-      }
-    } finally {
-      state.refreshInFlight = false;
-      if (state.refreshQueued) {
-        state.refreshQueued = false;
-        scheduleRefresh();
-      }
-    }
-  }
-
-  async function selectVehicle(devId) {
-    if (state.selectedDev === devId && state.vehicleDetail) return;
-    state.selectedDev = devId;
-    state.selectedWheel = null;
-    const reqSeq = ++state.selectSeq;
-    try {
-      const detail = await loadVehicleDetail(devId);
-      if (reqSeq !== state.selectSeq) return;
-      state.vehicleDetail = detail;
-      renderAll();
-    } catch (err) {
-      if (!(err instanceof AuthError)) {
-        showToast("Не вдалося завантажити фуру: " + err.message);
-      }
-    }
-  }
-
-  function switchTab(tab, moveFocus) {
-    state.activeTab = tab;
-    let activeTabBtn = null;
-    document.querySelectorAll(".tab-btn").forEach((b) => {
-      const sel = b.dataset.tab === tab;
-      b.classList.toggle("is-active", sel);
-      b.setAttribute("aria-selected", sel ? "true" : "false");
-      b.tabIndex = sel ? 0 : -1;
-      if (sel) activeTabBtn = b;
+      headers: { "X-Requested-With": "fetch", ...(body && { "Content-Type": "application/json" }) },
+      body: body && JSON.stringify(body),
+      // Without a limit a connection that hangs would leave old data on the page and no word about it
+      signal: AbortSignal.timeout?.(body?.data_b64 ? 120000 : 15000),
     });
-    if (moveFocus && activeTabBtn) activeTabBtn.focus();
-    ["alerts", "map", "hitch", "fleet", "ops"].forEach((id) => {
-      const panel = $("panel-" + id);
-      if (panel) panel.hidden = id !== tab;
-    });
-    if (tab === "map") {
-      ensureMap();
-      if (state.map) {
-        state.map.setData(
-          (state.fleet && state.fleet.vehicles) || [],
-          state.selectedDev,
-          (state.vehicleDetail && state.vehicleDetail.history) || []
-        );
-        window.requestAnimationFrame(() => state.map && state.map.invalidateSize());
-      }
-    }
+  } catch (_e) {
+    throw new Error("offline");
   }
-
-  function ensureMap() {
-    if (state.map || typeof window.TechBitFleetMap !== "function") return;
-    const stage = $("fleet-map-stage");
-    if (!stage) return;
-    state.map = new window.TechBitFleetMap(stage, {
-      onSelectVehicle: (devId) => selectVehicle(devId),
-    });
+  const data = await response.json().catch(() => {
+    if (response.ok) throw new Error("offline"); // The answer broke off half-way
+    return {};
+  });
+  if (response.status === 401 && path !== "/api/auth/login" && data.error !== "invalid_admin_token") {
+    openLogin();
+    throw new NeedsLogin("login");
   }
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  return data;
+}
 
-  /* ---- Render Fleet Rail ---- */
-  function renderControls() {
-    const f = state.fleet;
-    if (!f) return;
+const get = (path) => api("GET", path);
+const post = (path, body = {}) => api("POST", path, body);
+const device = (id) => `/api/devices/${encodeURIComponent(id)}`;
 
-    $("cnt-all").textContent = String(f.counts.total);
-    $("cnt-red").textContent = String(f.counts.red);
-    $("cnt-yellow").textContent = String(f.counts.yellow);
-    $("cnt-ok").textContent = String(f.counts.ok);
-    $("cnt-offline").textContent = String(f.counts.offline);
-
-    const unrev = Number(f.unreviewed_alerts || 0);
-    $("unreviewed-badge").hidden = unrev <= 0;
-    $("unreviewed-count").textContent = String(unrev);
-
-    const labeled = Number(f.labeled_alerts || 0);
-    $("ml-labeled-note").textContent = `${labeled} розмічених для ML`;
-
-    $("demo-controls").hidden = !f.demo_enabled;
-    $("empty-seed-btn").hidden = !f.demo_enabled;
-
-    if (f.vehicles.length > 0 && f.vehicles[0].fleet_name) {
-      $("fleet-title").textContent = f.vehicles[0].fleet_name;
-    }
-
-    document.querySelectorAll(".filter-chip").forEach((btn) => {
-      const active = btn.dataset.filter === state.filter;
-      btn.classList.toggle("is-active", active);
-      btn.setAttribute("aria-pressed", active ? "true" : "false");
-    });
-  }
-
-  function renderFleetList() {
-    const listEl = $("fleet-list");
-    const activeEl = document.activeElement;
-    const focusedDev =
-      activeEl && listEl.contains(activeEl) ? activeEl.dataset.devId || null : null;
-
-    listEl.replaceChildren();
-
-    const vehicles = (state.fleet && state.fleet.vehicles) || [];
-    const q = state.search.trim().toLowerCase();
-
-    const filtered = vehicles.filter((v) => {
-      if (state.filter === "red" && v.status_code !== "red" && v.status_code !== "moving_red") return false;
-      if (state.filter === "yellow" && v.status_code !== "yellow") return false;
-      if (state.filter === "ok" && v.status_code !== "ok") return false;
-      if (state.filter === "offline" && v.status_code !== "offline") return false;
-      if (q) {
-        const hay = [v.tractor, v.trailer, v.dev_id, v.label, v.hottest_wheel].join(" ").toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-
-    $("fleet-empty").hidden = vehicles.length > 0;
-    $("fleet-filter-empty").hidden = !(vehicles.length > 0 && filtered.length === 0);
-
-    let refocusBtn = null;
-    for (const v of filtered) {
-      const meta = statusMeta(v);
-      const itemWrap = el("div");
-      itemWrap.setAttribute("role", "listitem");
-
-      const btn = el("button", "truck-item " + meta.itemCls + (v.dev_id === state.selectedDev ? " is-selected" : ""));
-      btn.type = "button";
-      btn.dataset.devId = v.dev_id;
-      btn.setAttribute("aria-pressed", v.dev_id === state.selectedDev ? "true" : "false");
-      btn.addEventListener("click", () => selectVehicle(v.dev_id));
-
-      const top = el("div", "ti-top");
-      const pair = v.trailer ? v.tractor + " · " + v.trailer : v.tractor;
-      top.appendChild(el("span", "ti-pair tabular-nums", pair));
-      top.appendChild(el("span", "ti-badge " + meta.cls, meta.label));
-      btn.appendChild(top);
-
-      const mid = el("div", "ti-mid");
-      mid.appendChild(el("span", "", v.label || v.dev_id));
-      const hotTxt =
-        v.max_temp_c !== null && v.max_temp_c !== undefined
-          ? v.max_temp_c.toFixed(0) + "°C" + (v.hottest_wheel ? " · " + v.hottest_wheel : "")
-          : "—";
-      mid.appendChild(el("span", "ti-hot tabular-nums", hotTxt));
-      btn.appendChild(mid);
-
-      const bot = el("div", "ti-bottom");
-      const leftInfo = el("span", "tabular-nums");
-      if (v.low_vbus) {
-        leftInfo.className = "ti-vbus-warn tabular-nums";
-        leftInfo.textContent = "USB " + v.vbus.toFixed(2) + " В";
-      } else {
-        leftInfo.textContent =
-          (v.kmh !== null && v.kmh !== undefined ? v.kmh + " км/год" : "без GNSS") +
-          (v.max_delta_c > 0 ? " · Δ+" + v.max_delta_c.toFixed(1) + "°" : "");
-      }
-      bot.appendChild(leftInfo);
-      bot.appendChild(el("span", "tabular-nums", formatAgeUk(v.age_sec)));
-      btn.appendChild(bot);
-
-      itemWrap.appendChild(btn);
-      listEl.appendChild(itemWrap);
-      if (focusedDev && v.dev_id === focusedDev) refocusBtn = btn;
-    }
-
-    if (refocusBtn) {
-      refocusBtn.focus({ preventScroll: true });
-    }
-  }
-
-  /* ---- Render Selected Vehicle Workspace ---- */
-  function renderVehicleHeader(v) {
-    const meta = statusMeta(v);
-    $("vh-pair").textContent = v.trailer ? v.tractor + " · " + v.trailer : v.tractor + " (без причепа)";
-    const badge = $("vh-status-badge");
-    badge.textContent = meta.label;
-    badge.className = "status-badge " + meta.cls;
-
-    $("vh-sub").textContent =
-      (v.label ? v.label + " · " : "") +
-      "Кабіна " + v.dev_id + " · v" + (v.fw || "—") +
-      " · Оновлено " + formatAgeUk(v.age_sec);
-
-    $("vh-kmh").textContent = v.kmh !== null && v.kmh !== undefined ? v.kmh + " км/год" : "—";
-    $("vh-temp-delta").textContent =
-      v.max_temp_c !== null && v.max_temp_c !== undefined
-        ? v.max_temp_c.toFixed(1) + "°C / Δ +" + (v.max_delta_c || 0).toFixed(1) + "°"
-        : "—";
-
-    const vbusEl = $("vh-vbus");
-    if (v.vbus !== null && v.vbus !== undefined) {
-      vbusEl.textContent = v.vbus.toFixed(2) + " В" + (v.low_vbus ? " (слабка)" : "");
-      vbusEl.classList.toggle("is-warn", Boolean(v.low_vbus));
-    } else {
-      vbusEl.textContent = "—";
-      vbusEl.classList.remove("is-warn");
-    }
-
-    const coordsEl = $("vh-coords");
-    coordsEl.replaceChildren();
-    if (v.lat !== null && v.lon !== null && v.lat !== undefined && v.lon !== undefined) {
-      const wrap = el("span", "coords-inline");
-      const a = el("a", "tabular-nums", v.lat.toFixed(4) + ", " + v.lon.toFixed(4));
-      a.href = "https://maps.google.com/?q=" + v.lat.toFixed(5) + "," + v.lon.toFixed(5);
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-      wrap.appendChild(a);
-
-      const mapBtn = el("button", "link-btn", "На карті");
-      mapBtn.type = "button";
-      mapBtn.addEventListener("click", () => {
-        switchTab("map", false);
-        if (state.map) state.map.focusSelected();
-      });
-      wrap.appendChild(mapBtn);
-      coordsEl.appendChild(wrap);
-    } else {
-      coordsEl.textContent = "Немає GNSS";
-    }
-
-    const banner = $("critical-banner");
-    if (v.status_code === "red" || v.moving_with_red) {
-      banner.hidden = false;
-      $("banner-title").textContent = v.moving_with_red
-        ? "СТІЙ — ВОДІЙ ПРОДОВЖУЄ РУХ ІЗ ЧЕРВОНОЮ ТРИВОГОЮ"
-        : "СТІЙ — КРИТИЧНА ТРИВОГА КОЛЕСА";
-      $("banner-detail").textContent =
-        (v.hottest_wheel_uk || v.hottest_wheel || "") +
-        " · " + (v.reason_uk || v.reason) +
-        (v.max_temp_c !== null ? " (" + v.max_temp_c.toFixed(1) + "°C, Δ+" + v.max_delta_c.toFixed(1) + "°)" : "");
-      const mapLink = $("banner-map-link");
-      if (v.lat !== null && v.lon !== null) {
-        mapLink.hidden = false;
-        mapLink.href = "https://maps.google.com/?q=" + v.lat.toFixed(5) + "," + v.lon.toFixed(5);
-      } else {
-        mapLink.hidden = true;
-      }
-    } else {
-      banner.hidden = true;
-    }
-  }
-
-  /* ---- Dynamic Multi-Axle Schematic (Supports T1..T4 and P1..P4) ---- */
-  function buildAxlePlan(wheelMap) {
-    const tractorAxles = new Set([1, 2]);
-    const trailerAxles = new Set([1, 2, 3]);
-    for (const code of Object.keys(wheelMap)) {
-      const p = parseWheelCode(code);
-      if (!p) continue;
-      if (p.trailer) trailerAxles.add(p.axle);
-      else tractorAxles.add(p.axle);
-    }
-    return {
-      tractor: [...tractorAxles].sort((a, b) => a - b),
-      trailer: [...trailerAxles].sort((a, b) => a - b),
-    };
-  }
-
-  function renderSchematic(v, preserveFocusCode) {
-    const stage = $("schematic-stage");
-    const activeEl = document.activeElement;
-    const focusedCode =
-      preserveFocusCode ||
-      (activeEl && stage.contains(activeEl) ? activeEl.dataset.wheelCode || null : null);
-
-    stage.replaceChildren();
-
-    const wheelMap = {};
-    for (const w of v.wheels || []) {
-      wheelMap[w.w] = w;
-    }
-
-    if (!state.selectedWheel || !wheelMap[state.selectedWheel]) {
-      state.selectedWheel =
-        (v.hottest_wheel && wheelMap[v.hottest_wheel] ? v.hottest_wheel : null) ||
-        (v.wheels && v.wheels.length > 0 ? v.wheels[0].w : "T1-L");
-    }
-
-    const plan = buildAxlePlan(wheelMap);
-    const trailerHeard = Object.keys(wheelMap).some((code) => code.startsWith("P"));
-    const stepY = 50;
-    const tStartY = 26;
-    const tEndY = tStartY + (plan.tractor.length - 1) * stepY;
-    const hitchY = tEndY + 42;
-    const pStartY = hitchY + 26;
-    const pEndY = pStartY + (plan.trailer.length - 1) * stepY;
-    const totalH = Math.max(300, pEndY + 54);
-
-    const svg = svgEl("svg", {
-      class: "truck-svg",
-      viewBox: `0 0 220 ${totalH}`,
-      role: "group",
-      "aria-label": "Інтерактивна схема коліс тягача і причепа",
-    });
-
-    // Tractor chassis + cab nose up
-    svg.appendChild(svgEl("rect", { x: 84, y: 12, width: 52, height: 34, rx: 10, fill: "var(--chassis)" }));
-    svg.appendChild(
-      svgEl("rect", {
-        x: 92,
-        y: 42,
-        width: 36,
-        height: Math.max(66, tEndY + 34 - 42),
-        rx: 4,
-        fill: "var(--chassis)",
+async function load() {
+  const { page, id } = state.route;
+  const hours = page === "map" ? 24 : state.hours;
+  const none = Promise.resolve(null);
+  const [fleet, waiting, detail, answered, devices, ota] = await Promise.all([
+    get("/api/fleet"),
+    get("/api/alerts?limit=200&unreviewed=1"),
+    id
+      ? get(`/api/vehicles/${encodeURIComponent(id)}?hours=${hours}&limit=160`).catch((err) => {
+        if (err.message === "vehicle_not_found") return null;
+        throw err;
       })
-    );
-    // Hitch bar
-    svg.appendChild(svgEl("rect", { x: 106, y: hitchY - 4, width: 8, height: 22, rx: 3, fill: "var(--axle-bar)" }));
-    // Trailer frame
-    svg.appendChild(
-      svgEl("rect", {
-        x: 84,
-        y: pStartY - 12,
-        width: 52,
-        height: Math.max(120, pEndY + 48 - (pStartY - 12)),
-        rx: 6,
-        fill: "var(--chassis-trailer)",
-        stroke: "var(--border-strong)",
-        "stroke-width": 1.2,
-      })
-    );
+      : none,
+    page === "alarms" ? get("/api/alerts?limit=200") : none,
+    page === "engineer" ? get("/api/devices") : none,
+    page === "engineer" ? get("/api/ota/releases") : none,
+  ]);
+  announce(state.fleet, fleet);
+  if (detail) detail.hours = hours;
+  Object.assign(state, { fleet, waiting: waiting.alerts, detail, freshAt: new Date(), lostAt: null });
+  if (answered) state.answered = answered.alerts.filter((a) => a.mechanic_label !== "unreviewed");
+  if (devices) state.devices = devices.devices;
+  if (ota) state.ota = ota;
+}
 
-    const rows = [
-      ...plan.tractor.map((axle, idx) => ({ trailer: false, axle, y: tStartY + idx * stepY })),
-      ...plan.trailer.map((axle, idx) => ({ trailer: true, axle, y: pStartY + idx * stepY })),
-    ];
+let running = null;
+let again = false;
+let timer = 0;
 
-    let refocusNode = null;
-    for (const row of rows) {
-      const ay = row.y + 19;
-      svg.appendChild(svgEl("rect", { x: 76, y: ay - 2, width: 68, height: 4, rx: 2, fill: "var(--axle-bar)" }));
+/** One load at a time. A change that comes meanwhile starts one more load, so whoever waits here gets the newest data. */
+function refresh() {
+  if (state.login) return Promise.resolve();
+  if (running) again = true;
+  else running = reload();
+  return running;
+}
 
-      const prefix = (row.trailer ? "P" : "T") + row.axle;
-      const hasLeft = Boolean(wheelMap[prefix + "-L"]);
-      const hasRight = Boolean(wheelMap[prefix + "-R"]);
-
-      // An axle without sensors renders as a dashed outline: any the trailer does not report, or the lift axle P1 when it is silent
-      if (row.trailer && !hasLeft && !hasRight && (trailerHeard || row.axle === 1)) {
-        for (const mx of [56, 142]) {
-          svg.appendChild(
-            svgEl("rect", {
-              x: mx,
-              y: row.y,
-              width: 22,
-              height: 38,
-              rx: 5,
-              fill: "none",
-              stroke: "var(--border-strong)",
-              "stroke-width": 1.5,
-              "stroke-dasharray": "3 2",
-            })
-          );
-        }
-        continue;
-      }
-
-      for (const side of [
-        { right: false, x: 56, tx: 48, anchor: "end", code: prefix + "-L" },
-        { right: true, x: 142, tx: 172, anchor: "start", code: prefix + "-R" },
-      ]) {
-        const w = wheelMap[side.code];
-        const isSelected = side.code === state.selectedWheel;
-        const sev = w ? Number(w.sev ?? 0) : -1;
-        const hasTemp = Boolean(w && !w.open && w.c !== null && w.c !== undefined);
-
-        let fill = "var(--offline)";
-        if (sev >= 3) fill = "var(--danger)";
-        else if (sev === 2) fill = "var(--warn)";
-        else if (sev >= 0) fill = "var(--ok)";
-
-        const g = svgEl("g", {
-          class: "wheel-btn-g",
-          tabindex: "0",
-          role: "button",
-          "data-wheel-code": side.code,
-          "aria-label":
-            side.code +
-            (hasTemp
-              ? ": " + Number(w.c).toFixed(1) + " градусів"
-              : w && w.open
-                ? ": обрив датчика"
-                : ": немає даних"),
-          "aria-pressed": isSelected ? "true" : "false",
-        });
-
-        const onChooseWheel = () => {
-          state.selectedWheel = side.code;
-          renderSchematic(v, side.code);
-          if (state.vehicleDetail) {
-            renderTrendChart(state.vehicleDetail.history);
-          }
-        };
-        g.addEventListener("click", onChooseWheel);
-        g.addEventListener("keydown", (ev) => {
-          if (ev.key === "Enter" || ev.key === " ") {
-            ev.preventDefault();
-            onChooseWheel();
-          }
-        });
-
-        g.appendChild(
-          svgEl("rect", {
-            x: side.right ? side.x - 4 : side.x - 44,
-            y: row.y - 4,
-            width: 70,
-            height: 46,
-            rx: 8,
-            fill: "transparent",
-            "pointer-events": "all",
-          })
-        );
-
-        g.appendChild(
-          svgEl("rect", {
-            class: "wheel-hit-ring",
-            x: side.x - 4,
-            y: row.y - 4,
-            width: 30,
-            height: 46,
-            rx: 8,
-            fill: "none",
-            stroke: isSelected ? "var(--accent-text)" : "transparent",
-            "stroke-width": 2.2,
-          })
-        );
-
-        g.appendChild(
-          svgEl("rect", {
-            x: side.x,
-            y: row.y,
-            width: 22,
-            height: 38,
-            rx: 5,
-            fill: w && sev >= 0 ? fill : "var(--surface)",
-            stroke: w && sev >= 0 ? "none" : "var(--border-strong)",
-            "stroke-width": w && sev >= 0 ? 0 : 1.5,
-          })
-        );
-
-        if (sev >= 2) {
-          const glyph = svgEl("text", {
-            x: side.x + 11,
-            y: row.y + 24,
-            "text-anchor": "middle",
-            fill: sev >= 3 ? "#ffffff" : "var(--wheel-warn-glyph)",
-            "font-size": "14",
-            "font-weight": "700",
-            "font-family": "var(--font-sans)",
-          });
-          glyph.textContent = sev >= 3 ? "×" : "!";
-          g.appendChild(glyph);
-        }
-
-        const lbl = svgEl("text", {
-          x: side.tx,
-          y: row.y + 24,
-          "text-anchor": side.anchor,
-          fill: sev >= 3 ? "var(--danger)" : sev === 2 ? "var(--warn)" : "var(--text)",
-          "font-size": "12",
-          "font-weight": sev >= 2 ? "700" : "600",
-          "font-family": "var(--font-mono)",
-        });
-        lbl.textContent = hasTemp ? Math.round(Number(w.c)) + "°" : w && w.open ? "ERR" : "—";
-        g.appendChild(lbl);
-
-        svg.appendChild(g);
-        if (focusedCode && side.code === focusedCode) refocusNode = g;
-      }
+async function reload() {
+  try {
+    do {
+      again = false;
+      await load();
+      render();
+    } while (again);
+  } catch (err) {
+    if (!(err instanceof NeedsLogin)) {
+      state.lostAt = state.freshAt || new Date();
+      render();
     }
-
-    stage.appendChild(svg);
-    renderWheelInspector(wheelMap);
-    if (refocusNode) {
-      refocusNode.focus({ preventScroll: true });
-    }
+  } finally {
+    running = null;
+    clearTimeout(timer);
+    timer = setTimeout(refresh, state.lostAt ? 5000 : 30000);
   }
+}
 
-  function renderWheelInspector(wheelMap) {
-    const code = state.selectedWheel || "T1-L";
-    const parsed = parseWheelCode(code);
-    const w = wheelMap[code];
-    const partnerCode = parsed ? parsed.partner : "";
-    const partner = partnerCode ? wheelMap[partnerCode] : null;
+let burst = 0;
+/** Several changes in a row cost one load, and none of them waits for the changes after it. */
+function refreshSoon() {
+  burst = burst || setTimeout(() => {
+    burst = 0;
+    refresh();
+  }, 220);
+}
 
-    $("wi-loc").textContent = parsed
-      ? (parsed.trailer ? "Причіп" : "Тягач") +
-        " · вісь " + parsed.axle + " · " + (parsed.right ? "праве" : "ліве")
-      : code;
-    $("wi-code").textContent = code;
-
-    const noteEl = $("wi-note");
-    noteEl.classList.remove("is-danger");
-
-    if (!w || w.open || w.c === null || w.c === undefined) {
-      $("wi-temp").textContent = w && w.open ? "Обрив" : "—";
-      $("wi-delta").textContent = "Різниця на осі: немає даних";
-      $("wi-vib-word").textContent = w ? VIB_WORDS[Math.max(0, Math.min(2, Number(w.vib || 0)))] : "—";
-      noteEl.textContent = w && w.open ? "Перевірте кабель або термопару цього колеса." : "";
-      $("wi-vib-bars").querySelectorAll(".vib-seg").forEach((seg) => {
-        seg.className = "vib-seg";
-      });
-      return;
-    }
-
-    $("wi-temp").textContent = Number(w.c).toFixed(1) + "°C";
-    const deltaEl = $("wi-delta");
-    deltaEl.replaceChildren();
-    if (partner && !partner.open && partner.c !== null && partner.c !== undefined) {
-      const diff = Number(w.c) - Number(partner.c);
-      const sign = diff >= 0 ? "+" : "";
-      deltaEl.appendChild(document.createTextNode("Різниця на осі: " + sign + diff.toFixed(1) + "°C "));
-      deltaEl.appendChild(el("span", "wi-partner", "(проти " + partnerCode + ")"));
-    } else {
-      deltaEl.textContent = "Різниця на осі: —";
-    }
-
-    const vibIdx = Math.max(0, Math.min(2, Number(w.vib || 0)));
-    $("wi-vib-word").textContent = VIB_WORDS[vibIdx];
-    const segCls = vibIdx >= 2 ? "is-danger" : vibIdx === 1 ? "is-warn" : "is-ok";
-    $("wi-vib-bars").querySelectorAll(".vib-seg").forEach((seg, idx) => {
-      seg.className = "vib-seg" + (idx <= vibIdx ? " " + segCls : "");
-    });
-
-    if (w.sev >= 3) {
-      noteEl.textContent = "Критичний рівень — потрібна негайна перевірка вузла.";
-      noteEl.classList.add("is-danger");
-    } else if (w.sev === 2) {
-      noteEl.textContent = "Попередження — контролюйте температуру й перевірте на найближчій стоянці.";
-    } else {
-      noteEl.textContent = "";
-    }
+let stream = null;
+function listen() {
+  if (stream) stream.close();
+  stream = new EventSource("/api/stream");
+  // "connected" comes after every reconnection: something could have happened in between
+  for (const type of ["connected", "fleet_update", "alert_labeled", "fault_mode", "devices_updated", "ota_updated"]) {
+    stream.addEventListener(type, refreshSoon);
   }
+  stream.onerror = () => {
+    refreshSoon();
+    // The browser reconnects by itself unless the server refused the stream, for example because too many pages are open
+    if (stream && stream.readyState === EventSource.CLOSED && !state.login) setTimeout(listen, 30000);
+  };
+}
 
-  /* ---- Render Per-Wheel & Fleet SVG Trend Chart (Pointer + Keyboard Scrubbing) ---- */
-  function wheelTempInPoint(pt, wheelCode) {
-    if (wheelCode && Array.isArray(pt.wheels)) {
-      const found = pt.wheels.find((w) => w.w === wheelCode);
-      if (found && !found.open && found.c !== undefined && found.c !== null) return Number(found.c);
-    }
-    return pt.max_temp_c !== null && pt.max_temp_c !== undefined ? Number(pt.max_temp_c) : null;
+/* ---- Login ---- */
+
+function openLogin() {
+  if (stream) stream.close();
+  stream = null;
+  clearTimeout(timer);
+  Object.assign(state, { login: true, authEnabled: true });
+  render();
+  $("pass").focus();
+}
+
+function openCabinet() {
+  state.login = false;
+  listen();
+  refresh();
+}
+
+async function start() {
+  clearTimeout(timer);
+  try {
+    const me = await get("/api/auth/me");
+    state.authEnabled = Boolean(me.auth_enabled);
+    if (state.authEnabled && !me.authenticated) openLogin();
+    else openCabinet();
+  } catch (_e) {
+    state.lostAt = new Date();
+    render();
+    timer = setTimeout(start, 5000);
   }
+}
 
-  function renderTrendChart(history) {
-    const stage = $("chart-stage");
-    stage.replaceChildren();
+/* ---- Pages ---- */
 
-    const wheelCode = state.selectedWheel || "";
-    $("leg-wheel-label").textContent = wheelCode ? `Колесо ${wheelCode} (°C)` : "Макс. колесо (°C)";
+const PAGES = {
+  trucks: { title: "машини", draw: trucksPage },
+  truck: { title: "машина", draw: truckPage },
+  map: { title: "карта", draw: mapPage },
+  alarms: { title: "тривоги", draw: alarmsPage },
+  engineer: { title: "для інженера", draw: engineerPage },
+};
 
-    const pts = (history || []).filter((h) => h.max_temp_c !== null && h.max_temp_c !== undefined);
-    if (pts.length < 2) {
-      stage.appendChild(el("p", "empty-desc", "Недостатньо точок за обраний період (потрібно мінімум 2 пакети)."));
-      $("chart-caption").textContent = "Спробуйте ширший період («Усі» або «24г»)";
-      return;
-    }
+function readRoute() {
+  const [page, id = null] = location.hash.slice(1).split("=");
+  const known = id && /^[A-Za-z0-9_-]{3,24}$/.test(id) ? id : null;
+  if (page === "vehicle" && known) return { page: "truck", id: known }; // The address in Telegram messages
+  if (page === "map") return { page, id: known };
+  if (page === "engineer" && known === "new") return { page, id: null, field: "dev_id" }; // Straight to the form of a new unit
+  return { page: page === "alarms" || page === "engineer" ? page : "trucks", id: null };
+}
 
-    const W = 520;
-    const H = 228;
-    const padL = 42;
-    const padR = 14;
-    const padT = 16;
-    const padB = 28;
-    const innerW = W - padL - padR;
-    const innerH = H - padT - padB;
+/** A new red alarm is said out loud by a screen reader, whatever page is open. */
+function announce(before, now) {
+  if (!before) return;
+  const known = new Set(before.vehicles.filter((v) => kind(v) === "stop").map((v) => v.dev_id));
+  const fresh = now.vehicles.filter((v) => kind(v) === "stop" && !known.has(v.dev_id));
+  const plain = (v) => describe(v).flat(9).filter(Boolean).map((p) => p.hot || p).join("");
+  if (fresh.length) $("say").textContent = fresh.map((v) => `${truckName(v)}. ${plain(v)}`).join(" ");
+}
 
-    const wheelSeries = pts.map((p) => {
-      const v = wheelTempInPoint(p, wheelCode);
-      return v !== null ? v : Number(p.max_temp_c);
-    });
-    const maxSeries = pts.map((p) => Number(p.max_temp_c));
-
-    const maxVal = Math.max(105, ...maxSeries, ...wheelSeries) + 5;
-    const minVal = 0;
-
-    const xOf = (i) => padL + (i / (pts.length - 1)) * innerW;
-    const yOf = (val) => padT + innerH - ((val - minVal) / (maxVal - minVal)) * innerH;
-
-    const svg = svgEl("svg", {
-      class: "chart-svg",
-      viewBox: `0 0 ${W} ${H}`,
-      tabindex: "0",
-      role: "img",
-      "aria-label": `Графік температури колеса ${wheelCode || "макс"}. Натисніть стрілки вліво або вправо для перегляду точок`,
-    });
-
-    for (const tick of [0, 35, 70, 95]) {
-      if (tick > maxVal) continue;
-      const y = yOf(tick);
-      const isWarn = tick === 70;
-      const isCrit = tick === 95;
-      svg.appendChild(
-        svgEl("line", {
-          x1: padL,
-          x2: W - padR,
-          y1: y,
-          y2: y,
-          stroke: isCrit ? "var(--danger)" : isWarn ? "var(--warn)" : "var(--border)",
-          "stroke-opacity": isCrit || isWarn ? "0.45" : "0.85",
-          "stroke-dasharray": isCrit || isWarn ? "4 3" : "none",
-          "stroke-width": 1,
-        })
-      );
-      const tLbl = svgEl("text", {
-        x: padL - 6,
-        y: y + 4,
-        "text-anchor": "end",
-        fill: isCrit ? "var(--danger)" : isWarn ? "var(--warn)" : "var(--text-muted)",
-        "font-size": "11",
-        "font-family": "var(--font-mono)",
-      });
-      tLbl.textContent = tick + "°";
-      svg.appendChild(tLbl);
-    }
-
-    const deltaPoints = pts.map((p, i) => `${xOf(i).toFixed(1)},${yOf(Number(p.max_delta_c || 0)).toFixed(1)}`).join(" ");
-    const maxPoints = maxSeries.map((v, i) => `${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(" ");
-    const wheelPoints = wheelSeries.map((v, i) => `${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(" ");
-
-    svg.appendChild(
-      svgEl("polyline", {
-        points: deltaPoints,
-        fill: "none",
-        stroke: "var(--ok)",
-        "stroke-width": 2,
-        "stroke-linejoin": "round",
-        "stroke-linecap": "round",
-      })
-    );
-    svg.appendChild(
-      svgEl("polyline", {
-        points: maxPoints,
-        fill: "none",
-        stroke: "var(--text-muted)",
-        "stroke-opacity": "0.65",
-        "stroke-width": 1.6,
-        "stroke-dasharray": "4 3",
-        "stroke-linejoin": "round",
-      })
-    );
-    svg.appendChild(
-      svgEl("polyline", {
-        points: wheelPoints,
-        fill: "none",
-        stroke: "var(--accent-text)",
-        "stroke-width": 2.5,
-        "stroke-linejoin": "round",
-        "stroke-linecap": "round",
-      })
-    );
-
-    pts.forEach((p, i) => {
-      const sev = Number(p.severity || 0);
-      if (sev >= 2 || i === pts.length - 1) {
-        svg.appendChild(
-          svgEl("circle", {
-            cx: xOf(i),
-            cy: yOf(wheelSeries[i]),
-            r: sev >= 2 ? 4.5 : 3.5,
-            fill: sev >= 3 ? "var(--danger)" : sev === 2 ? "var(--warn)" : "var(--accent-text)",
-            stroke: "var(--surface)",
-            "stroke-width": 1.5,
-          })
-        );
-      }
-    });
-
-    const hoverLine = svgEl("line", {
-      x1: padL,
-      x2: padL,
-      y1: padT,
-      y2: padT + innerH,
-      stroke: "var(--accent-text)",
-      "stroke-width": 1,
-      "stroke-dasharray": "2 2",
-      opacity: "0",
-    });
-    const hoverDot = svgEl("circle", {
-      cx: padL,
-      cy: padT,
-      r: 4.5,
-      fill: "var(--accent-text)",
-      stroke: "var(--surface)",
-      "stroke-width": 1.5,
-      opacity: "0",
-    });
-    svg.appendChild(hoverLine);
-    svg.appendChild(hoverDot);
-
-    const labelIdxs = [0, Math.floor((pts.length - 1) / 2), pts.length - 1];
-    for (const idx of labelIdxs) {
-      const lbl = svgEl("text", {
-        x: xOf(idx),
-        y: H - 8,
-        "text-anchor": idx === 0 ? "start" : idx === pts.length - 1 ? "end" : "middle",
-        fill: "var(--text-muted)",
-        "font-size": "11",
-        "font-family": "var(--font-mono)",
-      });
-      lbl.textContent = (pts[idx].ts_utc || "").slice(11, 16);
-      svg.appendChild(lbl);
-    }
-
-    const lastIdx = pts.length - 1;
-    let activeIdx = lastIdx;
-    const defaultCaption =
-      `Показано ${pts.length} знімків · ${wheelCode || "Макс."}: ${wheelSeries[lastIdx].toFixed(1)}°C, макс. парку ${maxSeries[lastIdx].toFixed(1)}°C, Δ +${Number(pts[lastIdx].max_delta_c || 0).toFixed(1)}°C`;
-    $("chart-caption").textContent = defaultCaption;
-
-    function highlightPoint(idx) {
-      activeIdx = Math.max(0, Math.min(pts.length - 1, idx));
-      const px = xOf(activeIdx);
-      const py = yOf(wheelSeries[activeIdx]);
-      hoverLine.setAttribute("x1", px.toFixed(1));
-      hoverLine.setAttribute("x2", px.toFixed(1));
-      hoverLine.setAttribute("opacity", "0.75");
-      hoverDot.setAttribute("cx", px.toFixed(1));
-      hoverDot.setAttribute("cy", py.toFixed(1));
-      hoverDot.setAttribute("opacity", "1");
-
-      const p = pts[activeIdx];
-      const kmhTxt = p.kmh !== null && p.kmh !== undefined ? ` · ${p.kmh} км/год` : "";
-      $("chart-caption").textContent =
-        `${formatShortTime(p.ts_utc)} UTC · ${wheelCode || "Колесо"}: ${wheelSeries[activeIdx].toFixed(1)}°C · Макс: ${maxSeries[activeIdx].toFixed(1)}°C · Δ +${Number(p.max_delta_c || 0).toFixed(1)}°C${kmhTxt}`;
-    }
-
-    function clearHighlight() {
-      hoverLine.setAttribute("opacity", "0");
-      hoverDot.setAttribute("opacity", "0");
-      $("chart-caption").textContent = defaultCaption;
-    }
-
-    svg.addEventListener("pointermove", (ev) => {
-      const rect = svg.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const svgX = ((ev.clientX - rect.left) / rect.width) * W;
-      const ratio = Math.max(0, Math.min(1, (svgX - padL) / innerW));
-      highlightPoint(Math.round(ratio * (pts.length - 1)));
-    });
-    svg.addEventListener("pointerleave", clearHighlight);
-    svg.addEventListener("blur", clearHighlight);
-    svg.addEventListener("keydown", (ev) => {
-      if (ev.key === "ArrowLeft") {
-        ev.preventDefault();
-        highlightPoint(activeIdx - 1);
-      } else if (ev.key === "ArrowRight") {
-        ev.preventDefault();
-        highlightPoint(activeIdx + 1);
-      } else if (ev.key === "Home") {
-        ev.preventDefault();
-        highlightPoint(0);
-      } else if (ev.key === "End") {
-        ev.preventDefault();
-        highlightPoint(pts.length - 1);
-      }
-    });
-
-    stage.appendChild(svg);
+function drawFrame() {
+  const { fleet, login, lostAt, route } = state;
+  const stop = fleet && !login ? fleet.vehicles.filter((v) => kind(v) === "stop").length : 0;
+  const lost = lostAt && fleet && !login;
+  document.title = [stop && `Зупинити: ${stop}`, lost && "Немає зв’язку", `WheelGuard: ${login ? "вхід" : PAGES[route.page].title}`].filter(Boolean).join(" | ");
+  document.body.dataset.page = login ? "login" : route.page;
+  $("nav").hidden = login;
+  $("foot").hidden = login || !fleet;
+  for (const link of document.querySelectorAll("[data-page]:not(body)")) {
+    const here = link.dataset.page === route.page || (link.dataset.page === "trucks" && route.page === "truck");
+    if (here) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
   }
+  const strip = lost ? `Немає зв’язку із сервером. Тут дані на ${clock(lostAt.toISOString())}, пробуємо під’єднатися.` : "";
+  if ($("strip").textContent !== strip) $("strip").textContent = strip;
+  $("strip").hidden = !strip;
+  if (!fleet) return;
+  const names = new Set(fleet.vehicles.map((v) => v.fleet_name));
+  $("fleet").textContent = !login && names.size === 1 ? [...names][0] : "";
+  $("demo").hidden = !fleet.vehicles.some((v) => v.fleet_name.endsWith("(Демо)")); // The name is set in config.py
+  $("logout").hidden = !state.authEnabled;
+}
 
-  /* ---- Render Ledger Panels ---- */
-  function renderAlerts() {
-    const container = $("alerts-list");
-    container.replaceChildren();
+/**
+ * A red alarm has to be seen whatever is open. The first page shows its trucks itself until it is scrolled down, the
+ * pages of one truck show that truck. For all other trucks to stop there is a red line under the menu.
+ */
+function drawUrgent() {
+  const { fleet, login, route } = state;
+  const seen = (v) => {
+    if (route.page !== "trucks") return v.dev_id === route.id;
+    const card = main.querySelector(`[data-key="stop-${v.dev_id}"]`);
+    return Boolean(card) && card.getBoundingClientRect().bottom > 120;
+  };
+  const rest = fleet && !login ? fleet.vehicles.filter((v) => kind(v) === "stop" && !seen(v)) : [];
+  const text = rest.length === 1 ? `${truckName(rest[0])}: ${kindWords(rest[0])}` : rest.length ? headline(rest) : "";
+  const line = $("urgent");
+  if (line.firstElementChild.textContent !== text) line.firstElementChild.textContent = text;
+  line.href = rest.length === 1 ? `#vehicle=${rest[0].dev_id}` : "#trucks";
+  line.hidden = !text;
+}
 
-    const list =
-      state.alertScope === "vehicle" && state.vehicleDetail
-        ? state.vehicleDetail.alerts || []
-        : state.allAlerts || [];
+/** The wheel shown first stays there while the state of the truck is the same, so the chart does not swap its lines. */
+function holdWheel() {
+  const v = state.route.page === "truck" && state.fleet.vehicles.find((x) => x.dev_id === state.route.id);
+  if (!v) return;
+  const what = kind(v);
+  const why = [v.dev_id, what, what === "stop" || what === "check" ? v.hottest_wheel : ""].join();
+  if (state.first && state.first.why === why && wheelAt(v, state.first.code)) return;
+  state.first = { why, code: firstWheel(v) };
+}
 
-    if (list.length === 0) {
-      container.appendChild(el("p", "empty-desc", "Подій і тривог поки немає."));
-      return;
-    }
+function drawChart() {
+  const host = main.querySelector('[data-own="chart"]');
+  if (!host) return;
+  const { detail, route } = state;
+  const ready = detail && detail.vehicle.dev_id === route.id && detail.hours === state.hours;
+  host.classList.toggle("busy", !ready);
+  if (!ready) return;
+  const code = state.wheel || state.first.code;
+  const at = place(code);
+  host.chart = host.chart || new Chart(host);
+  // Other trucks report every few seconds. Their news must not redraw the chart under the mouse.
+  const same = JSON.stringify([code, state.hours, Math.floor(Date.now() / (state.hours * 72000)), detail.history]);
+  if (host.chart.same === same) return;
+  host.chart.same = same;
+  host.chart.set(
+    detail.history.map((p) => ({
+      ts: p.ts_utc,
+      t: Date.parse(p.ts_utc),
+      kmh: p.kmh,
+      values: [code, at.pair].map((c) => temp(p.wheels.find((w) => w.w === c))),
+    })),
+    [cap(at.side), `${cap(at.otherSide)} навпроти`],
+    state.hours,
+  );
+}
 
-    for (const a of list) {
-      const row = el("article", "alert-row sev-" + a.severity);
+const mapView = { lat: 49.0, lon: 27.5, zoom: 6, moved: false };
+function drawMap() {
+  const host = main.querySelector('[data-own="map"]');
+  if (!host) return;
+  const { route, fleet, detail } = state;
+  host.map = host.map || new FleetMap(host, { view: mapView, onPick: (id) => { location.hash = `map=${id}`; } });
+  const card = main.querySelector(".panel.open");
+  const covered = card && getComputedStyle(card).position === "absolute" ? card.offsetHeight : 0;
+  host.map.set(fleet.vehicles, route.id, detail && detail.vehicle.dev_id === route.id ? detail.history : [], covered);
+}
 
-      const head = el("div", "ar-head");
-      const title = el("div", "ar-title");
-      const pair = a.trailer ? a.tractor + " · " + a.trailer : a.tractor || a.dev_id;
-      title.appendChild(el("span", "ar-pair tabular-nums", pair));
-      const badgeCls = a.severity >= 3 ? "st-red" : a.severity === 2 ? "st-yellow" : "st-offline";
-      title.appendChild(el("span", "ti-badge " + badgeCls, a.type_uk));
-      if (a.unbound) {
-        title.appendChild(el("span", "ti-badge st-yellow", "Чужий причіп"));
-      }
-      head.appendChild(title);
-      head.appendChild(el("span", "ar-time tabular-nums", formatShortTime(a.ts_utc) + " UTC"));
-      row.appendChild(head);
+let shape = "";
+let arrived = false;
 
-      const body = el("div", "ar-body");
-      const descParts = [];
-      if (a.wheel_uk && a.wheel_uk !== "—") descParts.push(a.wheel_uk);
-      if (a.reason_uk && a.type !== "trailer_changed") descParts.push(a.reason_uk);
-      if (a.max_temp_c !== null && a.max_temp_c !== undefined && a.type !== "trailer_changed") {
-        descParts.push(a.max_temp_c.toFixed(1) + "°C (Δ+" + Number(a.max_delta_c || 0).toFixed(1) + "°)");
-      }
-      body.appendChild(el("span", "", descParts.join(" · ") || "Зміна конфігурації зчіпки"));
-
-      if (a.lat !== null && a.lon !== null && a.lat !== undefined && a.lon !== undefined) {
-        const mapA = el("a", "", "Google Maps");
-        mapA.href = "https://maps.google.com/?q=" + a.lat.toFixed(5) + "," + a.lon.toFixed(5);
-        mapA.target = "_blank";
-        mapA.rel = "noopener noreferrer";
-        body.appendChild(mapA);
-      }
-      row.appendChild(body);
-
-      if (a.severity >= 2 && a.type !== "trailer_changed") {
-        const actions = el("div", "ar-actions");
-        for (const opt of ML_LABELS) {
-          const b = el("button", "lbl-btn" + (a.mechanic_label === opt.key ? " is-chosen" : ""), opt.text);
-          b.type = "button";
-          b.setAttribute("aria-pressed", a.mechanic_label === opt.key ? "true" : "false");
-          b.addEventListener("click", async () => {
-            b.disabled = true;
-            try {
-              await apiPost("/api/alerts/" + a.id + "/label", { label: opt.key });
-              showToast("Мітку збережено: " + opt.text);
-              await refreshAll();
-            } catch (err) {
-              showToast("Помилка збереження мітки: " + err.message);
-            } finally {
-              b.disabled = false;
-            }
-          });
-          actions.appendChild(b);
-        }
-        const metaTxt =
-          a.mechanic_label !== "unreviewed"
-            ? a.mechanic_label_uk + (a.labeled_by ? " (" + a.labeled_by + ")" : "")
-            : "Очікує розмітки";
-        actions.appendChild(el("span", "ar-label-meta", metaTxt));
-        row.appendChild(actions);
-      }
-
-      container.appendChild(row);
-    }
+function paint() {
+  drawFrame();
+  if (state.login) patch(main, loginPage());
+  else if (!state.fleet) {
+    if (!state.lostAt) return;
+    patch(main, noServerPage());
+  } else {
+    holdWheel();
+    patch(main, PAGES[state.route.page].draw(state));
+    drawChart();
+    drawMap();
   }
+  drawUrgent();
+  main.removeAttribute("aria-busy");
+  if (!arrived) return;
+  scrollTo(0, 0);
+  if (state.route.field && !state.devices) return; // The list above the form is still loading and would move it
+  arrived = false;
+  const field = $(state.route.field);
+  (field || main.querySelector("h1"))?.focus({ preventScroll: true });
+  if (field) field.scrollIntoView({ block: "center" });
+}
 
-  function renderHitchHistory(hitches) {
-    const tbody = $("hitch-tbody");
-    tbody.replaceChildren();
-    if (!hitches || hitches.length === 0) {
-      const tr = el("tr");
-      const td = el("td", "", "Записів історії зчіпок ще немає.");
-      td.colSpan = 4;
-      tr.appendChild(td);
-      tbody.appendChild(tr);
-      return;
-    }
-    for (const h of hitches) {
-      const tr = el("tr");
-      tr.appendChild(el("td", "font-mono", h.tractor));
-      tr.appendChild(el("td", "font-mono", h.trailer));
-      tr.appendChild(el("td", "font-mono tabular-nums", formatShortTime(h.from_utc)));
-      tr.appendChild(el("td", "font-mono tabular-nums", h.to_utc ? formatShortTime(h.to_utc) : "Активна зараз"));
-      tbody.appendChild(tr);
-    }
+/**
+ * When a truck changes its place, for example an alarm lifts it out of the calm list, the browser moves it there
+ * and its small drawing grows into the big one. Everything else is redrawn at once: a click during a movement is lost.
+ */
+let movedAt = -Infinity;
+function render() {
+  const { page, id } = state.route;
+  const trucks = state.fleet && !state.login && (page === "trucks" || page === "truck");
+  const next = trucks ? JSON.stringify([page, id, page === "trucks" && state.fleet.vehicles.map((v) => [v.dev_id, kind(v)])]) : "";
+  const moved = shape && next && next !== shape;
+  shape = next;
+  if (moved) movedAt = performance.now();
+  if (moved && document.startViewTransition && document.visibilityState === "visible" && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    // The page is painted even when the browser skips the movement, for example in a hidden tab
+    document.startViewTransition(paint).ready.catch(() => {});
+  } else {
+    paint();
   }
+}
 
-  function showRevealedKey(devId, rawKey) {
-    $("reveal-dev-id").textContent = devId;
-    $("reveal-key-value").textContent = rawKey;
-    $("new-key-callout").hidden = false;
+addEventListener("hashchange", () => {
+  const route = readRoute();
+  if (route.page === state.route.page && route.id === state.route.id) return;
+  arrived = route.page !== "map" || state.route.page !== "map";
+  Object.assign(state, { route, wheel: null, first: null, phoneFor: null, changing: null, newKey: null });
+  render();
+  refresh();
+});
+
+let scrolled = 0;
+addEventListener("scroll", () => {
+  scrolled = scrolled || requestAnimationFrame(() => {
+    scrolled = 0;
+    if (state.route.page === "trucks") drawUrgent();
+  });
+}, { passive: true });
+
+// The map fills the window under the lines about alarms and the connection, however high they are
+new ResizeObserver(([news]) => document.documentElement.style.setProperty("--news", `${news.contentRect.height}px`)).observe($("news"));
+
+/* ---- Actions ---- */
+
+let toastTimer = 0;
+function toast(text) {
+  $("toast").textContent = text;
+  $("toast").classList.add("shown");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("toast").classList.remove("shown"), 4000);
+}
+
+/** Runs a request from a button: the button waits, a failure is explained in words. */
+async function run(button, work) {
+  button.setAttribute("aria-disabled", "true"); // Unlike "disabled" it does not throw the keyboard out of the button
+  try {
+    await work();
+    await refresh();
+  } catch (err) {
+    if (!(err instanceof NeedsLogin)) toast(errorText(err));
+  } finally {
+    button.removeAttribute("aria-disabled");
   }
+}
 
-  /* Two-click inline confirmation prevents accidental key rotation / deletion */
-  function armConfirm(key, onConfirmed) {
-    if (state.pendingConfirmKey === key) {
-      state.pendingConfirmKey = null;
-      if (state.confirmTimer) window.clearTimeout(state.confirmTimer);
-      onConfirmed();
-      return;
-    }
-    state.pendingConfirmKey = key;
-    renderFleetAdminPanel();
-    if (state.confirmTimer) window.clearTimeout(state.confirmTimer);
-    state.confirmTimer = window.setTimeout(() => {
-      state.pendingConfirmKey = null;
-      renderFleetAdminPanel();
+/** The form goes away together with the focus, so the focus moves to the button of the same truck, never to another driver. */
+function closePhone() {
+  const id = state.phoneFor;
+  state.phoneFor = null;
+  render();
+  const card = main.querySelector(`[data-key="stop-${id}"], [data-key="check-${id}"], [data-key="about"], [data-key="panel"]`);
+  if (card) (card.querySelector('[data-action="phone-edit"]') || card.querySelector('[data-key="call"]'))?.focus({ preventScroll: true });
+}
+
+let confirmTimer = 0;
+let armedAt = 0;
+function confirmed(name) {
+  const yes = state.confirm === name;
+  if (yes && performance.now() - armedAt < 700) return false; // The second half of a double click is not a yes
+  clearTimeout(confirmTimer);
+  state.confirm = yes ? null : name;
+  if (!yes) {
+    armedAt = performance.now();
+    confirmTimer = setTimeout(() => {
+      state.confirm = null;
+      render();
     }, 4500);
   }
+  render();
+  return yes;
+}
 
-  function renderFleetAdminPanel() {
-    const tbody = $("devices-tbody");
-    tbody.replaceChildren();
-    const devices = state.devices || [];
+let answerFrom = 0;
 
-    if (devices.length === 0) {
-      const tr = el("tr");
-      const td = el("td", "", "Зареєстрованих плат ще немає.");
-      td.colSpan = 4;
-      tr.appendChild(td);
-      tbody.appendChild(tr);
-    } else {
-      for (const d of devices) {
-        const tr = el("tr");
-
-        const tdName = el("td");
-        tdName.appendChild(el("div", "font-mono", d.dev_id));
-        const sub = (d.label ? d.label + " · " : "") + d.fleet_name + (d.enabled ? "" : " (вимкнено)");
-        tdName.appendChild(el("div", "ota-meta", sub));
-        tr.appendChild(tdName);
-
-        const tdFw = el("td", "font-mono tabular-nums");
-        tdFw.textContent = d.fw ? "v" + d.fw : "немає пакетів";
-        tr.appendChild(tdFw);
-
-        const tdKey = el("td", "font-mono key-cell");
-        tdKey.textContent = "••••" + (d.key_hint || "****");
-        tr.appendChild(tdKey);
-
-        const tdAct = el("td");
-        const actWrap = el("div", "row-actions");
-
-        const rotKey = "rot:" + d.dev_id;
-        const rotArmed = state.pendingConfirmKey === rotKey;
-        const rotBtn = el("button", "btn btn-sm " + (rotArmed ? "btn-primary" : "btn-secondary"), rotArmed ? "Підтвердити ключ?" : "Новий ключ");
-        rotBtn.type = "button";
-        rotBtn.addEventListener("click", () => {
-          armConfirm(rotKey, async () => {
-            try {
-              const res = await apiPost("/api/devices/" + encodeURIComponent(d.dev_id) + "/rotate-key", {});
-              showRevealedKey(d.dev_id, res.device_key);
-              showToast("Ключ оновлено для " + d.dev_id);
-              await refreshAll();
-            } catch (err) {
-              showToast("Помилка ротації: " + err.message);
-            }
-          });
-        });
-        actWrap.appendChild(rotBtn);
-
-        const togBtn = el("button", "btn btn-sm btn-secondary", d.enabled ? "Вимкнути" : "Увімкнути");
-        togBtn.type = "button";
-        togBtn.addEventListener("click", async () => {
-          try {
-            await apiPatch("/api/devices/" + encodeURIComponent(d.dev_id), { enabled: !d.enabled });
-            showToast((d.enabled ? "Вимкнено " : "Увімкнено ") + d.dev_id);
-            await refreshAll();
-          } catch (err) {
-            showToast("Помилка оновлення: " + err.message);
-          }
-        });
-        actWrap.appendChild(togBtn);
-
-        const delKey = "del:" + d.dev_id;
-        const delArmed = state.pendingConfirmKey === delKey;
-        const delBtn = el("button", "btn btn-sm " + (delArmed ? "btn-primary" : "btn-danger-ghost"), delArmed ? "Підтвердити?" : "Видалити");
-        delBtn.type = "button";
-        delBtn.addEventListener("click", () => {
-          armConfirm(delKey, async () => {
-            try {
-              await apiDelete("/api/devices/" + encodeURIComponent(d.dev_id));
-              showToast("Борт видалено: " + d.dev_id);
-              await refreshAll();
-            } catch (err) {
-              showToast("Помилка видалення: " + err.message);
-            }
-          });
-        });
-        actWrap.appendChild(delBtn);
-
-        tdAct.appendChild(actWrap);
-        tr.appendChild(tdAct);
-        tbody.appendChild(tr);
-      }
+const actions = {
+  skip: () => main.focus(),
+  async retry(el) {
+    el.disabled = true;
+    await (state.authEnabled || state.fleet ? refresh() : start());
+    el.disabled = false;
+  },
+  theme() {
+    const root = document.documentElement;
+    root.dataset.theme = root.dataset.theme === "day" ? "night" : "day";
+    try {
+      localStorage.setItem("wheelguard_theme", root.dataset.theme);
+    } catch (_e) {
+      // Private mode: the choice lives until the page is closed
     }
-
-    const statusEl = $("ota-active-status");
-    statusEl.replaceChildren();
-    if (state.activeOta) {
-      statusEl.appendChild(
-        document.createTextNode(
-          `Активна роздача: v${state.activeOta.version} (${formatBytes(state.activeOta.size_bytes)}, завантажень: ${state.activeOta.download_count}) `
-        )
-      );
-      const pauseBtn = el("button", "btn btn-sm btn-secondary", "Призупинити OTA");
-      pauseBtn.type = "button";
-      pauseBtn.addEventListener("click", async () => {
-        try {
-          await apiPost("/api/ota/deactivate", {});
-          showToast("Роздачу OTA призупинено");
-          await refreshAll();
-        } catch (err) {
-          showToast("Помилка OTA: " + err.message);
-        }
+    nameTheme();
+  },
+  logout: (el) => run(el, async () => {
+    await post("/api/auth/logout");
+    openLogin();
+  }),
+  wheel(el) {
+    state.wheel = el.dataset.wheel;
+    render();
+  },
+  hours(el) {
+    state.hours = Number(el.dataset.hours);
+    render();
+    refresh();
+  },
+  "phone-edit"(el) {
+    state.phoneFor = el.dataset.id;
+    render();
+    main.querySelector(".phoneForm input").select();
+  },
+  "phone-cancel": closePhone,
+  answer(el) {
+    // The next alarm slides under the finger. The second half of a double tap must not answer it too.
+    if (performance.now() < answerFrom) return;
+    answerFrom = Infinity;
+    const ids = el.dataset.ids.split(",");
+    const said = el.dataset.label === "unreviewed" ? "відповідь прибрано" : el.textContent.toLowerCase();
+    const about = [...state.waiting, ...state.answered, ...(state.detail ? state.detail.alerts : [])].find((a) => String(a.id) === ids[0]);
+    const truck = about && state.fleet.vehicles.find((v) => v.dev_id === about.dev_id);
+    run(el, async () => {
+      for (const id of ids) await post(`/api/alerts/${id}/label`, { label: el.dataset.label });
+      state.changing = null;
+      toast(`Записано: ${truck ? `${truckName(truck)}, ` : ""}${said}`);
+    }).finally(() => {
+      answerFrom = performance.now() + 900;
+    });
+  },
+  "answer-change"(el) {
+    state.changing = Number(el.dataset.id);
+    render();
+    main.querySelector('.ask [aria-pressed="true"]')?.focus({ preventScroll: true });
+  },
+  "answer-keep"() {
+    const id = state.changing;
+    state.changing = null;
+    render();
+    main.querySelector(`[data-action="answer-change"][data-id="${id}"]`)?.focus({ preventScroll: true });
+  },
+  demo: (el) => run(el, async () => {
+    const { acked } = await post("/api/demo/scenario", { scenario: el.dataset.scenario });
+    toast(`Надіслано, сервер прийняв записів: ${acked}`);
+  }),
+  fault: (el) => run(el, () => post("/api/admin/fault-mode", { mode: el.dataset.mode })),
+  "key-new"(el) {
+    const { id } = el.dataset;
+    if (confirmed(`key-new:${id}`)) {
+      run(el, async () => {
+        state.newKey = { id, key: (await post(`${device(id)}/rotate-key`)).device_key };
+        render();
+        $("secret").scrollIntoView({ block: "center" });
       });
-      statusEl.appendChild(pauseBtn);
-    } else {
-      statusEl.textContent = "Роздача OTA не активна — плати отримують fw: null.";
     }
-
-    const otaList = $("ota-list");
-    otaList.replaceChildren();
-    const releases = state.otaReleases || [];
-    if (releases.length === 0) {
-      otaList.appendChild(el("p", "empty-desc", "Завантажених .bin прошивок поки немає."));
-      return;
+  },
+  async "key-copy"() {
+    try {
+      await navigator.clipboard.writeText(state.newKey.key);
+      toast("Ключ скопійовано");
+    } catch (_e) {
+      getSelection().selectAllChildren($("secret"));
+      toast("Ключ виділено, скопіюйте його вручну");
     }
-
-    for (const rel of releases) {
-      const box = el("div", "ota-item" + (rel.is_active ? " is-active" : ""));
-      const info = el("div");
-      const top = el("div");
-      top.appendChild(el("span", "ota-ver", "v" + rel.version));
-      if (rel.is_active) {
-        top.appendChild(el("span", "ti-badge st-ok", "Активна"));
-      }
-      info.appendChild(top);
-      const meta =
-        `${formatBytes(rel.size_bytes)} · SHA256 ${rel.sha256.slice(0, 12)}… · Завантажень: ${rel.download_count}` +
-        (rel.notes ? " · " + rel.notes : "");
-      info.appendChild(el("div", "ota-meta tabular-nums", meta));
-      box.appendChild(info);
-
-      if (!rel.is_active) {
-        const actBtn = el("button", "btn btn-sm btn-secondary", "Активувати");
-        actBtn.type = "button";
-        actBtn.addEventListener("click", async () => {
-          try {
-            await apiPost("/api/ota/releases/" + encodeURIComponent(rel.version) + "/activate", {});
-            showToast("Активовано OTA v" + rel.version);
-            await refreshAll();
-          } catch (err) {
-            showToast("Помилка активації: " + err.message);
-          }
-        });
-        box.appendChild(actBtn);
-      }
-
-      otaList.appendChild(box);
-    }
-  }
-
-  function renderOpsPanel() {
-    const f = state.fleet;
-    if (!f) return;
-
-    $("tg-mode-text").textContent = f.telegram_live
-      ? "Статус: LIVE — сповіщення реально надсилаються в Telegram-чат парку, кнопки механіків активні."
-      : "Статус: DRY-RUN — задайте TELEGRAM_BOT_TOKEN та TELEGRAM_CHAT_ID у .env для реальної доставки. Нижче — точний текст повідомлень:";
-
-    const log = $("tg-log");
-    log.replaceChildren();
-    const msgs = f.telegram_recent || [];
-    if (msgs.length === 0) {
-      log.appendChild(el("p", "empty-desc", "Сповіщень ще не надсилалося."));
-    } else {
-      for (const m of msgs) {
-        const box = el("div", "tg-msg");
-        box.appendChild(el("div", "tg-msg-meta", `${formatShortTime(m.ts_utc)} UTC · alert #${m.alert_id} · ${m.status}`));
-        box.appendChild(document.createTextNode(m.text));
-        log.appendChild(box);
-      }
-    }
-
-    const tokenLocked = Boolean(f.admin_token_required);
-    document.querySelectorAll(".fault-btn").forEach((btn) => {
-      const active = btn.dataset.fault === f.fault_mode;
-      btn.classList.toggle("is-active", active);
-      btn.setAttribute("aria-pressed", active ? "true" : "false");
-      btn.disabled = tokenLocked;
-    });
-    if (tokenLocked) {
-      $("fault-mode-desc").textContent =
-        "Керування режимом збоїв захищено TECHBIT_ADMIN_TOKEN — перемикайте через API-заголовок X-Admin-Token.";
-    }
-  }
-
-  function renderAll() {
-    renderControls();
-    renderFleetList();
-
-    if (state.vehicleDetail && state.vehicleDetail.vehicle) {
-      $("vehicle-empty").hidden = true;
-      $("vehicle-content").hidden = false;
-      renderVehicleHeader(state.vehicleDetail.vehicle);
-      renderSchematic(state.vehicleDetail.vehicle, null);
-      renderTrendChart(state.vehicleDetail.history);
-      renderHitchHistory(state.vehicleDetail.hitch_history);
-    } else {
-      $("vehicle-empty").hidden = false;
-      $("vehicle-content").hidden = true;
-      $("critical-banner").hidden = true;
-      renderHitchHistory([]);
-    }
-
-    renderAlerts();
-    renderFleetAdminPanel();
-    renderOpsPanel();
-
-    if (state.activeTab === "map" && state.map) {
-      state.map.setData(
-        (state.fleet && state.fleet.vehicles) || [],
-        state.selectedDev,
-        (state.vehicleDetail && state.vehicleDetail.history) || []
-      );
-    }
-  }
-
-  /* ---- SSE Live Stream ---- */
-  function connectSse() {
-    if (state.sse) {
-      state.sse.close();
-      state.sse = null;
-    }
-    const pill = $("sse-pill");
-    const txt = $("sse-text");
-    const es = new EventSource("/api/stream");
-    state.sse = es;
-
-    es.addEventListener("connected", () => {
-      pill.classList.add("is-live");
-      txt.textContent = "На зв'язку (SSE)";
-    });
-
-    for (const evName of ["fleet_update", "alert_labeled", "fault_mode", "devices_updated", "ota_updated"]) {
-      es.addEventListener(evName, () => scheduleRefresh());
-    }
-
-    es.onerror = async () => {
-      pill.classList.remove("is-live");
-      txt.textContent = "Перепідключення...";
-      if (state.authEnabled) {
-        try {
-          const me = await apiGet("/api/auth/me");
-          if (me.auth_enabled && !me.authenticated) {
-            enterLoginGate();
-          }
-        } catch (_e) {
-          /* ignore network blip */
-        }
-      }
-    };
-  }
-
-  function fileToBase64(file) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const res = String(reader.result || "");
-        const idx = res.indexOf(",");
-        resolve(idx >= 0 ? res.slice(idx + 1) : res);
-      };
-      reader.onerror = () => reject(new Error("Не вдалося прочитати файл"));
-      reader.readAsDataURL(file);
-    });
-  }
-
-  /* ---- Event Wiring ---- */
-  function bindEvents() {
-    $("login-form").addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      const errEl = $("login-error");
-      const passInput = $("login-pass");
-      errEl.hidden = true;
-      passInput.removeAttribute("aria-invalid");
-      passInput.removeAttribute("aria-describedby");
-      const btn = $("login-submit");
-      btn.disabled = true;
-      try {
-        const res = await apiPost("/api/auth/login", {
-          username: $("login-user").value.trim(),
-          password: passInput.value,
-        });
-        state.user = res.user;
-        enterConsole(true);
-      } catch (err) {
-        errEl.textContent =
-          err.message === "too_many_attempts"
-            ? "Забагато невдалих спроб. Зачекайте 1 хвилину."
-            : "Невірний логін або пароль.";
-        errEl.hidden = false;
-        passInput.setAttribute("aria-invalid", "true");
-        passInput.setAttribute("aria-describedby", "login-error");
-        passInput.focus();
-      } finally {
-        btn.disabled = false;
-      }
-    });
-
-    $("logout-btn").addEventListener("click", async () => {
-      try {
-        await apiPost("/api/auth/logout", {});
-      } catch (_e) {
-        /* ignore */
-      }
-      enterLoginGate();
-    });
-
-    document.querySelectorAll(".filter-chip").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.filter = btn.dataset.filter || "all";
-        renderControls();
-        renderFleetList();
+  },
+  "key-close"() {
+    const { id } = state.newKey;
+    state.newKey = null;
+    render();
+    main.querySelector(`[data-action="key-new"][data-id="${id}"]`)?.focus();
+  },
+  "board-toggle": (el) => run(el, () => api("PATCH", device(el.dataset.id), { enabled: el.dataset.on === "1" })),
+  "places-erase"(el) {
+    const { id } = el.dataset;
+    if (confirmed(`places-erase:${id}`)) {
+      run(el, async () => {
+        await post(`${device(id)}/erase-locations`);
+        toast(`Координати ${id} стерто`);
       });
-    });
-
-    $("fleet-search").addEventListener("input", (ev) => {
-      state.search = ev.target.value || "";
-      renderFleetList();
-    });
-
-    document.querySelectorAll(".range-btn").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const hrs = Number(btn.dataset.hours || 0);
-        if (hrs === state.historyHours) return;
-        state.historyHours = hrs;
-        document.querySelectorAll(".range-btn").forEach((b) => {
-          const active = Number(b.dataset.hours || 0) === hrs;
-          b.classList.toggle("is-active", active);
-          b.setAttribute("aria-pressed", active ? "true" : "false");
-        });
-        if (state.selectedDev) {
-          const reqSeq = ++state.selectSeq;
-          try {
-            const detail = await loadVehicleDetail(state.selectedDev);
-            if (reqSeq !== state.selectSeq) return;
-            state.vehicleDetail = detail;
-            renderTrendChart(state.vehicleDetail.history);
-          } catch (err) {
-            if (!(err instanceof AuthError)) showToast("Помилка періоду: " + err.message);
-          }
-        }
-      });
-    });
-
-    // Roving-tabindex ARIA Tablist keyboard navigation
-    const tabBtns = Array.from(document.querySelectorAll(".tab-btn"));
-    tabBtns.forEach((btn, idx) => {
-      btn.addEventListener("click", () => switchTab(btn.dataset.tab, false));
-      btn.addEventListener("keydown", (ev) => {
-        if (ev.key === "ArrowRight") {
-          ev.preventDefault();
-          const next = tabBtns[(idx + 1) % tabBtns.length];
-          switchTab(next.dataset.tab, true);
-        } else if (ev.key === "ArrowLeft") {
-          ev.preventDefault();
-          const prev = tabBtns[(idx - 1 + tabBtns.length) % tabBtns.length];
-          switchTab(prev.dataset.tab, true);
-        } else if (ev.key === "Home") {
-          ev.preventDefault();
-          switchTab(tabBtns[0].dataset.tab, true);
-        } else if (ev.key === "End") {
-          ev.preventDefault();
-          switchTab(tabBtns[tabBtns.length - 1].dataset.tab, true);
-        }
-      });
-    });
-
-    document.querySelectorAll(".scope-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.alertScope = btn.dataset.alertScope || "all";
-        document.querySelectorAll(".scope-btn").forEach((b) => {
-          const active = b.dataset.alertScope === state.alertScope;
-          b.classList.toggle("is-active", active);
-          b.setAttribute("aria-pressed", active ? "true" : "false");
-        });
-        renderAlerts();
-      });
-    });
-
-    function triggerExport(fmt) {
-      const labeledOnly = $("export-labeled-only").checked ? "1" : "0";
-      const url = `/api/export/ml?format=${encodeURIComponent(fmt)}&labeled_only=${labeledOnly}`;
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      showToast(`Експорт ${fmt.toUpperCase()} запущено`);
     }
-    $("export-csv-btn").addEventListener("click", () => triggerExport("csv"));
-    $("export-jsonl-btn").addEventListener("click", () => triggerExport("jsonl"));
+  },
+  "board-delete"(el) {
+    const { id } = el.dataset;
+    if (confirmed(`board-delete:${id}`)) {
+      run(el, async () => {
+        await api("DELETE", device(id));
+        if (state.newKey && state.newKey.id === id) state.newKey = null;
+        toast(`Екран ${id} видалено`);
+      });
+    }
+  },
+  "ota-start": (el) => run(el, () => post(`/api/ota/releases/${encodeURIComponent(el.dataset.id)}/activate`)),
+  "ota-stop": (el) => run(el, () => post("/api/ota/deactivate")),
+};
 
-    $("add-device-form").addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      const devId = $("new-dev-id").value.trim();
-      const fleet = $("new-dev-fleet").value.trim();
-      const label = $("new-dev-label").value.trim();
-      try {
-        const res = await apiPost("/api/devices", { dev_id: devId, fleet_name: fleet, label });
-        $("new-dev-id").value = "";
-        $("new-dev-label").value = "";
-        showRevealedKey(res.device.dev_id, res.device_key);
-        showToast("Борт зареєстровано: " + res.device.dev_id);
-        await refreshAll();
-      } catch (err) {
-        showToast("Помилка реєстрації: " + err.message);
-      }
+const inBase64 = (file) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result.slice(reader.result.indexOf(",") + 1));
+  reader.onerror = () => reject(new Error("file"));
+  reader.readAsDataURL(file);
+});
+
+/** The field that an error is about. A lost connection or a busy server is not the fault of any field. */
+const WRONG_FIELD = [
+  ["invalid_credentials", "password"],
+  ["invalid_phone", "phone"],
+  ["invalid_phone", "driver_phone"],
+  ["dev_id", "dev_id"],
+  ["already exists", "dev_id"],
+  ["Version", "version"],
+  ["payload_too_large", "file"],
+  ["file", "file"],
+];
+
+/** Each form returns after a success and throws an error that errorText() can explain. */
+const forms = {
+  async login(form, values) {
+    await post("/api/auth/login", { username: values.username.trim(), password: values.password });
+    form.reset();
+    arrived = true;
+    openCabinet();
+  },
+  async phone(form, values) {
+    const old = state.fleet.vehicles.find((x) => x.dev_id === form.dataset.id);
+    if (!values.phone.trim() && old && !old.driver_phone) throw new Error("invalid_phone"); // There is nothing to remove
+    await api("PATCH", device(form.dataset.id), { driver_phone: values.phone.trim() });
+    await refresh();
+    const v = state.fleet.vehicles.find((x) => x.dev_id === form.dataset.id);
+    toast(v && v.driver_phone ? `Номер збережено: ${phoneText(v.driver_phone)}` : "Номер прибрано");
+    closePhone();
+  },
+  async board(form, values) {
+    // The screen makes its ID of capital letters (firmware: CAB_%02X%02X%02X)
+    const id = values.dev_id.trim();
+    const { device: added, device_key: key } = await post("/api/devices", { ...values, dev_id: /^cab_[0-9a-f]{6}$/i.test(id) ? id.toUpperCase() : id });
+    form.reset();
+    state.newKey = { id: added.dev_id, key };
+    await refresh();
+    $("secret").scrollIntoView({ block: "center" });
+  },
+  async ota(form, values) {
+    if (values.file.size > MAX_FIRMWARE_BYTES) throw new Error("payload_too_large");
+    const { release } = await post("/api/ota/releases", {
+      version: values.version.trim(),
+      notes: values.notes.trim(),
+      sig: values.sig.trim(),
+      activate: values.activate === "on",
+      data_b64: await inBase64(values.file),
     });
+    form.reset();
+    toast(`Прошивку v${release.version} завантажено${release.sig ? "" : `. ${UNSIGNED}`}`);
+    await refresh();
+  },
+};
 
-    $("key-reveal-close").addEventListener("click", () => {
-      $("new-key-callout").hidden = true;
-      $("reveal-key-value").textContent = "";
-    });
+document.addEventListener("click", (e) => {
+  // A new alarm has just moved the cards: this tap was meant for the driver who was here a moment ago
+  if (state.route.page === "trucks" && performance.now() - movedAt < 900 && e.target.closest('a[href^="tel:"]')) e.preventDefault();
+  const el = e.target.closest("[data-action]");
+  if (!el || el.disabled || el.getAttribute("aria-disabled") === "true") return;
+  if (el.dataset.action === "skip") e.preventDefault();
+  actions[el.dataset.action](el);
+});
 
-    $("copy-key-btn").addEventListener("click", async () => {
-      const secret = $("reveal-key-value").textContent || "";
-      if (!secret) return;
-      try {
-        await navigator.clipboard.writeText(secret);
-        showToast("Ключ скопійовано в буфер");
-      } catch (_e) {
-        showToast("Виділіть і скопіюйте ключ вручну");
-      }
-    });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && state.phoneFor) closePhone();
+  // Wheels are drawn in SVG, which has no button of its own
+  const wheel = (e.key === "Enter" || e.key === " ") && e.target.closest('g[role="button"]');
+  if (wheel) {
+    e.preventDefault();
+    actions.wheel(wheel);
+  }
+});
 
-    $("ota-upload-form").addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      const fileInput = $("ota-file");
-      const file = fileInput.files && fileInput.files[0];
-      if (!file) {
-        showToast("Оберіть .bin файл прошивки");
-        return;
-      }
-      if (file.size > MAX_OTA_BYTES) {
-        showToast("Файл перевищує ліміт 4 МБ");
-        return;
-      }
-      const btn = $("ota-upload-btn");
-      btn.disabled = true;
-      try {
-        const data_b64 = await fileToBase64(file);
-        const res = await apiPost("/api/ota/releases", {
-          version: $("ota-version").value.trim(),
-          notes: $("ota-notes").value.trim(),
-          activate: $("ota-activate").checked,
-          data_b64,
-        });
-        $("ota-version").value = "";
-        $("ota-notes").value = "";
-        fileInput.value = "";
-        showToast("Завантажено OTA v" + res.release.version);
-        await refreshAll();
-      } catch (err) {
-        showToast("Помилка OTA: " + err.message);
-      } finally {
-        btn.disabled = false;
-      }
-    });
+document.addEventListener("input", (e) => {
+  if (e.target.hasAttribute("aria-invalid")) {
+    e.target.removeAttribute("aria-invalid");
+    e.target.form.querySelector(".error").textContent = "";
+  }
+  if (e.target.dataset.input !== "search") return;
+  state.search = e.target.value;
+  render();
+});
 
-    // Demo popover menu with full ARIA keyboard navigation
-    const demoBtn = $("demo-menu-btn");
-    const demoPop = $("demo-popover");
-    const menuItems = Array.from(demoPop.querySelectorAll('[role="menuitem"]'));
-
-    demoBtn.addEventListener("click", () => {
-      const open = demoPop.hidden;
-      demoPop.hidden = !open;
-      demoBtn.setAttribute("aria-expanded", open ? "true" : "false");
-      if (open && menuItems.length > 0) menuItems[0].focus();
-    });
-
-    demoPop.addEventListener("keydown", (ev) => {
-      const curIdx = menuItems.indexOf(document.activeElement);
-      if (ev.key === "ArrowDown") {
-        ev.preventDefault();
-        menuItems[(curIdx + 1) % menuItems.length].focus();
-      } else if (ev.key === "ArrowUp") {
-        ev.preventDefault();
-        menuItems[(curIdx - 1 + menuItems.length) % menuItems.length].focus();
-      } else if (ev.key === "Home") {
-        ev.preventDefault();
-        menuItems[0].focus();
-      } else if (ev.key === "End") {
-        ev.preventDefault();
-        menuItems[menuItems.length - 1].focus();
-      }
-    });
-
-    document.addEventListener("click", (ev) => {
-      if (!demoPop.hidden && !demoBtn.contains(ev.target) && !demoPop.contains(ev.target)) {
-        demoPop.hidden = true;
-        demoBtn.setAttribute("aria-expanded", "false");
-      }
-    });
-
-    document.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape" && !demoPop.hidden) {
-        demoPop.hidden = true;
-        demoBtn.setAttribute("aria-expanded", "false");
-        demoBtn.focus();
-      }
-    });
-
-    async function triggerScenario(scenario) {
-      demoPop.hidden = true;
-      demoBtn.setAttribute("aria-expanded", "false");
-      try {
-        const res = await apiPost("/api/demo/scenario", { scenario });
-        if (res.focus_dev) {
-          state.selectedDev = res.focus_dev;
-          state.selectedWheel = null;
-        }
-        showToast("Сценарій виконано (" + res.acked + " записів)");
-        await refreshAll();
-      } catch (err) {
-        showToast("Помилка сценарію: " + err.message);
+document.addEventListener("submit", async (e) => {
+  const form = e.target;
+  e.preventDefault();
+  const button = form.querySelector("button:not([type])");
+  if (button.getAttribute("aria-disabled") === "true") return;
+  const error = form.querySelector(".error");
+  const wrong = [...form.elements].find((el) => !el.checkValidity());
+  form.querySelectorAll("[aria-invalid]").forEach((el) => el.removeAttribute("aria-invalid"));
+  error.textContent = "";
+  if (wrong) {
+    wrong.setAttribute("aria-invalid", "true");
+    error.textContent = wrong.validity.valueMissing ? `Заповніть поле «${wrong.labels[0].textContent}».` : `Перевірте поле «${wrong.labels[0].textContent}».`;
+    wrong.focus();
+    return;
+  }
+  button.setAttribute("aria-disabled", "true");
+  try {
+    await forms[form.dataset.submit](form, Object.fromEntries(new FormData(form)));
+  } catch (err) {
+    if (!(err instanceof NeedsLogin)) {
+      error.textContent = errorText(err);
+      const about = WRONG_FIELD.find(([code, name]) => err.message.includes(code) && form.elements[name]);
+      const field = about && form.elements[about[1]];
+      if (field) {
+        field.setAttribute("aria-invalid", "true");
+        field.focus();
+        if (field.type === "password") field.select();
+        if (form.dataset.submit === "phone") button.scrollIntoView({ block: "nearest" }); // In the card over the map the error pushes it out of sight
       }
     }
-
-    menuItems.forEach((btn) => {
-      btn.addEventListener("click", () => triggerScenario(btn.dataset.scenario));
-    });
-    $("empty-seed-btn").addEventListener("click", () => triggerScenario("seed_fleet"));
-
-    document.querySelectorAll(".fault-btn").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        try {
-          const res = await apiPost("/api/admin/fault-mode", { mode: btn.dataset.fault });
-          showToast("Режим /api/ingest: " + res.fault_mode);
-          await refreshAll();
-        } catch (err) {
-          showToast("Помилка режиму: " + err.message);
-        }
-      });
-    });
+  } finally {
+    button.removeAttribute("aria-disabled");
   }
+});
 
-  const hashMatch = /^#vehicle=([A-Za-z0-9_-]{3,24})$/.exec(window.location.hash || "");
-  if (hashMatch) {
-    state.selectedDev = hashMatch[1];
-  }
+function nameTheme() {
+  const day = document.documentElement.dataset.theme === "day";
+  $("theme").textContent = day ? "Темний фон" : "Світлий фон";
+  document.querySelector('meta[name="theme-color"]').content = day ? "#e8eef0" : "#1d262d";
+}
 
-  initTheme();
-  bindEvents();
-  bootAuth();
-})();
+state.route = readRoute();
+arrived = Boolean(state.route.field);
+nameTheme();
+start();
