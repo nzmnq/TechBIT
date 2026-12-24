@@ -57,6 +57,7 @@ class ServerConfig:
     allow_demo_keys: bool = True
     cfg_version: int = 1
     offline_after_sec: int = 1800  # 30 min without packets -> offline
+    location_days: int = 365  # Older places are erased, 0 keeps them for ever
     max_body_bytes: int = 65536
     max_ota_bytes: int = 4 * 1024 * 1024  # 4 MiB max ESP32-S3 OTA image
     fault_mode: str = "normal"  # normal | http_500 | silent | drop_ack
@@ -148,6 +149,13 @@ def _env_bool(name: str, default: bool) -> bool:
     return raw.strip().lower() in ("1", "true", "yes", "on")
 
 
+def _location_days() -> int:
+    raw = os.environ.get("TECHBIT_LOCATION_DAYS", "").strip() or "365"
+    if not raw.isascii() or not raw.isdigit() or int(raw) > 36500:
+        raise ConfigError(f"TECHBIT_LOCATION_DAYS must be a whole number of days from 0 to 36500, not {raw!r}")
+    return int(raw)
+
+
 def load_config(
     *,
     host: Optional[str] = None,
@@ -219,6 +227,7 @@ def load_config(
         allow_demo_keys=demo_allowed,
         cfg_version=int(os.environ.get("TECHBIT_CFG_VERSION", "1")),
         offline_after_sec=int(os.environ.get("TECHBIT_OFFLINE_SEC", "1800")),
+        location_days=_location_days(),
         fault_mode=(fault_mode or os.environ.get("TECHBIT_FAULT_MODE", "normal")).strip().lower(),
         telegram_bot_token=token,
         telegram_chat_id=chat_id,

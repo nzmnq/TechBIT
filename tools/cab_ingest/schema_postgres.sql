@@ -58,6 +58,12 @@ SELECT create_hypertable('telemetry_records', 'ts_utc', chunk_time_interval => I
 CREATE INDEX IF NOT EXISTS idx_tel_dev_ts ON telemetry_records (dev_id, ts_utc DESC);
 CREATE INDEX IF NOT EXISTS idx_tel_trailer_ts ON telemetry_records (trailer_id, ts_utc DESC) WHERE trailer_id <> '';
 
+-- A board whose places were erased on request: records measured before this moment are stored without a place
+CREATE TABLE IF NOT EXISTS location_erasures (
+    dev_id     TEXT PRIMARY KEY,
+    erased_utc TIMESTAMPTZ NOT NULL
+);
+
 -- Optional compression & retention (uncomment in production):
 -- ALTER TABLE telemetry_records SET (
 --     timescaledb.compress,

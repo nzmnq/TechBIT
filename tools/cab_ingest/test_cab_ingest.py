@@ -326,6 +326,125 @@ class TestDeviceRegistryAcrossRestarts(unittest.TestCase):
         self.assertEqual(json.loads(line)["recs"][0], rec)
 
 
+class TestErasingLocations(unittest.TestCase):
+    KEYS = {
+        "CAB_A1B2C3": DeviceRecord("CAB_A1B2C3", "real-key-0123456789", "Львів-Транс", "DAF XF"),
+        "CAB_OTHER1": DeviceRecord("CAB_OTHER1", "other-key-0123456789", "Львів-Транс", "MAN TGX"),
+    }
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = Path(self._tmp.name)
+        self.app = IngestApp(ServerConfig(data_dir=self.dir, allow_demo_keys=False, devices=self.KEYS))
+        self.addCleanup(self.app.close)
+
+    def _send(self, dev_id: str, rec_id: str, when: datetime, **fields: Any) -> None:
+        rec = _sample_record(rec_id, ts_utc=when.strftime("%Y-%m-%dT%H:%M:%SZ"), **fields)
+        payload = {"v": 1, "dev": dev_id, "fw": "3.0.0", "recs": [rec]}
+        status, resp = self.app.process_ingest(payload, self.KEYS[dev_id].key)
+        self.assertEqual((status, resp["ack"]), (200, [rec_id]))
+
+    def _archive(self) -> Dict[str, Any]:
+        lines = (self.dir / "ingest.jsonl").read_text(encoding="utf-8").splitlines()
+        return {r["id"]: r for line in lines for r in json.loads(line)["recs"]}
+
+    def _places(self, dev_id: str) -> list:
+        return [p["lat"] for p in self.app.storage.get_vehicle_detail(dev_id, hours=24 * 7)["history"]]
+
+    def test_places_of_one_truck_are_erased_everywhere(self) -> None:
+        now = datetime.now(timezone.utc)
+        self._send("CAB_A1B2C3", "a-1", now - timedelta(minutes=3))
+        self._send("CAB_A1B2C3", "a-2", now - timedelta(minutes=2), rec_type="alarm", wheel="P3-L", sev=3)
+        self._send("CAB_OTHER1", "b-1", now - timedelta(minutes=1), rec_type="alarm", wheel="P3-L", sev=3)
+        self.assertIn(b"49.8412", (self.dir / "ingest.jsonl").read_bytes())
+
+        self.assertEqual(self.app.erase_locations("CAB_A1B2C3"), 2)
+
+        self.assertEqual(self._places("CAB_A1B2C3"), [None, None])
+        self.assertEqual(self._places("CAB_OTHER1"), [49.8412])
+        fleet = {v["dev_id"]: v for v in self.app.storage.get_fleet_overview()["vehicles"]}
+        self.assertEqual((fleet["CAB_A1B2C3"]["lat"], fleet["CAB_A1B2C3"]["lon"]), (None, None))
+        self.assertEqual(fleet["CAB_OTHER1"]["lat"], 49.8412)
+        alerts = {a["dev_id"]: a for a in self.app.storage.list_alerts()}
+        self.assertEqual((alerts["CAB_A1B2C3"]["lat"], alerts["CAB_OTHER1"]["lat"]), (None, 49.8412))
+        self.assertEqual({r["lat"] for r in self.app.storage.export_ml_rows(labeled_only=False)}, {None, 49.8412})
+
+        archive = self._archive()
+        self.assertEqual([archive[i]["lat"] for i in ("a-1", "a-2", "b-1")], [None, None, 49.8412])
+        self.assertEqual(archive["a-2"]["wheels"], _sample_record(sev=3)["wheels"])
+        messages = self.app.telegram.recent_messages()
+        self.assertEqual(len(messages), 2)
+        for message in messages:  # The chat cannot be erased, so a place never gets there
+            self.assertNotRegex(message["text"], r"maps\.google|49\.84|23\.81")
+        self.assertEqual(sorted(f.name for f in self.dir.glob("*.tmp")), [])
+
+    def test_erased_places_leave_the_files_on_the_disk(self) -> None:
+        self._send("CAB_A1B2C3", "a-1", datetime.now(timezone.utc) - timedelta(minutes=1), rec_type="alarm", sev=3)
+        self.app.erase_locations("CAB_A1B2C3")
+        for name in ("fleet.db", "fleet.db-wal", "ingest.jsonl"):
+            data = (self.dir / name).read_bytes() if (self.dir / name).exists() else b""
+            for value in (49.8412, 23.8124):
+                self.assertNotIn(struct.pack(">d", value), data, name)
+                self.assertNotIn(str(value).encode(), data, name)
+
+    def test_records_the_cab_sends_later_do_not_bring_places_back(self) -> None:
+        now = datetime.now(timezone.utc)
+        self._send("CAB_A1B2C3", "a-1", now - timedelta(hours=2))
+        self.app.erase_locations("CAB_A1B2C3")
+        self._send("CAB_A1B2C3", "a-2", now - timedelta(hours=1))
+        self._send("CAB_A1B2C3", "a-3", now + timedelta(seconds=60))
+        self.assertEqual(self._places("CAB_A1B2C3"), [None, None, 49.8412])
+        archive = self._archive()
+        self.assertEqual([archive[i]["lat"] for i in ("a-1", "a-2", "a-3")], [None, None, 49.8412])
+
+    def test_unknown_board_is_refused_and_a_deleted_one_can_still_be_erased(self) -> None:
+        self.assertIsNone(self.app.erase_locations("CAB_NOBODY"))
+        self._send("CAB_A1B2C3", "a-1", datetime.now(timezone.utc) - timedelta(minutes=1))
+        self.app.storage.delete_device("CAB_A1B2C3")
+        self.assertEqual(self.app.erase_locations("CAB_A1B2C3"), 1)
+
+    def test_old_places_are_erased_after_the_period(self) -> None:
+        now = datetime.now(timezone.utc)
+        self._send("CAB_A1B2C3", "old", now - timedelta(days=366), rec_type="alarm", sev=3)
+        self._send("CAB_A1B2C3", "new", now - timedelta(days=1))
+        self.assertEqual(self.app.erase_old_locations(), 1)
+        self.assertEqual(self._places("CAB_A1B2C3"), [49.8412])
+        self.assertIsNone(self.app.storage.list_alerts()[0]["lat"])
+        archive = self._archive()
+        self.assertEqual((archive["old"]["lat"], archive["new"]["lat"]), (None, 49.8412))
+        self.assertEqual(self.app.erase_old_locations(), 0)
+
+    def test_cleaning_starts_with_the_server_and_can_be_turned_off(self) -> None:
+        self._send("CAB_A1B2C3", "old", datetime.now(timezone.utc) - timedelta(days=366))
+        self.app.config.location_days = 0
+        self.app.start_cleaning()
+        self.assertIsNone(self.app._cleaner)
+        self.assertEqual(self._archive()["old"]["lat"], 49.8412)
+        self.app.config.location_days = 365
+        self.app.start_cleaning()
+        deadline = time.monotonic() + 5
+        while self._archive()["old"]["lat"] is not None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertIsNone(self._archive()["old"]["lat"])
+
+    def test_broken_line_of_the_archive_loses_its_place_too(self) -> None:
+        path = self.dir / "ingest.jsonl"
+        path.write_text('{"dev":"CAB_A1B2C3","recs":[{"id":"x","lat":49.84120,"lon": -23.81\n', encoding="utf-8")
+        self._send("CAB_OTHER1", "b-1", datetime.now(timezone.utc))
+        self.app.erase_locations("CAB_A1B2C3")
+        first, second = path.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(first, '{"dev":"CAB_A1B2C3","recs":[{"id":"x","lat":null,"lon": null')
+        self.assertEqual(json.loads(second)["recs"][0]["lat"], 49.8412)
+
+    def test_storage_period_setting(self) -> None:
+        self.assertEqual(_load_config().location_days, 365)
+        self.assertEqual(_load_config({"TECHBIT_LOCATION_DAYS": "0"}).location_days, 0)
+        for bad in ("-1", "рік", "1.5", "99999999"):
+            with self.assertRaises(ConfigError):
+                _load_config({"TECHBIT_LOCATION_DAYS": bad})
+
+
 class TestAuthAndSemver(unittest.TestCase):
     def test_pbkdf2_and_plain_password_verification(self) -> None:
         hashed = make_password_hash("pilot-secret-99", iterations=20_000)
@@ -655,7 +774,7 @@ class TestValidatorAndTelegram(unittest.TestCase):
             public_base_url="https://fleet.techbit.ua",
         )
         self.assertIn("СТІЙ — ВОДІЙ ПРОДОВЖУЄ РУХ", text)
-        self.assertIn("https://maps.google.com/?q=49.84120,23.81240", text)
+        self.assertNotIn("maps.google", text)
         self.assertIn("https://fleet.techbit.ua/#vehicle=CAB_A1B2C3", text)
         self.assertEqual(len(markup["inline_keyboard"]), 2)
         self.assertEqual(markup["inline_keyboard"][0][0]["callback_data"], "lbl:7:brake_caliper")
@@ -1139,6 +1258,11 @@ class TestIngestHttpServer(_HttpTestMixin, unittest.TestCase):
         p2 = {"v": 1, "dev": "CAB_NEW01", "fw": "3.0.0", "recs": [_sample_record("n-2")]}
         self.assertEqual(self._req("POST", "/api/ingest", p2, {"X-Device-Key": first_key})[0], 401)
         self.assertEqual(self._req("POST", "/api/ingest", p2, {"X-Device-Key": second_key})[0], 200)
+
+        # Erasing the places on request
+        s_er, _, er_raw = self._req("POST", "/api/devices/CAB_NEW01/erase-locations", {})
+        self.assertEqual((s_er, json.loads(er_raw)["erased"]), (200, 2))
+        self.assertEqual(self._req("POST", "/api/devices/CAB_NOBODY/erase-locations", {})[0], 404)
 
         # Disable board via PATCH -> rejected; delete -> rejected
         s_dis, _, _ = self._req("PATCH", "/api/devices/CAB_NEW01", {"enabled": False})

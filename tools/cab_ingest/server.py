@@ -22,6 +22,7 @@ import base64
 from collections import Counter, deque
 import csv
 import hmac
+from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
@@ -47,6 +48,7 @@ from .validator import ValidationError, clean_ingest_body, validate_ingest_batch
 
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
+CLEANING_INTERVAL_SEC = 24 * 3600
 INGEST_PATHS = ("/api/ingest", "/api/v1/ingest")
 # A live stream holds a worker for as long as the page is open, so there are far fewer of them than workers
 MAX_WORKERS = 64
@@ -279,6 +281,36 @@ class IngestApp:
             public_base_url=config.public_base_url,
             on_label_callback=self._on_telegram_label,
         )
+        self._stop_cleaning = threading.Event()
+        self._cleaner: Optional[threading.Thread] = None
+
+    def erase_locations(self, dev_id: str) -> Optional[int]:
+        erased = self.storage.erase_locations(dev_id)
+        if erased is not None:
+            self.broker.publish("devices_updated", {"dev_id": dev_id})
+        return erased
+
+    def erase_old_locations(self) -> int:
+        if not self.config.location_days:
+            return 0
+        before = datetime.now(timezone.utc) - timedelta(days=self.config.location_days)
+        return self.storage.erase_locations_before(before.strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+    def start_cleaning(self) -> None:
+        """Erases old places now and then once a day."""
+
+        def loop() -> None:
+            while True:
+                try:
+                    self.erase_old_locations()
+                except Exception as exc:  # The next day it tries again, but the operator must know
+                    print(f"Old locations were NOT erased: {exc!r}", file=sys.stderr)
+                if self._stop_cleaning.wait(CLEANING_INTERVAL_SEC):
+                    return
+
+        if self.config.location_days and self._cleaner is None:
+            self._cleaner = threading.Thread(target=loop, name="location-cleaner", daemon=True)
+            self._cleaner.start()
 
     @property
     def fault_mode(self) -> str:
@@ -383,8 +415,11 @@ class IngestApp:
         }
 
     def close(self) -> None:
+        self._stop_cleaning.set()
         self.broker.close()
         self.telegram.stop()
+        if self._cleaner is not None:
+            self._cleaner.join(timeout=5.0)
         self.storage.close()
 
 
@@ -1278,6 +1313,21 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"ok": True, "device": rec, "device_key": new_key})
             return
 
+        # The driver or the company asked to erase where the truck has been
+        if path.startswith("/api/devices/") and path.endswith("/erase-locations"):
+            parts = path.strip("/").split("/")
+            if len(parts) != 4:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid_device_path"})
+                return
+            self._drain_optional_body()
+            dev_id = unquote(parts[2])
+            erased = self.app.erase_locations(dev_id)
+            if erased is None:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "device_not_found"})
+                return
+            self._send_json(HTTPStatus.OK, {"ok": True, "dev_id": dev_id, "erased": erased})
+            return
+
         # OTA Firmware Release Upload & Activation
         if path == "/api/ota/releases":
             ctype = self.headers.get("Content-Type", "").lower()
@@ -1430,6 +1480,7 @@ def create_server(config: ServerConfig, silent_sleep_sec: float = 8.0) -> CabIng
     app = IngestApp(config=config, silent_sleep_sec=silent_sleep_sec)
     if config.telegram_poll_callbacks:
         app.telegram.start_polling()
+    app.start_cleaning()
     return CabIngestHttpServer((config.host, config.port), app)
 
 
@@ -1501,6 +1552,7 @@ def main() -> int:
     print(f"  Auth       : {auth_state}")
     print(f"  Database   : {cfg.db_path}")
     print(f"  JSONL log  : {cfg.jsonl_path}")
+    print(f"  Locations  : {f'erased after {cfg.location_days} days' if cfg.location_days else 'kept for ever'}")
     print(f"  Telegram   : {tg_state}")
     print(f"  Devices    : {len(srv.app.storage.list_registered_devices())} registered | fault_mode={srv.app.fault_mode}")
     for note in srv.app.device_notes:

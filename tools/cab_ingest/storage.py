@@ -3,6 +3,7 @@
 Implements:
 - Idempotent ingestion keyed by UNIQUE(dev_id, rec_id)
 - Spec 9.4 raw JSON Lines archive (`ingest.jsonl`)
+- Erasing locations on request and after the storage period, in the database and in the archive
 - Automatic hitch history tracking (`hitch_history`) on trailer changes
 - Priority-sorted fleet "traffic light" overview
 - Per-vehicle telemetry trend history & mechanic ML feedback labels
@@ -10,16 +11,19 @@ Implements:
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import sqlite3
 import tempfile
 import threading
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from .auth import generate_device_key, hash_device_key, parse_semver
 from .config import MIN_DEVICE_KEY_LEN, PUBLIC_DEVICE_KEYS, DeviceRecord
@@ -30,6 +34,7 @@ from .validator import (
     IngestRecord,
     LABEL_UK,
     VALID_MECHANIC_LABELS,
+    _parse_iso_utc,
     format_wheel_uk,
     normalize_phone,
     translate_reason_uk,
@@ -39,6 +44,8 @@ from .validator import (
 ALERT_TYPES = frozenset({"alarm", "moving_with_red", "module_lost", "trailer_changed"})
 # JSON may hold these characters as they are, but a terminal obeys some of them and others break a line in two
 ARCHIVE_ESCAPES = {c: f"\\u{c:04x}" for c in (*range(0x7F, 0xA0), 0x2028, 0x2029)}
+# A line of the archive that broke off half-way cannot be parsed, but it may still show a place
+BROKEN_LINE_PLACE_RE = re.compile(r'("(?:lat|lon)"\s*:\s*)-?[0-9][0-9.eE+-]*')
 # The phone stays in the board registry only, so it is erased together with the board
 DEVICE_WITH_PHONE_SQL = (
     "SELECT d.*, k.driver_phone FROM devices d LEFT JOIN device_keys k ON k.dev_id = d.dev_id"
@@ -64,6 +71,12 @@ def _parse_epoch(ts_utc: str) -> float:
         return datetime.fromisoformat(ts_utc.replace("Z", "+00:00")).timestamp()
     except ValueError:
         return 0.0
+
+
+def _archive_line(entry: Dict[str, Any]) -> str:
+    text = json.dumps(entry, ensure_ascii=False, separators=(",", ":")).translate(ARCHIVE_ESCAPES)
+    # A lone surrogate from a bad text field stays a JSON escape instead of failing the write
+    return text.encode("utf-8", errors="backslashreplace").decode("utf-8") + "\n"
 
 
 class FleetStorage:
@@ -104,6 +117,7 @@ class FleetStorage:
             cur.execute("PRAGMA synchronous=NORMAL;")
             cur.execute("PRAGMA busy_timeout=5000;")
             cur.execute("PRAGMA foreign_keys=ON;")
+            cur.execute("PRAGMA secure_delete=ON;")  # Erased places and phones are overwritten in the file
             cur.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS devices (
@@ -217,6 +231,11 @@ class FleetStorage:
                 CREATE TABLE IF NOT EXISTS deleted_devices (
                     dev_id      TEXT PRIMARY KEY,
                     deleted_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS location_erasures (
+                    dev_id     TEXT PRIMARY KEY,
+                    erased_utc TEXT NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS ota_releases (
@@ -510,6 +529,88 @@ class FleetStorage:
             self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         return True
 
+    def erase_locations(self, dev_id: str) -> Optional[int]:
+        """Erases every stored place of one truck. Its temperatures, vibration and alarms stay.
+
+        Returns the number of measurements that had a place, or None for an unknown board.
+        """
+        with self._lock:
+            known = self._conn.execute(
+                "SELECT 1 FROM devices WHERE dev_id = ? UNION SELECT 1 FROM device_keys WHERE dev_id = ?",
+                (dev_id, dev_id),
+            ).fetchone()
+            if known is None:
+                return None
+            with self._conn:
+                # The cab keeps unsent records for days: they must not bring the erased places back
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO location_erasures(dev_id, erased_utc) VALUES (?, ?)",
+                    (dev_id, _utc_now_iso()),
+                )
+            return self._erase_places("dev_id = ?", (dev_id,), lambda entry, _rec: entry.get("dev") == dev_id)
+
+    def erase_locations_before(self, before_utc: str) -> int:
+        """Erases the places of all trucks that were measured or received before this moment."""
+
+        def is_old(entry: Dict[str, Any], rec: Dict[str, Any]) -> bool:
+            return str(entry.get("received_utc", "")) < before_utc or _parse_iso_utc(rec.get("t")) < before_utc
+
+        with self._lock:
+            return self._erase_places("(ts_utc < ? OR received_utc < ?)", (before_utc, before_utc), is_old)
+
+    def _erase_places(
+        self, where: str, args: Tuple[str, ...], matches: Callable[[Dict[str, Any], Dict[str, Any]], bool]
+    ) -> int:
+        has_place = "(lat IS NOT NULL OR lon IS NOT NULL)"
+        live_where = where.replace("ts_utc", "last_rec_utc").replace("received_utc", "last_seen_utc")
+        with self._lock:
+            with self._conn:
+                erased = self._conn.execute(
+                    f"UPDATE telemetry_records SET lat = NULL, lon = NULL WHERE {where} AND {has_place}", args
+                ).rowcount
+                self._conn.execute(f"UPDATE alerts SET lat = NULL, lon = NULL WHERE {where} AND {has_place}", args)
+                self._conn.execute(f"UPDATE devices SET last_lat = NULL, last_lon = NULL WHERE {live_where}", args)
+            self._erase_archive_places(matches)
+            with self._read_lock:  # Otherwise the old places stay in the write-ahead log on the disk
+                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return erased
+
+    def _erase_archive_places(self, matches: Callable[[Dict[str, Any], Dict[str, Any]], bool]) -> None:
+        """Writes the archive anew and swaps the files at the end, so a crash cannot damage it."""
+        if not self.jsonl_path.exists():
+            return
+        temp = self.jsonl_path.with_name(self.jsonl_path.name + ".tmp")
+        changed = False
+        try:
+            with self.jsonl_path.open(encoding="utf-8", errors="surrogateescape", newline="\n") as src, temp.open(
+                "w", encoding="utf-8", errors="surrogateescape", newline="\n"
+            ) as dst:
+                for line in src:
+                    new_line = self._without_places(line, matches)
+                    changed = changed or new_line != line
+                    dst.write(new_line)
+                dst.flush()
+                os.fsync(dst.fileno())
+            if changed:
+                shutil.copymode(self.jsonl_path, temp)
+                os.replace(temp, self.jsonl_path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+    @staticmethod
+    def _without_places(line: str, matches: Callable[[Dict[str, Any], Dict[str, Any]], bool]) -> str:
+        try:
+            entry = json.loads(line)
+            recs = entry["recs"]
+            found = [r for r in recs if (r.get("lat"), r.get("lon")) != (None, None) and matches(entry, r)]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return BROKEN_LINE_PLACE_RE.sub(r"\1null", line)
+        if not found:
+            return line
+        for rec in found:
+            rec.update(lat=None, lon=None)
+        return _archive_line(entry)
+
     def hide_from_chart(self, dev_id: str, *, since_utc: str) -> None:
         """Only for the demo: the heating before an alarm takes the place of the newest measurements.
 
@@ -748,8 +849,15 @@ class FleetStorage:
 
             accepted_raw_recs: List[Dict[str, Any]] = []
             raw_recs_list = raw_payload.get("recs", [])
+            erasure = cur.execute(
+                "SELECT erased_utc FROM location_erasures WHERE dev_id = ?", (batch.dev_id,)
+            ).fetchone()
+            erased_utc = erasure["erased_utc"] if erasure else ""
 
             for idx, rec in enumerate(batch.records):
+                place_erased = rec.ts_utc <= erased_utc
+                if place_erased:
+                    rec = replace(rec, lat=None, lon=None)
                 wheels_json = json.dumps(
                     [
                         {
@@ -805,7 +913,8 @@ class FleetStorage:
                     continue
 
                 if idx < len(raw_recs_list) and isinstance(raw_recs_list[idx], dict):
-                    accepted_raw_recs.append(raw_recs_list[idx])
+                    raw_rec = raw_recs_list[idx]
+                    accepted_raw_recs.append({**raw_rec, "lat": None, "lon": None} if place_erased else raw_rec)
 
                 # Spec 9.2 backfill guard: older drained history must NOT overwrite live state
                 is_fresher = (not cur_last_rec) or (rec.ts_utc >= cur_last_rec)
@@ -959,20 +1068,17 @@ class FleetStorage:
 
             # Spec 9.4: Append raw accepted records to JSON Lines archive before committing DB
             if accepted_raw_recs:
-                line = json.dumps(
+                line = _archive_line(
                     {
                         "received_utc": received_utc,
                         "dev": batch.dev_id,
                         "fw": batch.fw,
                         "fleet": fleet_name,
                         "recs": accepted_raw_recs,
-                    },
-                    ensure_ascii=False,
-                    separators=(",", ":"),
+                    }
                 )
-                # A lone surrogate from a bad text field stays a JSON escape instead of failing the write
-                with self.jsonl_path.open("a", encoding="utf-8", errors="backslashreplace") as fh:
-                    fh.write(line.translate(ARCHIVE_ESCAPES) + "\n")
+                with self.jsonl_path.open("a", encoding="utf-8") as fh:
+                    fh.write(line)
 
         return acked_ids, new_alerts, duplicates
 

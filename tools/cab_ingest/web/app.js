@@ -508,6 +508,15 @@ const actions = {
     main.querySelector(`[data-action="key-new"][data-id="${id}"]`)?.focus();
   },
   "board-toggle": (el) => run(el, () => api("PATCH", device(el.dataset.id), { enabled: el.dataset.on === "1" })),
+  "places-erase"(el) {
+    const { id } = el.dataset;
+    if (confirmed(`places-erase:${id}`)) {
+      run(el, async () => {
+        await post(`${device(id)}/erase-locations`);
+        toast(`Координати ${id} стерто`);
+      });
+    }
+  },
   "board-delete"(el) {
     const { id } = el.dataset;
     if (confirmed(`board-delete:${id}`)) {

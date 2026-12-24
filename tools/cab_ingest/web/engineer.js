@@ -49,6 +49,7 @@ function boards(s) {
         cell("Дії", h("div.rowActs", null,
           sure(s, "key-new", d.dev_id, "Новий ключ", "Точно новий?"),
           h("button.quiet", { type: "button", "data-action": "board-toggle", "data-id": d.dev_id, "data-on": d.enabled ? "0" : "1", "data-key": "toggle", "aria-label": `${d.enabled ? "Вимкнути" : "Увімкнути"} ${d.dev_id}` }, d.enabled ? "Вимкнути" : "Увімкнути"),
+          sure(s, "places-erase", d.dev_id, "Стерти координати", "Точно стерти?"),
           sure(s, "board-delete", d.dev_id, "Видалити", "Точно видалити?"))));
     }))));
 }

@@ -34,8 +34,6 @@ def format_telegram_alert(alert: Dict[str, Any], public_base_url: str = "") -> T
     pair = alert.get("pair_c")
     delta = abs(temp - pair) if temp is not None and pair is not None else None
     kmh = alert.get("kmh")
-    lat = alert.get("lat")
-    lon = alert.get("lon")
     unbound = bool(alert.get("unbound", False))
     if unbound:  # Only the wheel and the reason belong to the other truck, the numbers are of the one that heard it
         temp = delta = kmh = None
@@ -68,8 +66,7 @@ def format_telegram_alert(alert: Dict[str, Any], public_base_url: str = "") -> T
         if metrics:
             lines.append("Показники: " + " · ".join(metrics))
 
-    if lat is not None and lon is not None:
-        lines.append(f"Карта: https://maps.google.com/?q={lat:.5f},{lon:.5f}")
+    # No place here: the server can erase it from its own files, but not from the chat
     if public_base_url:
         lines.append(f"Кабінет: {public_base_url}/#vehicle={alert.get('dev_id', '')}")
 
