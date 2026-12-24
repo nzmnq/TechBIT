@@ -64,6 +64,7 @@ services:
     container_name: techbit-timescaledb
     profiles: ["scale"]
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_DB: "${POSTGRES_DB:-techbit}"
       POSTGRES_USER: "${POSTGRES_USER:-techbit}"

@@ -958,8 +958,8 @@ class TestIngestHttpServer(_HttpTestMixin, unittest.TestCase):
         self.assertEqual(len(self.cfg.jsonl_path.read_text(encoding="utf-8").splitlines()), 1)
 
     def test_unread_body_is_not_taken_for_the_next_request(self) -> None:
-        def answers(raw: bytes) -> int:
-            """Sends everything at once and counts the answers until the server closes the connection."""
+        def answers(raw: bytes) -> list[bytes]:
+            """Sends everything at once and returns the answers until the server closes the connection."""
             with socket.create_connection(("127.0.0.1", self.port), timeout=5.0) as conn:
                 conn.sendall(raw)
                 got = b""
@@ -968,7 +968,7 @@ class TestIngestHttpServer(_HttpTestMixin, unittest.TestCase):
                         got += chunk
                 except socket.timeout:
                     self.fail(f"still open after {got.count(b'HTTP/1.1 ')} answers to {raw[:60]!r}")
-            return got.count(b"HTTP/1.1 ")
+            return got.split(b"HTTP/1.1 ")[1:]
 
         hidden = b"GET /api/auth/me HTTP/1.1\r\nConnection: close\r\n\r\n"
         length = b"Content-Length: %d\r\n" % len(hidden)
@@ -984,7 +984,9 @@ class TestIngestHttpServer(_HttpTestMixin, unittest.TestCase):
             b"POST /api/auth/logout HTTP/1.1\r\n" + chunked,
             b"POST /api/ota/deactivate HTTP/1.1\r\nContent-Length: 0\r\n" + chunked,
         ):
-            self.assertEqual(answers(head + b"\r\n" + hidden), 1, head)
+            got = answers(head + b"\r\n" + hidden)
+            self.assertEqual(len(got), 1, head)
+            self.assertIn(b"Connection: close", got[0], head)  # Or a proxy would send the next visitor there
 
         # A request without a body, or with one that the server reads, keeps the connection
         for head in (
@@ -992,8 +994,8 @@ class TestIngestHttpServer(_HttpTestMixin, unittest.TestCase):
             b"GET / HTTP/1.1\r\nContent-Length: 0\r\n",
             b"HEAD /api/health HTTP/1.1\r\n",
         ):
-            self.assertEqual(answers(head + b"\r\n" + hidden), 2, head)
-        self.assertEqual(answers(b"POST /api/auth/logout HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}" + hidden), 2)
+            self.assertEqual(len(answers(head + b"\r\n" + hidden)), 2, head)
+        self.assertEqual(len(answers(b"POST /api/auth/logout HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}" + hidden)), 2)
 
     def test_request_cannot_put_control_characters_into_the_log(self) -> None:
         def logged(request_line: bytes) -> str:
@@ -1168,6 +1170,8 @@ class TestIngestHttpServer(_HttpTestMixin, unittest.TestCase):
         # Invalid label -> 400
         s_bad, _, _ = self._req("POST", f"/api/alerts/{top_id}/label", {"label": "bogus"})
         self.assertEqual(s_bad, 400)
+        # A number that the database cannot hold -> 400
+        self.assertEqual(self._req("POST", f"/api/alerts/{2 ** 63}/label", {"label": "bearing"})[0], 400)
 
         # Valid label with Excel formula payload -> must be neutralized in CSV export
         s_ok, _, lraw = self._req(
@@ -1194,6 +1198,13 @@ class TestIngestHttpServer(_HttpTestMixin, unittest.TestCase):
         jl_lines = [json.loads(ln) for ln in raw_jl.decode("utf-8").strip().splitlines()]
         self.assertEqual(len(jl_lines), 2)
         self.assertEqual(len(jl_lines[0]["wheels"]), 4)
+
+        # Some readers end a line at U+2028, and a terminal obeys 0x9b
+        note = "тепло\u2028ще раз\x9b31m"
+        self._req("POST", f"/api/alerts/{top_id}/label", {"label": "brake_caliper", "note": note})
+        text = self._req("GET", "/api/export/ml?format=jsonl&labeled_only=1")[2].decode("utf-8")
+        self.assertEqual([json.loads(ln)["mechanic_note"] for ln in text.splitlines()], [note])
+        self.assertNotIn("\x9b", text)
 
         # Time-filtered history (?hours=24) includes only recent point + GPS coords
         s_v, _, vraw = self._req("GET", "/api/vehicles/CAB_A1B2C3?hours=24")
@@ -1630,6 +1641,7 @@ class TestWorkerPool(_HttpTestMixin, unittest.TestCase):
         slow = [self._open(b"POST /api/auth/login HTTP/1.1\r\nContent-Length: 50\r\n\r\n{") for _ in range(2)]
         self._until(lambda: self.srv.console_sem._value == 0)  # A request before that could take the place of a slow one
         self.assertEqual(self._req("GET", "/api/health")[0], 503)
+        self.assertEqual(self._req("HEAD", "/api/ingest")[0], 503)  # Not an upload
         status, _, _ = self._req("POST", "/api/ingest", _cab_body("1-1"), {"X-Device-Key": "key-alpha"})
         self.assertEqual(status, 200)
         for conn in slow:
@@ -1690,7 +1702,39 @@ class TestWorkerPool(_HttpTestMixin, unittest.TestCase):
             next(iter(self.srv.waiting)).interrupt()
         answers = b"".join(iter(lambda: conn.recv(4096), b""))
         self.assertEqual(answers.count(b"HTTP/1.1 "), 1)
+        self.assertIn(b"Connection: close", answers)  # Or a proxy would send the next visitor there
         self.assertEqual([d["dev_id"] for d in self.app.storage.list_registered_devices()], ["CAB_A1B2C3"])
+
+    def test_replaced_connection_does_not_run_a_request_with_half_its_headers(self) -> None:
+        self._serve(max_workers=4, ingest_reserved=2)
+        conn = self._open(b"DELETE /api/devices/CAB_A1B2C3 HTTP/1.1\r\nCookie: a=b\r\n")
+        time.sleep(0.1)
+        with self.srv.waiting_lock:
+            next(iter(self.srv.waiting)).interrupt()
+        self.assertEqual(conn.recv(4096), b"")
+        self.assertEqual([d["dev_id"] for d in self.app.storage.list_registered_devices()], ["CAB_A1B2C3"])
+
+    def test_connection_in_use_is_spared_when_a_worker_becomes_free(self) -> None:
+        self._serve(max_workers=2, ingest_reserved=1)
+        conn = self._open(b"")
+        self._until(lambda: bool(self.srv.waiting))
+        next(iter(self.srv.waiting)).since = time.monotonic() + 60  # It has only just begun to wait
+        self.assertTrue(self.srv._replace_waiting())  # The other worker is free again
+        self.srv._worker_sem.release()
+        conn.sendall(b"HEAD /api/health HTTP/1.1\r\n\r\n")
+        self.assertTrue(conn.recv(4096).startswith(b"HTTP/1.1 200"))
+
+    def test_flood_from_one_address_spares_the_others(self) -> None:
+        self._serve(max_workers=4, ingest_reserved=2)
+        upload = self._upload("5-1")
+        cab = self._open(upload[:-10])  # Silent for the longest, but the only one from its address
+        self._until(lambda: bool(self.srv.waiting))
+        next(iter(self.srv.waiting)).ip = "192.0.2.1"
+        for sent in [b"POST /api/auth/login HTTP/1.1\r\nContent-Length: 50\r\n\r\n{"] * 2 + [b""] * 8:
+            self._open(sent)
+            time.sleep(0.02)
+        cab.sendall(upload[-10:])
+        self.assertTrue(cab.recv(4096).startswith(b"HTTP/1.1 200"))
 
     def test_pages_opened_at_the_same_moment_are_all_served(self) -> None:
         # One page asks for about a dozen files. A short queue made the system reset a part of the connections
@@ -1720,6 +1764,12 @@ class TestWorkerPool(_HttpTestMixin, unittest.TestCase):
         self.assertEqual(self._req("GET", "/api/stream")[0], 503)
         self.assertEqual(self._req("GET", "/api/health")[0], 200)
         self.app.broker.close()
+
+    def test_live_stream_whose_client_has_gone_gives_its_place_back(self) -> None:
+        self._serve()
+        with mock.patch.object(CabIngestRequestHandler, "flush_headers", side_effect=BrokenPipeError):
+            self.assertEqual(self._raw(b"GET /api/stream HTTP/1.1\r\n\r\n"), b"")
+        self.assertEqual(self.app.broker._clients, [])
 
 
 class TestAuthenticatedServer(_HttpTestMixin, unittest.TestCase):

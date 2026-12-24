@@ -42,7 +42,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from .auth import SessionManager, is_damaged_password_hash, is_newer_version, verify_password
 from .config import ConfigError, ServerConfig, load_config
 from .demo_feed import add_heating, build_scenario_batch
-from .storage import FleetStorage
+from .storage import ARCHIVE_ESCAPES, FleetStorage
 from .telegram_bot import TelegramNotifier
 from .validator import ValidationError, clean_ingest_body, validate_ingest_batch
 
@@ -457,15 +457,18 @@ class CabIngestHttpServer(ThreadingHTTPServer):
 
     def _replace_waiting(self) -> bool:
         """Closes the connection that has waited for its client the longest and takes over its worker."""
-        for _ in range(10):  # For a moment all of them may be busy with complete requests
+        for attempt in range(10):  # For a moment all of them may be busy with complete requests
             with self.waiting_lock:
-                if self.waiting:
-                    # First from the address that has the most of them, so that a flood pushes out only itself
-                    count = Counter(r.ip for r in self.waiting)
-                    longest = min(self.waiting, key=lambda r: (-count[r.ip], r.since))
+                # First from the address that has the most of them, so that a flood pushes out mostly itself
+                count = Counter(r.ip for r in self.waiting)
+                longest = min(
+                    (r for r in self.waiting if r.replaceable), key=lambda r: (-count[r.ip], r.since), default=None
+                )
+                # One that has waited for a few milliseconds is in use, and some worker is probably about to finish
+                if longest is not None and (attempt or time.monotonic() - longest.since > 0.005):
                     self.waiting.discard(longest)
                     longest.interrupt()
-            if self._worker_sem.acquire(timeout=0.1):
+            if self._worker_sem.acquire(timeout=0.1 if attempt else 0.02):
                 return True
         return False
 
@@ -499,13 +502,14 @@ class _DeadlineReader(io.RawIOBase):
 
     def readinto(self, buf: Any) -> int:
         now = time.monotonic()
-        if self.interrupted or now >= self.deadline:
+        if self.interrupted:
+            raise socket.timeout("a newer connection needed the worker")
+        if now >= self.deadline:
             raise socket.timeout("request was not received in time")
         self._sock.settimeout(min(self._idle_sec, self.deadline - now))
-        if self.replaceable:
-            self.since = now
-            with self._server.waiting_lock:
-                self._server.waiting.add(self)
+        self.since = now
+        with self._server.waiting_lock:
+            self._server.waiting.add(self)
         try:
             got = self._sock.recv_into(buf)
         finally:
@@ -567,7 +571,7 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
         if "\0" in self.path or _netloc(self.path) is None:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid_path"})
             return False
-        if self.path.split("?", 1)[0] in INGEST_PATHS:
+        if self.command == "POST" and self.path.split("?", 1)[0] in INGEST_PATHS:
             return True
         self._in_console_sem = self.server.console_sem.acquire(blocking=False)  # type: ignore[attr-defined]
         if not self._in_console_sem:
@@ -615,6 +619,11 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
             return ""
         scheme = "https" if self._is_https() else "http"
         return f"{scheme}://{host}"
+
+    def end_headers(self) -> None:
+        if self._reader.interrupted and not self.close_connection:
+            self.send_header("Connection", "close")  # Nothing more is read from it, so a proxy must not use it again
+        super().end_headers()
 
     def _send_security_headers(self, *, is_api: bool) -> None:
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -846,15 +855,15 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "too_many_sse_clients"})
             return
 
-        self.close_connection = True
-        self.send_response(HTTPStatus.OK)
-        self._send_security_headers(is_api=True)
-        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-        self.send_header("Connection", "close")
-        self.send_header("X-Accel-Buffering", "no")
-        self.end_headers()
+        try:  # From here on, or a client that has already gone would keep its place for ever
+            self.close_connection = True
+            self.send_response(HTTPStatus.OK)
+            self._send_security_headers(is_api=True)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Connection", "close")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
 
-        try:
             self.wfile.write(b'event: connected\ndata: {"ok":true}\n\n')
             self.wfile.flush()
             while True:
@@ -887,7 +896,7 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
         suffix = "labeled" if labeled_only else "all"
 
         if fmt == "jsonl":
-            lines = [json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in rows]
+            lines = [json.dumps(r, ensure_ascii=False, separators=(",", ":")).translate(ARCHIVE_ESCAPES) for r in rows]
             payload = ("\n".join(lines) + ("\n" if lines else "")).encode("utf-8")
             self._send_bytes(
                 HTTPStatus.OK,
@@ -982,10 +991,10 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
         if urlparse(self.path).path == "/api/health":
             self.send_response(HTTPStatus.OK)
             self._send_security_headers(is_api=True)
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-            return
-        self.send_response(HTTPStatus.NOT_FOUND)
+        else:
+            self.send_response(HTTPStatus.NOT_FOUND)
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -1262,7 +1271,7 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
                 actor = str(payload.get("actor", f"web:{actor_user}")).strip() or f"web:{actor_user}"
             try:
                 updated = self.app.storage.set_alert_label(alert_id, label, note=note, labeled_by=actor)
-            except ValueError as exc:
+            except (ValueError, OverflowError) as exc:  # The second one: SQLite cannot hold such a number
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return
             if updated is None:
