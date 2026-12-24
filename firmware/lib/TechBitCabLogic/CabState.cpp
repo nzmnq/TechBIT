@@ -123,6 +123,9 @@ void CabState::init(uint32_t cabId24, uint32_t bootCount, const char* fwVersion)
 
     gnss_               = GnssTelemetry{};
     gnss_.speedKmhX10   = blelr2::kSpeedUnknown;
+    gnssDoubted_        = false;
+    gnssDoubtSinceMs_   = 0U;
+    gnssOverruled_      = false;
     modem_              = ModemStatusInfo{};
     vbusVolts_          = 5.0f;
     lowVbusWarn_        = false;
@@ -188,6 +191,8 @@ void CabState::init(uint32_t cabId24, uint32_t bootCount, const char* fwVersion)
 
     std::memset(unboundDedupe_, 0, sizeof(unboundDedupe_));
     unboundDedupeNext_  = 0U;
+    unboundTokens_      = kUnboundRecordBurst;
+    unboundRefillMs_    = 0U;
 
     rebuildWheelGrid();
 }
@@ -239,6 +244,8 @@ void CabState::setDemoMode(bool enabled) {
 
     gnss_               = GnssTelemetry{};
     gnss_.speedKmhX10   = blelr2::kSpeedUnknown;
+    gnssDoubted_        = false;
+    gnssOverruled_      = false;
     modem_              = ModemStatusInfo{};
     selectedWheelIdx_   = -1;
     selectionPinned_    = false;
@@ -283,6 +290,7 @@ void CabState::setDemoMode(bool enabled) {
 void CabState::setPairedTractor(uint32_t moduleId24, const char* assetId) {
     pairing_.setPairedTractor(moduleId24, assetId);
     initDefaultUnit(tractor_, false);
+    tractor_.watchSinceMs = lastUpdateMs_;
     tractor_.moduleId24 = pairing_.pairedTractorId();
     std::snprintf(tractor_.assetId, sizeof(tractor_.assetId), "%.7s", pairing_.pairedTractorAsset());
     std::memset(tractorRawWheels_, 0, sizeof(tractorRawWheels_));
@@ -301,6 +309,7 @@ void CabState::setPairedTractor(uint32_t moduleId24, const char* assetId) {
 void CabState::setPairedTrailer(uint32_t moduleId24, const char* assetId) {
     pairing_.setPairedTrailer(moduleId24, assetId);
     initDefaultUnit(trailer_, true);
+    trailer_.watchSinceMs = lastUpdateMs_;
     trailer_.moduleId24 = pairing_.pairedTrailerId();
     std::snprintf(trailer_.assetId, sizeof(trailer_.assetId), "%.7s", pairing_.pairedTrailerAsset());
     std::memset(trailerRawWheels_, 0, sizeof(trailerRawWheels_));
@@ -371,7 +380,7 @@ void CabState::onModulePacket(const blelr2::PacketHeaderV3& hdr,
                 (matchIdx < 0) ||
                 (body.alarmId != unboundDedupe_[matchIdx].alarmId) ||
                 (body.driverSeverity > unboundDedupe_[matchIdx].severity);
-            if (isNewUnbound) {
+            if (isNewUnbound && takeUnboundRecordToken(nowMs)) {
                 const size_t slotIdx = (matchIdx >= 0) ? static_cast<size_t>(matchIdx) : unboundDedupeNext_;
                 unboundDedupe_[slotIdx] = {id, body.alarmId, body.driverSeverity};
                 if (matchIdx < 0) {
@@ -401,6 +410,8 @@ void CabState::onModulePacket(const blelr2::PacketHeaderV3& hdr,
     u.rssi           = rssi;
     u.vinVolts       = static_cast<float>(body.vinDeciV) * 0.1f;
     u.moduleFlags    = body.moduleFlags;
+    const bool wasMuted = u.alarmsMuted;
+    u.alarmsMuted    = (body.extFlags & blelr2::MOD_EXT_ALARMS_MUTED) != 0U;
     if (body.axleTotalCount >= 1U && body.axleTotalCount <= kMaxAxlesPerUnit) {
         u.axleTotalCount = body.axleTotalCount;
         u.axle1Num       = (body.axle1Num >= 1U && body.axle1Num <= body.axleTotalCount) ? body.axle1Num : 1U;
@@ -431,10 +442,37 @@ void CabState::onModulePacket(const blelr2::PacketHeaderV3& hdr,
             pushRecord(REC_ALARM, false, nowMs, body.wheelCode, body.reasonCode, body.alarmId);
         }
     }
+
+    // The server gets it within a minute that this truck stopped warning its driver (or warns again)
+    if (u.alarmsMuted != wasMuted && !demoMode_) {
+        pushRecord(REC_STATE, false, nowMs);
+    }
+}
+
+bool CabState::takeUnboundRecordToken(uint32_t nowMs) {
+    if (unboundTokens_ >= kUnboundRecordBurst) {
+        unboundRefillMs_ = nowMs;
+    }
+    while (unboundTokens_ < kUnboundRecordBurst && nowMs - unboundRefillMs_ >= kUnboundRecordPeriodMs) {
+        ++unboundTokens_;
+        unboundRefillMs_ += kUnboundRecordPeriodMs;
+    }
+    if (unboundTokens_ == 0U) return false;
+    --unboundTokens_;
+    return true;
 }
 
 void CabState::onGnssUpdate(const GnssTelemetry& gnss, uint32_t nowMs) {
     gnss_ = gnss;
+    if (gnss_.speedKmhX10 != blelr2::kSpeedUnknown && gnss_.speedKmhX10 > kMaxPlausibleSpeedX10) {
+        gnss_.speedKmhX10 = blelr2::kSpeedUnknown;
+    }
+    if (!(std::fabs(gnss_.latDeg) <= 90.0 && std::fabs(gnss_.lonDeg) <= 180.0)) { // also catches NaN
+        gnss_.quality     = 0U;
+        gnss_.latDeg      = 0.0;
+        gnss_.lonDeg      = 0.0;
+        gnss_.speedKmhX10 = blelr2::kSpeedUnknown;
+    }
     // Preserve hardware acquisition timestamp from ModemTask so periodic polling while the modem
     // is hung cannot refresh stale GPS coordinates/speed. Callers that build a fresh GnssTelemetry
     // with lastUpdateMs == 0 (unit tests / DemoScript) still receive nowMs.
@@ -478,6 +516,11 @@ uint16_t CabState::computeEffectiveSpeedX10(uint32_t nowMs) const {
     const bool gnssFresh = (gnss_.quality >= 1U) &&
                            (gnss_.speedKmhX10 != blelr2::kSpeedUnknown) &&
                            gnssIsRecent(nowMs, gnss_.lastUpdateMs);
+    if (gnssFresh && gnssOverruled_) {
+        // GPS insists on a standstill while the wheels roll. Enough to keep the screen and the beeps on, but
+        // below "drove off with a RED alarm": a shaking engine at a parking place must not start the siren.
+        return 50U;
+    }
     if (gnssFresh) {
         return gnss_.speedKmhX10;
     }
@@ -490,6 +533,31 @@ uint16_t CabState::computeEffectiveSpeedX10(uint32_t nowMs) const {
         }
     }
     return 0U;
+}
+
+// A faked GPS standstill would darken the screen and mute the yellow beep. The trailer is far from
+// the truck's engine, so its word counts first; the tractor is asked only when there is no live trailer.
+void CabState::checkGnssAgainstWheels(uint32_t nowMs) {
+    const auto rolls = [](const blelr2::WheelCompactV2 raw[4]) {
+        for (int i = 0; i < 4; ++i) {
+            if ((raw[i].wheelFlags & blelr2::WHL_FLAG_MOVING) != 0U) return true;
+        }
+        return false;
+    };
+    const bool gnssStill = (gnss_.quality >= 1U) && (gnss_.speedKmhX10 < kStoppedSpeedX10) &&
+                           gnssIsRecent(nowMs, gnss_.lastUpdateMs);
+    const bool wheelsRoll = (trailer_.link == MOD_LINK_OK) ? rolls(trailerRawWheels_)
+                                                           : (tractor_.link == MOD_LINK_OK && rolls(tractorRawWheels_));
+    if (!gnssStill || !wheelsRoll) {
+        gnssDoubted_   = false;
+        gnssOverruled_ = false;
+        return;
+    }
+    if (!gnssDoubted_) {
+        gnssDoubted_      = true;
+        gnssDoubtSinceMs_ = nowMs;
+    }
+    gnssOverruled_ = (nowMs - gnssDoubtSinceMs_ >= kGnssOverruleMs);
 }
 
 bool CabState::anyPairedModuleMoving() const {
@@ -599,15 +667,21 @@ void CabState::rebuildWheelGrid() {
 }
 
 void CabState::updateModuleSilence(UnitTelemetryState& u, bool isTrailer, uint32_t nowMs) {
-    if (u.moduleId24 == 0U || !u.everHeard) {
+    if (u.moduleId24 == 0U) {
         u.link = MOD_LINK_NONE;
         return;
     }
-    if (nowMs < u.lastRxMs) {
+    // A module that has been silent since power-on is as lost as one that fell silent on the way
+    const uint32_t sinceMs = u.everHeard ? u.lastRxMs : u.watchSinceMs;
+    if (nowMs < sinceMs) {
         return; // Defensive guard against non-monotonic simulation timestamp
     }
 
-    const uint32_t age = nowMs - u.lastRxMs;
+    const uint32_t age = nowMs - sinceMs;
+    if (!u.everHeard && age < kModuleLostMs) {
+        u.link = MOD_LINK_NONE;
+        return;
+    }
     if (age >= kModuleLostMs) {
         u.link = MOD_LINK_LOST;
         if (!u.lostReported) {
@@ -1335,12 +1409,12 @@ void CabState::update(uint32_t nowMs) {
 
     updateModuleSilence(tractor_, false, nowMs);
     updateModuleSilence(trailer_, true, nowMs);
+    checkGnssAgainstWheels(nowMs);
 
     const uint16_t speedX10 = computeEffectiveSpeedX10(nowMs);
     const bool ownTrailerSilentOver2Min =
         (pairing_.pairedTrailerId() == 0U) ||
-        (trailer_.link == MOD_LINK_LOST) ||
-        (!trailer_.everHeard && nowMs >= kModuleLostMs);
+        (trailer_.link == MOD_LINK_LOST);
     pairing_.update(nowMs, ownTrailerSilentOver2Min, speedX10);
 
     rebuildWheelGrid();
@@ -1410,6 +1484,10 @@ void CabState::pushRecord(IngestRecType type,
                           uint8_t reasonOverride,
                           uint16_t alarmIdOverride) {
     const bool gnssFresh = (gnss_.quality >= 1U) && gnssIsRecent(nowMs, gnss_.lastUpdateMs);
+    if (pendingCount_ == kPendingRecordCap) {
+        if (unbound) return; // The news about another truck must not cost us our own
+        makeRoomForRecord();
+    }
 
     IngestRecordBin r{};
     r.type        = static_cast<uint8_t>(type);
@@ -1430,6 +1508,7 @@ void CabState::pushRecord(IngestRecType type,
     if (tractor_.link == MOD_LINK_OK) fl |= REC_FLAG_TRACTOR_ONLINE;
     if (trailer_.link == MOD_LINK_OK) fl |= REC_FLAG_TRAILER_ONLINE;
     if (lowVbusWarn_) fl |= REC_FLAG_LOW_VBUS;
+    if (tractor_.alarmsMuted || trailer_.alarmsMuted) fl |= REC_FLAG_ALARMS_MUTED;
     r.flags      = fl;
     r.reasonCode = reasonOverride ? reasonOverride : alarmReasonCode_;
     r.alarmId    = alarmIdOverride ? alarmIdOverride : alarmId_;
@@ -1461,13 +1540,29 @@ void CabState::pushRecord(IngestRecType type,
     parseFwVersionBytes(fwVersion_, r.fwMajor, r.fwMinor, r.fwPatch);
     finalizeIngestRecord(r);
 
-    if (pendingCount_ == kPendingRecordCap) {
-        pendingHead_ = (pendingHead_ + 1U) % kPendingRecordCap;
-        --pendingCount_;
-    }
     const size_t tail = (pendingHead_ + pendingCount_) % kPendingRecordCap;
     pendingRecs_[tail] = r;
     ++pendingCount_;
+}
+
+// Drops the least valuable waiting record: another truck's alarm, then a state record, then the oldest one.
+void CabState::makeRoomForRecord() {
+    size_t victim = 0U;
+    int    best   = 0;
+    for (size_t i = 0U; i < pendingCount_; ++i) {
+        const IngestRecordBin& r = pendingRecs_[(pendingHead_ + i) % kPendingRecordCap];
+        const int worth = (r.flags & REC_FLAG_UNBOUND) != 0U ? 2 : (r.type == REC_STATE ? 1 : 0);
+        if (worth > best) {
+            best   = worth;
+            victim = i;
+        }
+    }
+    for (size_t i = victim; i > 0U; --i) {
+        pendingRecs_[(pendingHead_ + i) % kPendingRecordCap] =
+            pendingRecs_[(pendingHead_ + i - 1U) % kPendingRecordCap];
+    }
+    pendingHead_ = (pendingHead_ + 1U) % kPendingRecordCap;
+    --pendingCount_;
 }
 
 bool CabState::popPendingRecord(IngestRecordBin& out) {

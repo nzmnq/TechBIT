@@ -52,6 +52,9 @@ static constexpr uint8_t MOD_FLAG_DIAG_ACTIVE    = 0x20;
 static constexpr uint8_t MOD_FLAG_CAB_CLOCK_SYNC = 0x40;
 static constexpr uint8_t MOD_FLAG_CAB_SPEED_OK   = 0x80;
 
+// Extended module flags, in the byte that older firmware sends as 0
+static constexpr uint8_t MOD_EXT_ALARMS_MUTED    = 0x01; // Pilot mode: alarms are recorded, the driver is not warned
+
 // CAB packet flags (spec Section 5.3)
 static constexpr uint8_t  CAB_FLAG_MOVING    = 0x01;
 static constexpr uint8_t  CAB_FLAG_OTA_AVAIL = 0x02;
@@ -312,8 +315,8 @@ struct ModulePayloadV3 {
     uint8_t        axle2Num;       // 1-based physical axle wired to channel 2 (2L/2R), e.g. 2 or 3 (0=unused)
     uint16_t       vinDeciV;       // Supply voltage * 10 (0..6553.5 V, supports 24V/28.8V truck rail)
     uint8_t        moduleFlags;    // MOD_FLAG_*
-    uint8_t        reserved;       // 0
-    uint32_t       uptimeSec;      // Module uptime (s)
+    uint8_t        extFlags;       // Bit 0: MOD_EXT_*, the rest: packModuleClock(). 0 from firmware before 2.5.0
+    uint32_t       uptimeSec;      // Uptime (s) and, above bit 23, a part of the time: see packModuleClock()
     WheelCompactV2 wheels[kMaxWheelsPerMod]; // [0]=ax1L, [1]=ax1R, [2]=ax2L, [3]=ax2R
 };
 #pragma pack(pop)
@@ -434,6 +437,7 @@ inline bool openModulePacketV3(const uint8_t* wire,
 
 // Helper for cab_unit_v2 (round GC9A01 TFT): populates two TrackedAxleNode structs
 // directly from an authenticated Protocol v3 ModulePayloadV3 (zero local alarm recomputation).
+inline uint32_t moduleUptimeSec(const ModulePayloadV3& b);
 inline void populateTrackedAxlesFromBleV3(uint32_t moduleId24,
                                           uint32_t seq,
                                           const ModulePayloadV3& pkt,
@@ -464,7 +468,7 @@ inline void populateTrackedAxlesFromBleV3(uint32_t moduleId24,
         nd.online      = true;
         nd.fromTrailer = isTrailer;
         nd.lastRxMs    = nowMs;
-        nd.uptimeSec   = pkt.uptimeSec;
+        nd.uptimeSec   = moduleUptimeSec(pkt);
         nd.slot        = slot;
         nd.side        = rules::SIDE_BOTH;
 
@@ -565,60 +569,288 @@ inline bool extractExtAdvMfgPayload(const uint8_t* advData,
 
 // Per-sender monotonic (bootCount, seq) anti-replay table.
 // Call `accept()` ONLY after AES-128-CCM authentication succeeds!
+//
+// The senders that matter (our own tractor and trailer) get their own slots. Other fleet modules, or
+// recordings of them, cannot push these out, and the caller keeps their counters in NVS so that a
+// restart does not make old recordings acceptable again.
 class ReplayGuardV3 {
 public:
-    static constexpr size_t kCapacity = 16U;
+    static constexpr size_t   kCapacity   = 16U;
+    static constexpr size_t   kOwnSlots   = 2U;
+    static constexpr uint32_t kMaxDelayMs = 60000U; // A packet of our own module held back longer is refused
 
     ReplayGuardV3() { reset(); }
 
     void reset() {
         std::memset(entries_, 0, sizeof(entries_));
+        std::memset(own_, 0, sizeof(own_));
         nextEvict_ = 0U;
+    }
+
+    // Reserves an own slot for a sender; id 0 frees it. What is already known about the sender is kept.
+    void setOwn(size_t slot, uint8_t type, uint32_t senderId24) {
+        if (slot >= kOwnSlots) return;
+        Entry& own = own_[slot];
+        if (own.used ? (own.type == type && own.senderId24 == senderId24) : (senderId24 == 0U)) return;
+        const Entry old = own;
+        own = Entry{};
+        if (senderId24 != 0U) {
+            own.used       = true;
+            own.type       = type;
+            own.senderId24 = senderId24;
+            for (Entry& e : entries_) {
+                if (e.used && e.type == type && e.senderId24 == senderId24) {
+                    own = e;
+                    e   = Entry{};
+                }
+            }
+        }
+        if (old.used && old.heard) *freeEntry() = old;
+    }
+
+    // Counters read back from NVS. They only ever move the limit up.
+    void restore(uint8_t type, uint32_t senderId24, uint32_t bootCount, uint32_t seq) {
+        Entry* e = find(type, senderId24);
+        if (!e) {
+            e  = freeEntry();
+            *e = Entry{};
+            e->used       = true;
+            e->type       = type;
+            e->senderId24 = senderId24;
+        }
+        if (!isNewer(*e, bootCount, seq)) return;
+        e->heard    = true;
+        e->anchored = false;
+        e->lastBoot = bootCount;
+        e->lastSeq  = seq;
     }
 
     // Returns true if (bootCount, seq) is strictly newer than the last accepted packet
     // from (type, senderId24), and records it.
     bool accept(uint8_t type, uint32_t senderId24, uint32_t bootCount, uint32_t seq) {
-        for (size_t i = 0; i < kCapacity; ++i) {
-            if (entries_[i].used && entries_[i].type == type && entries_[i].senderId24 == senderId24) {
-                const bool newer = (bootCount > entries_[i].lastBoot) ||
-                                   (bootCount == entries_[i].lastBoot && seq > entries_[i].lastSeq);
-                if (!newer) return false;
-                entries_[i].lastBoot = bootCount;
-                entries_[i].lastSeq  = seq;
-                return true;
-            }
+        Entry* e = find(type, senderId24);
+        if (!e) {
+            e  = freeEntry();
+            *e = Entry{};
+            e->used       = true;
+            e->type       = type;
+            e->senderId24 = senderId24;
+        } else if (!isNewer(*e, bootCount, seq)) {
+            return false;
         }
-        // First time seeing this authenticated sender: insert into free slot or round-robin evict
-        size_t slot = kCapacity;
-        for (size_t i = 0; i < kCapacity; ++i) {
-            if (!entries_[i].used) {
-                slot = i;
-                break;
-            }
+        if (bootCount != e->lastBoot) e->anchored = false;
+        e->heard    = true;
+        e->lastBoot = bootCount;
+        e->lastSeq  = seq;
+        return true;
+    }
+
+    // The same for a packet that carries the sender's uptime. A jammed module whose packets are recorded
+    // and played back later has fresh counters, but its clock falls behind ours.
+    bool accept(uint8_t type, uint32_t senderId24, uint32_t bootCount, uint32_t seq,
+                uint32_t uptimeSec, uint32_t nowMs) {
+        const uint32_t offset = uptimeSec * 1000U - nowMs; // Both wrap at 2^32 ms, so does the difference
+        Entry* e = find(type, senderId24);
+        const bool sameRun = e && e->anchored && e->lastBoot == bootCount;
+        int32_t ahead = 0;
+        if (sameRun) {
+            // Two crystals drift apart by up to 100 ppm: let the reference follow slowly
+            const uint32_t drift = (nowMs - e->anchorMs) / 5000U;
+            ahead = static_cast<int32_t>(offset - (e->bestOffset - drift));
+            if (ahead < -static_cast<int32_t>(kMaxDelayMs)) return false;
         }
-        if (slot == kCapacity) {
-            slot = nextEvict_;
-            nextEvict_ = (nextEvict_ + 1U) % kCapacity;
+        if (!accept(type, senderId24, bootCount, seq)) return false;
+        e = find(type, senderId24);
+        if (!sameRun || ahead >= 0) {
+            e->anchored   = true;
+            e->bestOffset = offset;
+            e->anchorMs   = nowMs;
         }
-        entries_[slot].used       = true;
-        entries_[slot].type       = type;
-        entries_[slot].senderId24 = senderId24;
-        entries_[slot].lastBoot   = bootCount;
-        entries_[slot].lastSeq    = seq;
         return true;
     }
 
 private:
     struct Entry {
         bool     used;
+        bool     heard;      // Counters are real; a freshly reserved own slot has none yet
+        bool     anchored;   // bestOffset belongs to lastBoot
         uint8_t  type;
         uint32_t senderId24;
         uint32_t lastBoot;
         uint32_t lastSeq;
+        uint32_t bestOffset; // Sender uptime minus our time for the least delayed packet
+        uint32_t anchorMs;   // When that packet came
     };
+
+    static bool isNewer(const Entry& e, uint32_t bootCount, uint32_t seq) {
+        return !e.heard || bootCount > e.lastBoot || (bootCount == e.lastBoot && seq > e.lastSeq);
+    }
+
+    Entry* find(uint8_t type, uint32_t senderId24) {
+        for (Entry& e : own_) {
+            if (e.used && e.type == type && e.senderId24 == senderId24) return &e;
+        }
+        for (Entry& e : entries_) {
+            if (e.used && e.type == type && e.senderId24 == senderId24) return &e;
+        }
+        return nullptr;
+    }
+
+    // A free place in the common table, or the next one round-robin
+    Entry* freeEntry() {
+        for (Entry& e : entries_) {
+            if (!e.used) return &e;
+        }
+        Entry* e   = &entries_[nextEvict_];
+        nextEvict_ = (nextEvict_ + 1U) % kCapacity;
+        return e;
+    }
+
     Entry  entries_[kCapacity];
+    Entry  own_[kOwnSlots];
     size_t nextEvict_;
+};
+
+// The counters of our own modules as they lie in NVS, the latest one first. Eight places: a trailer that
+// was swapped away and comes back next week must not bring its old recordings with it.
+struct ReplayCounters {
+    static constexpr size_t   kPlaces  = 8U;
+    static constexpr uint32_t kSaveSeq = 60U; // Write every 60 packets, about 5 min
+
+    struct Place { uint32_t id, boot, seq; } place[kPlaces];
+
+    // Before accept(): tells the guard what was known about this sender before the restart
+    void restoreTo(ReplayGuardV3& guard, uint8_t type, uint32_t senderId24) const {
+        for (const Place& p : place) {
+            if (p.id != 0U && p.id == senderId24) guard.restore(type, p.id, p.boot, p.seq);
+        }
+    }
+
+    bool isOlderBoot(uint32_t senderId24, uint32_t bootCount) const {
+        for (const Place& p : place) {
+            if (p.id != 0U && p.id == senderId24) return bootCount < p.boot;
+        }
+        return false;
+    }
+
+    // After accept(). True when the table changed and has to be written.
+    bool update(uint32_t senderId24, uint32_t bootCount, uint32_t seq) {
+        if (senderId24 == 0U) return false;
+        size_t at = 0U;
+        while (at + 1U < kPlaces && place[at].id != senderId24) ++at;
+        if (place[at].id == senderId24 && place[at].boot == bootCount && seq - place[at].seq < kSaveSeq) return false;
+        for (; at > 0U; --at) place[at] = place[at - 1U];
+        place[0] = Place{senderId24, bootCount, seq};
+        return true;
+    }
+};
+
+// ModulePacketV3 carries the module's time in bits that older firmware leaves at zero: UTC minutes,
+// 15 bits (23 days), 0 = unknown. The uptime needs only 23 of its 32 bits, millis() wraps before that.
+// Without it a recording made while our cab was off would look like a module that has just restarted.
+static constexpr uint32_t kModuleMinuteWrap = 32767U;
+
+inline void packModuleClock(ModulePayloadV3& b, uint32_t uptimeSec, uint32_t utcSec) {
+    const uint32_t code = utcSec != 0U ? (utcSec / 60U) % kModuleMinuteWrap + 1U : 0U;
+    b.uptimeSec = (uptimeSec & 0xFFFFFFU) | ((code & 0xFFU) << 24);
+    b.extFlags  = static_cast<uint8_t>((b.extFlags & 0x01U) | ((code >> 8) << 1));
+}
+
+inline uint32_t moduleUptimeSec(const ModulePayloadV3& b) { return b.uptimeSec & 0xFFFFFFU; }
+
+// False when both sides know the time and differ by more than two minutes
+inline bool moduleTimeFits(const ModulePayloadV3& b, uint32_t utcSec) {
+    const uint32_t code = (b.uptimeSec >> 24) | (static_cast<uint32_t>(b.extFlags >> 1) << 8);
+    if (code == 0U || utcSec == 0U) return true;
+    const uint32_t ahead = (code - 1U + kModuleMinuteWrap - (utcSec / 60U) % kModuleMinuteWrap) % kModuleMinuteWrap;
+    return ahead <= 2U || ahead >= kModuleMinuteWrap - 2U;
+}
+
+// Module clock taken from CAB packets, and the check that a packet is not an old recording.
+// A recorded packet of a former cab would bring back its old time and its "0 km/h".
+class CabClockGuard {
+public:
+    static constexpr uint32_t kToleranceSec = 60U;     // Honest cabs agree far better than this
+    static constexpr uint32_t kRecoverMs    = 600000U; // Our own cab disagrees this long -> our clock was wrong
+    static constexpr uint32_t kRecoverGapMs = 30000U;  // ...without longer pauses
+    static constexpr uint32_t kMinEpoch     = 1700000000UL;
+
+    CabClockGuard() : known_(false), fromOwnCab_(false), baseEpoch_(0U), baseMs_(0U), floor_(0U), doubted_(false),
+                      doubtStartMs_(0U), doubtLastMs_(0U), doubtEpoch_(0U) {}
+
+    // Latest time from before the power cut (NVS): nothing real is older than that
+    void setFloor(uint32_t utcSec) { floor_ = utcSec; }
+
+    // Time set by hand over USB: believed as it is, and the floor goes with it
+    void set(uint32_t utcSec, uint32_t nowMs) {
+        known_      = true;
+        fromOwnCab_ = false;
+        baseEpoch_  = utcSec;
+        baseMs_     = nowMs;
+        floor_      = utcSec;
+        doubted_    = false;
+    }
+
+    bool     known() const { return known_; }
+    uint32_t now(uint32_t nowMs) const {
+        if (!known_) return 0U;
+        const uint32_t passed = nowMs - baseMs_;
+        return passed > 0xFFFF0000U ? baseEpoch_ : baseEpoch_ + passed / 1000U; // nowMs may be read just before the packet came
+    }
+
+    // Returns true when the packet may be used. `namesUs`: the cab lists this module as its own.
+    // A packet without time passes: it carries no speed either. `setsClock` is false for a time that
+    // the cab did not get from satellites: it is compared, but not taken over.
+    bool check(uint32_t utcSec, bool namesUs, uint32_t nowMs, bool setsClock = true) {
+        if (utcSec < kMinEpoch) return true;
+        const int64_t utc = utcSec;
+        bool ok = false;
+        if (!known_ || (namesUs && !fromOwnCab_)) {
+            // What a neighbour told us must not outweigh our own cab
+            ok = utc + kToleranceSec >= floor_;
+        } else {
+            const int64_t diff = utc - static_cast<int64_t>(now(nowMs));
+            // Only our own cab may move the clock forward: a neighbour with faked GPS would lock ours out
+            ok = diff >= -static_cast<int64_t>(kToleranceSec) &&
+                 (diff <= static_cast<int64_t>(kToleranceSec) || namesUs);
+        }
+        if (!ok && namesUs) ok = recovered(utcSec, nowMs);
+        if (!ok) return false;
+        if (namesUs) doubted_ = false;
+        if (setsClock) {
+            known_      = true;
+            fromOwnCab_ = fromOwnCab_ || namesUs;
+            baseEpoch_  = utcSec;
+            baseMs_     = nowMs;
+        }
+        return true;
+    }
+
+private:
+    // Our clock may be the wrong one, for example after GPS spoofing threw it into the future. Then our
+    // cab keeps telling one and the same other time.
+    bool recovered(uint32_t utcSec, uint32_t nowMs) {
+        const int64_t expected = static_cast<int64_t>(doubtEpoch_) + (nowMs - doubtStartMs_) / 1000U;
+        const int64_t diff     = static_cast<int64_t>(utcSec) - expected;
+        if (!doubted_ || nowMs - doubtLastMs_ > kRecoverGapMs ||
+            diff > static_cast<int64_t>(kToleranceSec) || diff < -static_cast<int64_t>(kToleranceSec)) {
+            doubted_      = true;
+            doubtStartMs_ = nowMs;
+            doubtEpoch_   = utcSec;
+        }
+        doubtLastMs_ = nowMs;
+        return nowMs - doubtStartMs_ >= kRecoverMs;
+    }
+
+    bool     known_;
+    bool     fromOwnCab_;
+    uint32_t baseEpoch_;
+    uint32_t baseMs_;
+    uint32_t floor_;
+    bool     doubted_;
+    uint32_t doubtStartMs_;
+    uint32_t doubtLastMs_;
+    uint32_t doubtEpoch_;
 };
 
 } // namespace blelr2

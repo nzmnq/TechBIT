@@ -891,10 +891,11 @@ void CabUi::updateRightPanel(const cab::CabSnapshot& snap) {
     const bool showYellow  = !showWheel && (snap.highestSeverity == rules::SEV_YELLOW);
     const bool tractorLost = (snap.tractor.moduleId24 != 0U && snap.tractor.link == cab::MOD_LINK_LOST);
     const bool trailerLost = (snap.trailer.moduleId24 != 0U && snap.trailer.link == cab::MOD_LINK_LOST);
+    const bool alarmsMuted = snap.tractor.alarmsMuted || snap.trailer.alarmsMuted;
     const bool showPrompt  = !showWheel && !showYellow &&
                              (snap.rehookPrompt.active || snap.lowVbusWarn ||
                               (!snap.fleetKeySet && !snap.demoMode) ||
-                              tractorLost || trailerLost);
+                              tractorLost || trailerLost || alarmsMuted);
     const bool showCalm    = !showWheel && !showYellow && !showPrompt;
 
     setVisible(paneWheel_, showWheel);
@@ -1008,6 +1009,9 @@ void CabUi::updateRightPanel(const cab::CabSnapshot& snap) {
             } else if (tractorLost) {
                 lv_label_set_text(lblPromptTitle_, tr(STR_TRACTOR_LOST_TITLE));
                 lv_label_set_text(lblPromptHint_, tr(STR_TRAILER_LOST_HINT));
+            } else if (!trailerLost) {
+                lv_label_set_text(lblPromptTitle_, tr(STR_MUTED_TITLE));
+                lv_label_set_text(lblPromptHint_, tr(STR_MUTED_HINT));
             } else {
                 lv_label_set_text(lblPromptTitle_, tr(STR_TRAILER_LOST_TITLE));
                 lv_label_set_text(lblPromptHint_, tr(STR_TRAILER_LOST_HINT));

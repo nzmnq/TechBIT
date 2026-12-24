@@ -856,7 +856,7 @@ void setup() {
         Serial.println("[S3 Master] ERROR: Failed to initialize TWAI CAN @ 500 kbps!");
     }
 #if TECHBIT_ENABLE_LTE
-    g_lte.begin(PIN_LTE_RX, PIN_LTE_TX, PIN_LTE_PWRKEY, "https://api.techbit.ua/api/ingest");
+    g_lte.begin(PIN_LTE_RX, PIN_LTE_TX, PIN_LTE_PWRKEY, kDefaultIngestUrl);
 #endif
     g_display.begin();
     g_sd.begin(g_bootId);

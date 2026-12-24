@@ -16,7 +16,9 @@
 #include "Pairing.h"
 #include "QueueCodec.h"
 #include "SunClock.h"
+#include "asset_lock.h"
 #include "ble_lr_protocol_v2.h"
+#include "cli_lock.h"
 #include "can_protocol_v2.h"
 #include "esp_now_protocol.h"
 #include "techbit_config.h"
@@ -1198,6 +1200,7 @@ void test_cab_red_alarm_ack_stop_and_moving_with_red_rules(void) {
 
     // Stop (< 3 km/h) for 35 s -> stoppedDuringRed latched
     g.speedKmhX10 = 0U;
+    for (auto& w : body.wheels) w.wheelFlags &= static_cast<uint8_t>(~blelr2::WHL_FLAG_MOVING); // the wheels stand too
     for (uint32_t t = 20000U; t <= 60000U; t += 5000U) {
         hdr.seq++;
         st.onGnssUpdate(g, t);
@@ -1924,9 +1927,8 @@ void test_ota_offer_parser_semver_url_resolver_and_safety_gates(void) {
         "https://api.techbit.ua/api/ingest", "http://api.techbit.ua/api/ota/download/3.2.0", resolved, sizeof(resolved)));
     TEST_ASSERT_FALSE(cab::resolveOtaUrl(
         "https://api.techbit.ua/api/ingest", "/api/ota/download/3.2.0\r\nX-Inject: 1", resolved, sizeof(resolved)));
-    TEST_ASSERT_TRUE(cab::resolveOtaUrl(
+    TEST_ASSERT_FALSE(cab::resolveOtaUrl( // Firmware never travels over plain HTTP, not even on a test bench
         "http://127.0.0.1:8787/api/ingest", "/api/ota/download/3.2.0", resolved, sizeof(resolved)));
-    TEST_ASSERT_EQUAL_STRING("http://127.0.0.1:8787/api/ota/download/3.2.0", resolved);
 
     // Safety gates: MUST block when GNSS has NO fix and parkedScreenOff is false (e.g. tunnel / cold boot on highway!)
     cab::CabSnapshot snap{};
@@ -3484,6 +3486,475 @@ void test_cab_unit_v2_protocol_v3_axle_population(void) {
     TEST_ASSERT_FALSE(ax2.used);
 }
 
+// ============================================================================
+// Security: what a radio, a GPS spoofer or a forgotten switch must not be able to hide
+// ============================================================================
+
+static blelr2::ModulePayloadV3 securityBody(bool trailer, uint8_t extraWheelFlags = 0U) {
+    blelr2::ModulePayloadV3 b{};
+    b.role = trailer ? blelr2::ROLE_TRAILER : blelr2::ROLE_TRACTOR;
+    std::snprintf(b.assetId, sizeof(b.assetId), "%s", trailer ? "TL_042" : "TR_001");
+    std::snprintf(b.wheelCode, sizeof(b.wheelCode), "OK");
+    b.axleTotalCount = trailer ? 3U : 2U;
+    b.axle1Num       = trailer ? 2U : 1U;
+    b.axle2Num       = trailer ? 3U : 2U;
+    for (auto& w : b.wheels) {
+        w.tempDeciC  = 300;
+        w.wheelFlags = blelr2::WHL_FLAG_TEMP_OK | extraWheelFlags;
+    }
+    return b;
+}
+
+static void securityHear(cab::CabState& st, uint32_t id, const blelr2::ModulePayloadV3& b, uint32_t nowMs) {
+    blelr2::PacketHeaderV3 h{};
+    h.senderId24 = id;
+    h.bootCount  = 1U;
+    h.seq        = nowMs / 100U + 1U;
+    st.onModulePacket(h, b, -60, nowMs);
+}
+
+static cab::GnssTelemetry securityFix(uint16_t speedX10) {
+    cab::GnssTelemetry g{};
+    g.quality     = 2U;
+    g.speedKmhX10 = speedX10;
+    g.utcSec      = 1797674400UL;
+    g.latDeg      = 49.84;
+    g.lonDeg      = 24.03;
+    return g;
+}
+
+static int securityCountRecords(cab::CabState& st, cab::IngestRecType type, bool unbound) {
+    int n = 0;
+    cab::IngestRecordBin r{};
+    while (st.popPendingRecord(r)) {
+        n += (r.type == type && ((r.flags & cab::REC_FLAG_UNBOUND) != 0U) == unbound) ? 1 : 0;
+    }
+    return n;
+}
+
+void test_security_paired_module_silent_since_power_on_is_reported(void) {
+    cab::CabState st;
+    st.init(0xA1B2C3U, 5U, "3.2.0");
+    st.setPairedTractor(0x100001U, "TR_001");
+    st.setPairedTrailer(0x200042U, "TL_042");
+    int lostTrailer = 0;
+    uint32_t beepsBefore = 0U;
+    for (uint32_t t = 1000U; t <= 130000U; t += 1000U) {
+        securityHear(st, 0x100001U, securityBody(false, blelr2::WHL_FLAG_MOVING), t);
+        st.onGnssUpdate(securityFix(800U), t);
+        st.update(t);
+        if (t == 119000U) {
+            TEST_ASSERT_EQUAL_UINT8(cab::MOD_LINK_NONE, st.snapshot().trailer.link);
+            beepsBefore = st.snapshot().buzzerTriggerSeq;
+        }
+        cab::IngestRecordBin r{};
+        while (st.popPendingRecord(r)) {
+            if (r.type == cab::REC_MODULE_LOST) {
+                TEST_ASSERT_EQUAL_STRING("P0", r.alarmWheelCode);
+                ++lostTrailer;
+            }
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT8(cab::MOD_LINK_LOST, st.snapshot().trailer.link);
+    TEST_ASSERT_EQUAL_UINT8(cab::MOD_LINK_OK, st.snapshot().tractor.link);
+    TEST_ASSERT_EQUAL_INT(1, lostTrailer);
+    TEST_ASSERT_EQUAL_UINT32(beepsBefore + 1U, st.snapshot().buzzerTriggerSeq);
+
+    // A trailer chosen later gets its own two minutes
+    st.setPairedTrailer(0x200043U, "TL_043");
+    for (uint32_t t = 131000U; t <= 240000U; t += 1000U) st.update(t);
+    TEST_ASSERT_EQUAL_UINT8(cab::MOD_LINK_NONE, st.snapshot().trailer.link);
+    for (uint32_t t = 241000U; t <= 255000U; t += 1000U) st.update(t);
+    TEST_ASSERT_EQUAL_UINT8(cab::MOD_LINK_LOST, st.snapshot().trailer.link);
+
+    // Driving without a trailer is not a lost trailer
+    st.setPairedTrailer(0U, nullptr);
+    for (uint32_t t = 256000U; t <= 400000U; t += 1000U) st.update(t);
+    TEST_ASSERT_EQUAL_UINT8(cab::MOD_LINK_NONE, st.snapshot().trailer.link);
+}
+
+void test_security_fake_gps_standstill_does_not_mute_bearing_rules(void) {
+    // The norm was learned at 80 km/h. Then GPS says 0 km/h although the wheels keep shaking as before.
+    TwoAxleTrip trip;
+    trip.e.setVehicleSpeed(true, 80.0f);
+    for (int i = 0; i < 200; ++i) trip.sec({30, 1.4f}, {30, 1.4f}, {30, 1.4f}, {30, 1.4f});
+    TEST_ASSERT_TRUE(trip.e.nodes()[0].baseLeft.ready);
+    const uint32_t learned = trip.e.nodes()[0].baseLeft.samples;
+    trip.e.setVehicleSpeed(true, 0.0f);
+    for (int i = 0; i < 90; ++i) trip.sec({30, 3.0f}, {30, 1.4f}, {30, 1.4f}, {30, 1.4f});
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_YELLOW, trip.e.indicator().driverSeverity);
+    TEST_ASSERT_EQUAL_STRING("BASELINE_ZSCORE_DRIFT", trip.e.nodes()[0].lastReason);
+    TEST_ASSERT_EQUAL_UINT32(learned, trip.e.nodes()[0].baseLeft.samples);
+
+    // A real stop with the engine idling stays a stop
+    TwoAxleTrip parked;
+    parked.e.setVehicleSpeed(true, 80.0f);
+    for (int i = 0; i < 200; ++i) parked.sec({30, 1.4f}, {30, 1.4f}, {30, 1.4f}, {30, 1.4f});
+    parked.e.setVehicleSpeed(true, 0.0f);
+    for (int i = 0; i < 60; ++i) parked.sec({30, 0.1f}, {30, 0.1f}, {30, 0.1f}, {30, 0.1f});
+    for (int i = 0; i < 60; ++i) {
+        parked.sec({30, 0.6f}, {30, 0.6f}, {30, 0.6f}, {30, 0.6f});
+        TEST_ASSERT_FALSE(parked.e.nodes()[0].baseLeft.moving);
+    }
+}
+
+void test_security_fake_gps_standstill_does_not_silence_the_cab(void) {
+    cab::CabState st;
+    st.init(0xA1B2C3U, 5U, "3.2.0");
+    st.setPairedTractor(0x100001U, "TR_001");
+    st.setPairedTrailer(0x200042U, "TL_042");
+    uint32_t t = 1000U;
+    for (; t <= 420000U; t += 1000U) {
+        securityHear(st, 0x100001U, securityBody(false, blelr2::WHL_FLAG_MOVING), t);
+        securityHear(st, 0x200042U, securityBody(true, blelr2::WHL_FLAG_MOVING), t);
+        st.onGnssUpdate(securityFix(0U), t);
+        st.update(t);
+    }
+    TEST_ASSERT_FALSE(st.snapshot().parkedScreenOff);
+    const uint32_t beeps = st.snapshot().buzzerTriggerSeq;
+    blelr2::ModulePayloadV3 yellow = securityBody(true, blelr2::WHL_FLAG_MOVING);
+    yellow.driverSeverity = rules::SEV_YELLOW;
+    yellow.alarmId        = 7U;
+    yellow.reasonCode     = blelr2::REASON_ML_BEARING_IMPULSE;
+    std::snprintf(yellow.wheelCode, sizeof(yellow.wheelCode), "P2-L");
+    securityHear(st, 0x200042U, yellow, t);
+    st.update(t);
+    TEST_ASSERT_EQUAL_UINT32(beeps + 1U, st.snapshot().buzzerTriggerSeq);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_YELLOW_ONCE, st.snapshot().buzzerPattern);
+
+    // Engine idling shakes only the tractor: with a quiet trailer behind it the truck is parked
+    cab::CabState still;
+    still.init(0xA1B2C3U, 5U, "3.2.0");
+    still.setPairedTractor(0x100001U, "TR_001");
+    still.setPairedTrailer(0x200042U, "TL_042");
+    for (t = 1000U; t <= 420000U; t += 1000U) {
+        securityHear(still, 0x100001U, securityBody(false, blelr2::WHL_FLAG_MOVING), t);
+        securityHear(still, 0x200042U, securityBody(true), t);
+        still.onGnssUpdate(securityFix(0U), t);
+        still.update(t);
+    }
+    TEST_ASSERT_TRUE(still.snapshot().parkedScreenOff);
+}
+
+void test_security_impossible_gps_values_never_reach_a_record(void) {
+    cab::CabState st;
+    st.init(0xA1B2C3U, 5U, "3.2.0");
+    st.setPairedTractor(0x100001U, "TR_001");
+    st.onGnssUpdate(securityFix(9000U), 1000U); // 900 km/h
+    st.update(1000U);
+    TEST_ASSERT_EQUAL_UINT16(blelr2::kSpeedUnknown, st.snapshot().gnss.speedKmhX10);
+    cab::IngestRecordBin r{};
+    TEST_ASSERT_TRUE(st.popPendingRecord(r));
+    TEST_ASSERT_TRUE(r.speedKmhX10 <= 2200U);
+
+    // Coordinates outside the globe are no fix at all
+    cab::GnssTelemetry off = securityFix(500U);
+    off.latDeg = 4000.0;
+    st.onGnssUpdate(off, 2000U);
+    TEST_ASSERT_EQUAL_UINT8(0U, st.snapshot().gnss.quality);
+
+    // A record written by an older firmware leaves the queue with the speed marked as unknown
+    r.speedKmhX10 = 9000U;
+    cab::finalizeIngestRecord(r);
+    static char json[cab::kIngestBatchJsonCap];
+    TEST_ASSERT_TRUE(cab::formatIngestBatchJson("CAB_A1B2C3", "3.2.0", &r, 1U, json, sizeof(json)) > 0U);
+    TEST_ASSERT_NOT_NULL(std::strstr(json, "\"kmh\":-1,"));
+}
+
+void test_security_foreign_alarms_cannot_push_out_our_own(void) {
+    cab::CabState st;
+    st.init(0xA1B2C3U, 5U, "3.2.0");
+    st.setPairedTractor(0x100001U, "TR_001");
+    st.setPairedTrailer(0x200042U, "TL_042");
+    blelr2::ModulePayloadV3 red = securityBody(true);
+    red.driverSeverity = rules::SEV_RED;
+    red.alarmId        = 3U;
+    red.reasonCode     = blelr2::REASON_TEMP_CRITICAL_BRAKE;
+    std::snprintf(red.wheelCode, sizeof(red.wheelCode), "P2-L");
+    securityHear(st, 0x200042U, red, 1000U);
+    // Seven neighbours take turns and renew their alarm every second, before the modem task empties the ring
+    for (uint32_t i = 0U; i < 140U; ++i) {
+        red.alarmId = static_cast<uint16_t>(i / 7U + 1U);
+        securityHear(st, 0x300000U + i % 7U, red, 1100U + i * 140U);
+    }
+    cab::CabState copy = st;
+    TEST_ASSERT_EQUAL_INT(1, securityCountRecords(copy, cab::REC_ALARM, false));
+    TEST_ASSERT_TRUE(securityCountRecords(st, cab::REC_ALARM, true) <= 6);
+
+    // An hour of the same: about one foreign record a minute, not one a second
+    int foreign = 0;
+    for (uint32_t i = 0U; i < 3600U; ++i) {
+        red.alarmId = static_cast<uint16_t>(i / 7U + 100U);
+        securityHear(st, 0x300000U + i % 7U, red, 30000U + i * 1000U);
+        foreign += securityCountRecords(st, cab::REC_ALARM, true);
+    }
+    TEST_ASSERT_TRUE(foreign >= 50 && foreign <= 70);
+}
+
+void test_security_own_modules_keep_their_replay_counters(void) {
+    using Guard = blelr2::ReplayGuardV3;
+    constexpr uint8_t kMod = blelr2::kPktTypeModule;
+    Guard g;
+    g.setOwn(0U, kMod, 0x100001U);
+    g.setOwn(1U, kMod, 0x200042U);
+    TEST_ASSERT_TRUE(g.accept(kMod, 0x200042U, 5U, 700U));
+    // Recordings of twenty other fleet modules fill the common table and more
+    for (uint32_t i = 0U; i < 20U; ++i) TEST_ASSERT_TRUE(g.accept(kMod, 0x300000U + i, 1U, 1U));
+    TEST_ASSERT_FALSE(g.accept(kMod, 0x200042U, 5U, 699U));
+    TEST_ASSERT_FALSE(g.accept(kMod, 0x200042U, 4U, 9999U));
+
+    // The screen restarts: counters come back from NVS, yesterday's recording does not pass
+    Guard after;
+    after.setOwn(1U, kMod, 0x200042U);
+    after.restore(kMod, 0x200042U, 5U, 700U);
+    TEST_ASSERT_FALSE(after.accept(kMod, 0x200042U, 5U, 700U));
+    TEST_ASSERT_FALSE(after.accept(kMod, 0x200042U, 5U, 10U));
+    TEST_ASSERT_TRUE(after.accept(kMod, 0x200042U, 5U, 701U));
+    after.restore(kMod, 0x200042U, 5U, 700U); // An older value never moves the limit back
+    TEST_ASSERT_FALSE(after.accept(kMod, 0x200042U, 5U, 701U));
+    TEST_ASSERT_TRUE(after.accept(kMod, 0x200042U, 5U, 702U));
+
+    // Choosing another trailer and the first one again forgets neither
+    after.accept(kMod, 0x200077U, 8U, 50U);
+    after.setOwn(1U, kMod, 0x200077U);
+    TEST_ASSERT_FALSE(after.accept(kMod, 0x200077U, 8U, 50U));
+    TEST_ASSERT_FALSE(after.accept(kMod, 0x200042U, 5U, 702U));
+    after.setOwn(1U, kMod, 0x200042U);
+    TEST_ASSERT_FALSE(after.accept(kMod, 0x200042U, 5U, 702U));
+    TEST_ASSERT_TRUE(after.accept(kMod, 0x200042U, 6U, 1U));
+}
+
+void test_security_delayed_playback_of_a_jammed_module_is_refused(void) {
+    constexpr uint8_t kMod = blelr2::kPktTypeModule;
+    blelr2::ReplayGuardV3 g;
+    g.setOwn(1U, kMod, 0x200042U);
+    // Uptime runs together with our time, give or take the odd second
+    uint32_t t = 10000U, seq = 0U;
+    for (; t < 600000U; t += 5000U) {
+        TEST_ASSERT_TRUE(g.accept(kMod, 0x200042U, 3U, ++seq, (t + 50000U) / 1000U, t));
+    }
+    // Jammed from here on: every packet was recorded and is played back two minutes later
+    TEST_ASSERT_FALSE(g.accept(kMod, 0x200042U, 3U, seq + 1U, (t + 50000U) / 1000U, t + 120000U));
+    TEST_ASSERT_FALSE(g.accept(kMod, 0x200042U, 3U, seq + 40U, (t + 250000U) / 1000U, t + 320000U));
+    // The real module, heard again, is welcome at once; so is its restart
+    TEST_ASSERT_TRUE(g.accept(kMod, 0x200042U, 3U, seq + 90U, (t + 450000U + 50000U) / 1000U, t + 450000U));
+    TEST_ASSERT_TRUE(g.accept(kMod, 0x200042U, 4U, 1U, 2U, t + 460000U));
+
+    // Two months without a restart: millis() wraps on both sides and the crystals drift apart by 80 ppm
+    blelr2::ReplayGuardV3 longRun;
+    longRun.setOwn(1U, kMod, 0x200042U);
+    seq = 0U;
+    for (uint64_t ms = 5000U; ms < 60ULL * 86400000ULL; ms += 60000U) {
+        const uint32_t modMs = static_cast<uint32_t>(ms - ms * 80U / 1000000U + 1234567U);
+        TEST_ASSERT_TRUE(longRun.accept(kMod, 0x200042U, 1U, ++seq, modMs / 1000U, static_cast<uint32_t>(ms)));
+    }
+}
+
+void test_security_module_refuses_old_packets_of_a_former_cab(void) {
+    constexpr uint32_t kNow = 1797674400UL;
+    blelr2::CabClockGuard c;
+    TEST_ASSERT_TRUE(c.check(0U, true, 500U)); // A cab without GPS brings neither time nor speed
+    TEST_ASSERT_FALSE(c.known());
+    TEST_ASSERT_TRUE(c.check(kNow, true, 1000U));
+    TEST_ASSERT_TRUE(c.check(kNow + 59U, true, 61000U));
+    TEST_ASSERT_FALSE(c.check(kNow - 86400U, true, 62000U)); // Yesterday's recording
+    TEST_ASSERT_FALSE(c.check(kNow - 30U, true, 65000U));    // Even one that is only a minute and a half old
+    TEST_ASSERT_UINT32_WITHIN(2U, kNow + 63U, c.now(65000U));
+    // A neighbour with faked GPS cannot throw the clock into the future, our own cab may correct it
+    TEST_ASSERT_FALSE(c.check(kNow + 1000000U, false, 66000U));
+    TEST_ASSERT_TRUE(c.check(kNow + 65U, false, 66000U));
+    TEST_ASSERT_TRUE(c.check(kNow + 7200U, true, 67000U));
+
+    // After a power cut the last known time still holds
+    blelr2::CabClockGuard rebooted;
+    rebooted.setFloor(kNow);
+    TEST_ASSERT_FALSE(rebooted.check(kNow - 86400U, true, 1000U));
+    TEST_ASSERT_TRUE(rebooted.check(kNow + 30U * 86400U, true, 2000U));
+
+    // Spoofing once moved our clock a year ahead. The cab tells the right time again: ten minutes later we agree
+    blelr2::CabClockGuard spoofed;
+    TEST_ASSERT_TRUE(spoofed.check(kNow + 31536000U, true, 0U));
+    uint32_t t = 5000U;
+    while (t < 700000U && !spoofed.check(kNow + t / 1000U, true, t)) t += 5000U;
+    TEST_ASSERT_UINT32_WITHIN(5000U, 605000U, t);
+    TEST_ASSERT_UINT32_WITHIN(2U, kNow + t / 1000U, spoofed.now(t));
+}
+
+void test_security_muted_module_is_visible_to_driver_and_dispatcher(void) {
+    cab::CabState st;
+    st.init(0xA1B2C3U, 5U, "3.2.0");
+    st.setPairedTractor(0x100001U, "TR_001");
+    st.setPairedTrailer(0x200042U, "TL_042");
+    blelr2::ModulePayloadV3 b = securityBody(true);
+    securityHear(st, 0x200042U, b, 1000U);
+    cab::IngestRecordBin r{};
+    TEST_ASSERT_FALSE(st.popPendingRecord(r));
+    b.extFlags = blelr2::MOD_EXT_ALARMS_MUTED;
+    securityHear(st, 0x200042U, b, 2000U);
+    securityHear(st, 0x200042U, b, 7000U);
+    TEST_ASSERT_TRUE(st.snapshot().trailer.alarmsMuted);
+    TEST_ASSERT_FALSE(st.snapshot().tractor.alarmsMuted);
+    TEST_ASSERT_TRUE(st.popPendingRecord(r)); // At once, and once
+    TEST_ASSERT_TRUE((r.flags & cab::REC_FLAG_ALARMS_MUTED) != 0U);
+    static char json[cab::kIngestBatchJsonCap];
+    cab::formatIngestBatchJson("CAB_A1B2C3", "3.2.0", &r, 1U, json, sizeof(json));
+    TEST_ASSERT_NOT_NULL(std::strstr(json, "],\"muted\":true}]}"));
+    TEST_ASSERT_FALSE(st.popPendingRecord(r));
+    b.extFlags = 0U;
+    securityHear(st, 0x200042U, b, 12000U);
+    TEST_ASSERT_TRUE(st.popPendingRecord(r));
+    TEST_ASSERT_EQUAL_UINT8(0U, r.flags & cab::REC_FLAG_ALARMS_MUTED);
+}
+
+void test_security_ota_signature_covers_board_version_and_image(void) {
+    static char resp[512];
+    char sig[129];
+    std::memset(sig, 'a', 128U);
+    sig[128] = '\0';
+    const char* fmt = "{\"ack\":[],\"fw\":{\"ver\":\"3.3.0\",\"url\":\"/api/ota/download/3.3.0\",\"sha256\":\""
+                      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"size\":918432,\"sig\":\"%s\"}}";
+    std::snprintf(resp, sizeof(resp), fmt, sig);
+    cab::OtaOffer offer{};
+    TEST_ASSERT_TRUE(cab::parseIngestOtaOffer(resp, offer));
+    TEST_ASSERT_EQUAL_STRING(sig, offer.sigHex);
+    char text[160];
+    TEST_ASSERT_TRUE(cab::formatOtaSignedText(offer, text, sizeof(text)) > 0U);
+    TEST_ASSERT_EQUAL_STRING("TechBIT-OTA|1|cab_screen_v2|3.3.0|"
+                             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef|918432", text);
+    TEST_ASSERT_EQUAL_UINT32(0U, cab::formatOtaSignedText(offer, text, 40U));
+    // A short signature counts as none
+    sig[126] = '\0';
+    std::snprintf(resp, sizeof(resp), fmt, sig);
+    TEST_ASSERT_TRUE(cab::parseIngestOtaOffer(resp, offer));
+    TEST_ASSERT_EQUAL_STRING("", offer.sigHex);
+}
+
+void test_security_console_pin(void) {
+    CliLock l;
+    TEST_ASSERT_TRUE(l.allowed(0U)); // No PIN: the bench works as before
+    TEST_ASSERT_FALSE(l.setPin("12345", 0U));
+    TEST_ASSERT_FALSE(l.setPin("123 456", 0U));
+    TEST_ASSERT_TRUE(l.setPin("482913", 0U));
+    l.lock();
+    TEST_ASSERT_FALSE(l.allowed(1000U));
+    TEST_ASSERT_EQUAL_UINT8(CliLock::WRONG, l.unlock("482914", 1000U));
+    TEST_ASSERT_EQUAL_UINT8(CliLock::WAIT, l.unlock("482913", 2000U));
+    TEST_ASSERT_EQUAL_UINT8(CliLock::WRONG, l.unlock("4829130", 3000U));
+    TEST_ASSERT_EQUAL_UINT8(CliLock::WAIT, l.unlock("482913", 6000U)); // The delay doubles
+    TEST_ASSERT_EQUAL_UINT8(CliLock::OK, l.unlock("482913", 7000U));
+    TEST_ASSERT_TRUE(l.allowed(7000U + CliLock::kOpenMs - 1U));
+    TEST_ASSERT_FALSE(l.allowed(7000U + CliLock::kOpenMs));
+    TEST_ASSERT_TRUE(l.setPin("", 0U));
+    TEST_ASSERT_TRUE(l.allowed(0U));
+}
+
+void test_security_own_cab_outweighs_a_neighbour_clock(void) {
+    constexpr uint32_t kNow = 1797674400UL;
+    blelr2::CabClockGuard c;
+    TEST_ASSERT_TRUE(c.check(kNow + 90000U, false, 1000U)); // A neighbour with a wrong clock came first
+    TEST_ASSERT_TRUE(c.check(kNow, true, 2000U));
+    TEST_ASSERT_EQUAL_UINT32(kNow, c.now(2000U));
+    TEST_ASSERT_TRUE(c.check(kNow + 5U, true, 7000U, false)); // Network time is compared, not taken
+    TEST_ASSERT_FALSE(c.check(kNow - 500U, true, 8000U, false));
+}
+
+void test_security_neighbour_never_locks_our_tractor_out(void) {
+    AssetLock l;
+    TEST_ASSERT_TRUE(l.accept("TR_NEXT", 1000U, false)); // The neighbour at the depot is heard first
+    TEST_ASSERT_FALSE(l.accept("TR_OWN", 60000U, false));
+    TEST_ASSERT_TRUE(l.accept("TR_NEXT", 100000U, false));
+    TEST_ASSERT_FALSE(l.accept("TR_OWN", 219999U, false));
+    TEST_ASSERT_TRUE(l.accept("TR_OWN", 220000U, false)); // Out of range for two minutes: the place is free
+    TEST_ASSERT_EQUAL_STRING("TR_OWN", l.current());
+    TEST_ASSERT_FALSE(l.accept("TR_NEXT", 900000U, true)); // Our alarm is on the screen, our module went silent
+    TEST_ASSERT_FALSE(l.isSet());
+    TEST_ASSERT_EQUAL_STRING("", l.configured()); // What was only heard is never saved
+
+    l.configure("TR_OWN");
+    TEST_ASSERT_FALSE(l.accept("TR_NEXT", 9000000U, false));
+    TEST_ASSERT_TRUE(l.accept("TR_OWN", 9000001U, false));
+}
+
+void test_security_clock_does_not_jump_when_a_packet_is_newer_than_now(void) {
+    blelr2::CabClockGuard c;
+    TEST_ASSERT_TRUE(c.check(1797674400UL, true, 5003U));
+    TEST_ASSERT_EQUAL_UINT32(1797674400UL, c.now(5000U));
+    TEST_ASSERT_EQUAL_UINT32(1797674410UL, c.now(15003U));
+}
+
+void test_security_counters_survive_a_trailer_swap_and_a_restart(void) {
+    constexpr uint8_t kMod = blelr2::kPktTypeModule;
+    blelr2::ReplayCounters nvs{};
+    TEST_ASSERT_TRUE(nvs.update(0x200042U, 50U, 10U));
+    TEST_ASSERT_FALSE(nvs.update(0x200042U, 50U, 69U)); // Flash is not written for every packet
+    TEST_ASSERT_TRUE(nvs.update(0x200042U, 50U, 70U));
+    TEST_ASSERT_TRUE(nvs.update(0x200077U, 3U, 1U)); // Another trailer for a week
+    TEST_ASSERT_TRUE(nvs.update(0x100001U, 9U, 1U));
+
+    blelr2::ReplayGuardV3 g; // The cab restarts, then the first trailer comes back
+    nvs.restoreTo(g, kMod, 0x200042U);
+    TEST_ASSERT_FALSE(g.accept(kMod, 0x200042U, 2U, 5000U));
+    TEST_ASSERT_FALSE(g.accept(kMod, 0x200042U, 50U, 70U));
+    TEST_ASSERT_TRUE(g.accept(kMod, 0x200042U, 51U, 1U));
+    TEST_ASSERT_TRUE(nvs.isOlderBoot(0x200042U, 1U)); // Erased memory: `status` tells what to do
+    TEST_ASSERT_FALSE(nvs.isOlderBoot(0x200099U, 1U));
+
+    for (uint32_t i = 0U; i < 7U; ++i) nvs.update(0x200100U + i, 1U, 1U); // The oldest places are reused
+    int left = 0;
+    for (const auto& p : nvs.place) left += (p.id == 0x100001U) ? 1 : 0;
+    TEST_ASSERT_EQUAL_INT(1, left);
+}
+
+void test_security_recording_made_while_the_cab_was_off_is_refused(void) {
+    constexpr uint32_t kNow = 1797674400UL;
+    blelr2::ModulePayloadV3 b{};
+    b.extFlags = blelr2::MOD_EXT_ALARMS_MUTED;
+    blelr2::packModuleClock(b, 4294967U, kNow);
+    TEST_ASSERT_EQUAL_UINT32(4294967U, blelr2::moduleUptimeSec(b));
+    TEST_ASSERT_TRUE((b.extFlags & blelr2::MOD_EXT_ALARMS_MUTED) != 0U);
+    TEST_ASSERT_TRUE(blelr2::moduleTimeFits(b, kNow));
+    TEST_ASSERT_TRUE(blelr2::moduleTimeFits(b, kNow + 120U));
+    TEST_ASSERT_TRUE(blelr2::moduleTimeFits(b, kNow - 120U));
+    TEST_ASSERT_FALSE(blelr2::moduleTimeFits(b, kNow + 240U));
+    TEST_ASSERT_FALSE(blelr2::moduleTimeFits(b, kNow + 7U * 86400U));
+    TEST_ASSERT_TRUE(blelr2::moduleTimeFits(b, 0U)); // The cab does not know the time
+    b.extFlags = 0U;
+    blelr2::packModuleClock(b, 60U, 0U); // The module does not know it
+    TEST_ASSERT_EQUAL_UINT8(0U, b.extFlags);
+    TEST_ASSERT_TRUE(blelr2::moduleTimeFits(b, kNow));
+    for (uint32_t m = 0U; m < 40000U; ++m) { // Also where the counter starts again
+        blelr2::packModuleClock(b, 1U, kNow + m * 60U);
+        TEST_ASSERT_TRUE(blelr2::moduleTimeFits(b, kNow + m * 60U + 90U));
+        TEST_ASSERT_FALSE(blelr2::moduleTimeFits(b, kNow + m * 60U + 600U));
+    }
+}
+
+void test_security_shaking_engine_at_a_parking_place_starts_no_siren(void) {
+    cab::CabState st;
+    st.init(0xA1B2C3U, 5U, "3.2.0");
+    st.setPairedTractor(0x100001U, "TR_001");
+    blelr2::ModulePayloadV3 red = securityBody(false, blelr2::WHL_FLAG_MOVING);
+    red.driverSeverity = rules::SEV_RED;
+    red.alarmId        = 3U;
+    red.reasonCode     = blelr2::REASON_TEMP_CRITICAL_BRAKE;
+    std::snprintf(red.wheelCode, sizeof(red.wheelCode), "T2-L");
+    st.onGnssUpdate(securityFix(800U), 1000U);
+    securityHear(st, 0x100001U, red, 1000U);
+    st.onKnobPress(2000U);
+    blelr2::ModulePayloadV3 parked = red;
+    for (auto& w : parked.wheels) w.wheelFlags &= static_cast<uint8_t>(~blelr2::WHL_FLAG_MOVING);
+    for (uint32_t t = 5000U; t <= 600000U; t += 1000U) {
+        // Stopped, engine off for four minutes, then on: GPS is right, the frame shakes
+        securityHear(st, 0x100001U, t < 240000U ? parked : red, t);
+        st.onGnssUpdate(securityFix(0U), t);
+        st.update(t);
+        TEST_ASSERT_TRUE(st.snapshot().redAcked);
+        TEST_ASSERT_EQUAL_UINT8(cab::BUZ_OFF, st.snapshot().buzzerPattern);
+        cab::IngestRecordBin r{};
+        while (st.popPendingRecord(r)) TEST_ASSERT_FALSE(r.type == cab::REC_MOVING_WITH_RED);
+    }
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_c3_edge_dsp_256pt_fft_1000hz_sine);
@@ -3550,5 +4021,22 @@ int main(int argc, char** argv) {
     RUN_TEST(test_https_tls_gate_cclk_timezone_and_asset_id_validation);
     RUN_TEST(test_v1_unmapped_nodes_stay_unassigned_and_ble_map_parses_side);
     RUN_TEST(test_cab_unit_v2_protocol_v3_axle_population);
+    RUN_TEST(test_security_paired_module_silent_since_power_on_is_reported);
+    RUN_TEST(test_security_fake_gps_standstill_does_not_mute_bearing_rules);
+    RUN_TEST(test_security_fake_gps_standstill_does_not_silence_the_cab);
+    RUN_TEST(test_security_impossible_gps_values_never_reach_a_record);
+    RUN_TEST(test_security_foreign_alarms_cannot_push_out_our_own);
+    RUN_TEST(test_security_own_modules_keep_their_replay_counters);
+    RUN_TEST(test_security_delayed_playback_of_a_jammed_module_is_refused);
+    RUN_TEST(test_security_module_refuses_old_packets_of_a_former_cab);
+    RUN_TEST(test_security_muted_module_is_visible_to_driver_and_dispatcher);
+    RUN_TEST(test_security_ota_signature_covers_board_version_and_image);
+    RUN_TEST(test_security_console_pin);
+    RUN_TEST(test_security_own_cab_outweighs_a_neighbour_clock);
+    RUN_TEST(test_security_neighbour_never_locks_our_tractor_out);
+    RUN_TEST(test_security_clock_does_not_jump_when_a_packet_is_newer_than_now);
+    RUN_TEST(test_security_counters_survive_a_trailer_swap_and_a_restart);
+    RUN_TEST(test_security_recording_made_while_the_cab_was_off_is_refused);
+    RUN_TEST(test_security_shaking_engine_at_a_parking_place_starts_no_siren);
     return UNITY_END();
 }

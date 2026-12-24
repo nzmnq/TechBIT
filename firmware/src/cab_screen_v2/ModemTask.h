@@ -22,7 +22,8 @@ enum OtaDownloadResult : uint8_t {
     OTA_ERR_MAGIC   = 5,
     OTA_ERR_FLASH   = 6,
     OTA_ERR_SHA256  = 7,
-    OTA_ERR_ABORTED = 8
+    OTA_ERR_ABORTED = 8,
+    OTA_ERR_SIGNATURE = 9
 };
 
 const char* otaResultName(OtaDownloadResult r);

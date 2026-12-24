@@ -28,6 +28,10 @@ static constexpr uint16_t kStoppedSpeedX10        = 30U;     // 3.0 km/h
 static constexpr uint16_t kWakeSpeedX10           = 50U;     // 5.0 km/h
 static constexpr uint16_t kMovingRedSpeedX10      = 100U;    // 10.0 km/h
 static constexpr uint32_t kStateRecordPeriodMs    = 60000U;  // Spec 9.2: 1 state record / min
+static constexpr uint32_t kGnssOverruleMs         = 30000U;  // GPS says 0 but the wheels roll this long -> GPS is wrong
+static constexpr uint16_t kMaxPlausibleSpeedX10   = 2200U;   // 220 km/h, the same limit as on the server
+static constexpr uint8_t  kUnboundRecordBurst     = 6U;      // Alarms of other trucks: this many at once...
+static constexpr uint32_t kUnboundRecordPeriodMs  = 60000U;  // ...and then one a minute
 
 enum WheelVisualState : uint8_t {
     WHL_NO_SENSOR   = 0, // Axle without sensors, e.g. the lift axle of a trailer (thin outline, no text)
@@ -103,6 +107,8 @@ struct UnitTelemetryState {
     char            assetId[8];
     ModuleLinkState link;
     bool            everHeard;
+    bool            alarmsMuted;  // The module records alarms but does not raise them (pilot mode)
+    uint32_t        watchSinceMs; // When we started to wait for this module: power-on or pairing
     uint32_t        lastRxMs;
     uint32_t        lastBootCount;
     uint32_t        lastSeq;
@@ -219,6 +225,12 @@ inline bool gnssIsRecent(uint32_t nowMs, uint32_t updatedMs) {
     return nowMs + kSkewMs - updatedMs <= kMaxAgeMs + kSkewMs;
 }
 
+// Speed for the CAB packet and the records. A value no truck can reach is a broken or faked reading.
+inline uint16_t gnssSpeedToX10(double kmh) {
+    if (!(kmh >= 0.0 && kmh * 10.0 <= static_cast<double>(kMaxPlausibleSpeedX10))) return blelr2::kSpeedUnknown;
+    return static_cast<uint16_t>(kmh * 10.0 + 0.5);
+}
+
 // Pure C++17 state machine for `cab_screen_v2` (zero Arduino/LVGL dependencies).
 class CabState {
 public:
@@ -268,6 +280,10 @@ public:
     bool consumeSelftestRequest();
 
     const PairingManager& pairing() const { return pairing_; }
+    // UTC from fresh GNSS or the network, 0 when unknown
+    uint32_t utcNow(uint32_t nowMs) const { return computeBestUtcSec(nowMs); }
+    uint32_t pairedTractorId() const { return tractor_.moduleId24; }
+    uint32_t pairedTrailerId() const { return trailer_.moduleId24; }
     const CabSettings& settings() const { return settings_; }
 
     // Helper: returns next traversable wheel index (skipping unsensed/non-existent wheels)
@@ -286,6 +302,9 @@ private:
     uint16_t computeEffectiveSpeedX10(uint32_t nowMs) const;
     uint32_t computeBestUtcSec(uint32_t nowMs, uint16_t* outUtcMs = nullptr) const;
     bool anyPairedModuleMoving() const;
+    void checkGnssAgainstWheels(uint32_t nowMs);
+    bool takeUnboundRecordToken(uint32_t nowMs);
+    void makeRoomForRecord();
     bool wakeFromParkedIfNeeded(uint32_t nowMs);
     void emitBuzzer(BuzzerPattern pat);
     uint8_t classifyVibLevel(float rmsMmS) const;
@@ -342,6 +361,9 @@ private:
     WheelUiInfo         wheels_[kMaxTotalWheels];
 
     GnssTelemetry       gnss_;
+    bool                gnssDoubted_;      // GPS says standstill, the wheels say otherwise
+    uint32_t            gnssDoubtSinceMs_;
+    bool                gnssOverruled_;    // ...and it lasted long enough to believe the wheels
     ModemStatusInfo     modem_;
     float               vbusVolts_;
     bool                lowVbusWarn_;
@@ -416,9 +438,11 @@ private:
         uint16_t alarmId;
         uint8_t  severity;
     };
-    static constexpr size_t kUnboundDedupeCap = 4U;
+    static constexpr size_t kUnboundDedupeCap = 16U;
     UnboundDedupeSlot   unboundDedupe_[kUnboundDedupeCap];
     size_t              unboundDedupeNext_;
+    uint8_t             unboundTokens_;
+    uint32_t            unboundRefillMs_;
 };
 
 // Safety gate for cab_screen_v2 HTTPS OTA: only permits update when parked,

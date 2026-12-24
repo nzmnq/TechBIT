@@ -77,6 +77,8 @@ enum StrKey : uint8_t {
     STR_TEMP_SENSOR_AND_LOST,
     STR_RED_METRICS_LOST_FMT,
     STR_RED_METRICS_FMT,
+    STR_MUTED_TITLE,
+    STR_MUTED_HINT,
     STR_COUNT
 };
 
@@ -145,7 +147,9 @@ inline const char* tr(StrKey key) {
         "Датчик температури!",                    // STR_TEMP_SENSOR_FAULT
         "Датчик! · Немає зв'язку",                // STR_TEMP_SENSOR_AND_LOST
         "%.0f°C  ·  Δ +%.0f°C  ·  Немає зв'язку", // STR_RED_METRICS_LOST_FMT
-        "%.0f°C  ·  різниця +%.0f°C"              // STR_RED_METRICS_FMT
+        "%.0f°C  ·  різниця +%.0f°C",             // STR_RED_METRICS_FMT
+        "Тривоги вимкнено",                       // STR_MUTED_TITLE
+        "Пробний режим: лише запис"               // STR_MUTED_HINT
     };
     const uint8_t idx = static_cast<uint8_t>(key);
     return (idx < static_cast<uint8_t>(STR_COUNT)) ? kStrings[idx] : "";

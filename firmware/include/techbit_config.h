@@ -97,6 +97,7 @@ static constexpr float    kTruckSideVibFloorMmS        = 0.60f;  // Підлог
 // Якщо відома швидкість з кабіни (GPS), рух визначається за нею, а не за вібрацією.
 static constexpr float    kMovingSpeedKmh              = 5.0f;   // Від цієї швидкості колесо котиться
 static constexpr float    kBaselineMinSpeedKmh         = 30.0f;  // Норма вчиться лише від цієї швидкості
+static constexpr float    kRollingNormShare            = 0.60f;  // GPS каже «стоїмо», а вібрація >= 60% вивченої норми: колесо котиться, GPS не віримо
 static constexpr float    kMotionRatio                 = 1.60f;  // Рух: RMS >= 1.6x від власного шуму стоянки (idleFloor)
 static constexpr float    kMotionMarginCrossMmS        = 0.12f;  // Або приріст вище idleFloor на +0.12 мм/с (кросовер)
 static constexpr float    kMotionMarginTruckMmS        = 0.30f;  // Або приріст вище idleFloor на +0.30 мм/с (фура)
@@ -144,7 +145,8 @@ static constexpr bool     kDefaultShadowModeEnabled    = true;   // Тихий �
 // Versioning & Protocol Identity (Software Spec Section 6.4)
 // ============================================================================
 static constexpr uint8_t     kProtocolVersion    = 1;
-static constexpr const char* kFirmwareVersion    = "2.4.0-mvp";
+static constexpr const char* kFirmwareVersion    = "2.5.0-mvp";
+static constexpr const char* kDefaultIngestUrl   = "";  // Порожньо: дані нікуди не йдуть, доки сервер не задано командою `set url`
 
 // ============================================================================
 // CAN Bus & ESP-NOW Link Configuration (Hardware Spec Section 2)

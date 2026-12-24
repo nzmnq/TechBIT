@@ -408,10 +408,17 @@ void RuleEngine::updateWheelActivity(WheelBaseline& b, float rms) const {
         b.idleFloor += (rms - b.idleFloor) * 0.0002f;
     }
     const float margin = (cfg_.vehicleClass == VEHICLE_CROSSOVER) ? kMotionMarginCrossMmS : kMotionMarginTruckMmS;
-    // A running engine shakes a parked tractor, and a module that starts up on the motorway has never
-    // seen its idle floor. The cab's GPS speed settles both, so vibration is only the fallback.
-    b.moving = speedKnown_ ? (speedKmh_ >= kMovingSpeedKmh)
-                           : (rms >= std::max(b.idleFloor * kMotionRatio, b.idleFloor + margin));
+    // A module that starts up on the motorway has never seen its idle floor, so a GPS speed is enough
+    // to call the wheel rolling. The opposite is not: GPS is easy to fake, and "0 km/h" would switch the
+    // bearing rules off. A standstill counts only while vibration agrees with it. The running engine of
+    // a parked tractor shakes the wheel too, but stays well below what the wheel learned on the road.
+    const bool shakes = rms >= std::max(b.idleFloor * kMotionRatio, b.idleFloor + margin);
+    if (!speedKnown_) {
+        b.moving = shakes;
+    } else {
+        b.moving = speedKmh_ >= kMovingSpeedKmh ||
+                   (shakes && (!b.ready || rms >= kRollingNormShare * b.meanRms));
+    }
 
     if (b.winMax <= 0.0f) {
         b.winMin = rms;

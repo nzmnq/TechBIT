@@ -16,6 +16,7 @@
 #include "VibrationDSP.h"
 #include "ble_lr_protocol_v2.h"
 #include "board_pins_v2.h"
+#include "cli_lock.h"
 #include "techbit_config.h"
 
 // ============================================================================
@@ -73,10 +74,11 @@ uint8_t                g_prevAlarmSev   = rules::SEV_GREEN;
 char                   g_prevAlarmWheel[8] = "OK";
 
 // Clock & CAB link state (synced from authenticated CabPacketV3)
-bool                   g_clockSet        = false;
+blelr2::CabClockGuard  g_clock;
 bool                   g_clockFromCab    = false;
-uint32_t               g_clockBaseEpoch  = 0;
-uint32_t               g_clockBaseMs     = 0;
+bool                   g_ownCabTimeOk    = false; // Our own cab sent satellite time and we agreed with it...
+uint32_t               g_ownCabTimeMs    = 0;     // ...at this moment
+uint32_t               g_clockSavedUtc   = 0;     // Written to NVS once an hour
 uint32_t               g_pairedCabId24   = 0;
 uint32_t               g_lastPairedCabMs = 0;
 int8_t                 g_pairedCabRssi   = 0;
@@ -86,6 +88,11 @@ bool                   g_cabMoving       = false;
 uint16_t               g_cabAckAlarmId   = 0;
 uint32_t               g_cabRxAccepted   = 0;
 uint32_t               g_cabRxRejected   = 0;
+
+// Pilot mode records alarms without raising them, so it runs out by itself
+uint32_t               g_pilotLeftMin    = 0;
+uint32_t               g_pilotChunkMs    = 0;
+CliLock                g_cliLock;
 
 // Power supervision state
 float                  g_vinV           = 0.0f;
@@ -134,10 +141,14 @@ static constexpr float    kMvToMmS           = 0.015f;
 static constexpr uint32_t kBleNormalPeriodMs = 5000U;  // Spec 17.5: 5 s normal
 static constexpr uint32_t kBleAlarmPeriodMs  = 1000U;  // Spec 17.5: immediate + 1 s on alarm
 static constexpr uint32_t kCabSpeedTimeoutMs = 15000U; // Expire CAB speed if cab silent > 15 s
+static constexpr uint32_t kClockSaveSec      = 3600U;  // Remember the time in NVS once an hour
+static constexpr uint32_t kPilotDefaultH     = 168U;   // Silent pilot ends after a week of work
+static constexpr uint32_t kPilotMaxH         = 720U;
+static constexpr uint32_t kPilotChunkMin     = 30U;
 
 uint32_t currentUtcEpoch(uint32_t nowMs) {
-    if (g_clockSet) {
-        return g_clockBaseEpoch + (nowMs - g_clockBaseMs) / 1000U;
+    if (g_clock.known()) {
+        return g_clock.now(nowMs);
     }
     return nowMs / 1000U;
 }
@@ -311,6 +322,12 @@ void loadStateFromNvs() {
     cfg.shadowModeEnabled   = g_prefs.getBool("shadow", cfg.shadowModeEnabled);
     cfg.silentPilotMode     = g_prefs.getBool("pil_sil", cfg.silentPilotMode);
     cfg.configVersion       = g_prefs.getUInt("cfg_ver", 1);
+    g_pilotLeftMin          = g_prefs.getUInt("pil_left", kPilotDefaultH * 60U);
+
+    g_clockSavedUtc = g_prefs.getUInt("utc_lo", 0U);
+    g_clock.setFloor(g_clockSavedUtc);
+    g_cliLock.setPin(g_prefs.getString("pin", "").c_str(), 0U);
+    g_cliLock.lock();
 
     // Spec 5.3: increment & commit bootCount BEFORE transmitting any AES-CCM packet!
     g_bootId = g_prefs.getUInt("boot_n", 0) + 1U;
@@ -319,6 +336,42 @@ void loadStateFromNvs() {
     assignModuleAxleSlots();
     loadNormFromOpenPrefs();
     g_prefs.end();
+}
+
+void saveConfigToNvs();
+
+void savePilotLeft() {
+    g_prefs.begin("tb_m2", false);
+    g_prefs.putUInt("pil_left", g_pilotLeftMin);
+    g_prefs.end();
+}
+
+void endPilot(uint32_t nowMs, const char* event) {
+    g_rules.config().silentPilotMode = false;
+    g_pilotLeftMin = 0U;
+    savePilotLeft();
+    saveConfigToNvs();
+    g_sd.logSystemEvent(nowMs, event);
+}
+
+// Half an hour is written off in advance, so switching the power off and on does not stretch the pilot
+void chargePilot(uint32_t nowMs) {
+    g_pilotChunkMs = nowMs;
+    if (g_pilotLeftMin < kPilotChunkMin) {
+        endPilot(nowMs, "PILOT_SILENT_EXPIRED");
+        Serial.println("[M2] Silent Pilot time is over: alarms are ON again.");
+        return;
+    }
+    g_pilotLeftMin -= kPilotChunkMin;
+    savePilotLeft();
+}
+
+void startPilot(uint32_t hours, uint32_t nowMs) {
+    g_rules.config().silentPilotMode = true;
+    g_pilotLeftMin = hours * 60U;
+    saveConfigToNvs();
+    g_sd.logSystemEvent(nowMs, "PILOT_SILENT_ON");
+    chargePilot(nowMs);
 }
 
 void saveConfigToNvs() {
@@ -471,7 +524,6 @@ bool buildAndSealModulePacketV3(uint32_t nowMs, uint8_t outWire[blelr2::kModuleW
 
     const float clampedVin = std::max(0.0f, std::min(600.0f, g_vinV));
     body.vinDeciV  = static_cast<uint16_t>(clampedVin * 10.0f + 0.5f);
-    body.uptimeSec = nowMs / 1000U;
 
     uint8_t mFlags = 0;
     if (g_sd.isMounted()) mFlags |= blelr2::MOD_FLAG_SD_MOUNTED;
@@ -482,6 +534,10 @@ bool buildAndSealModulePacketV3(uint32_t nowMs, uint8_t outWire[blelr2::kModuleW
     if (g_clockFromCab)   mFlags |= blelr2::MOD_FLAG_CAB_CLOCK_SYNC;
     if (g_cabSpeedValid)  mFlags |= blelr2::MOD_FLAG_CAB_SPEED_OK;
     body.moduleFlags = mFlags;
+    if (g_rules.config().silentPilotMode) body.extFlags |= blelr2::MOD_EXT_ALARMS_MUTED;
+    // The time goes along only while our own cab confirms it. A wrong one would make the cab refuse us.
+    const bool timeConfirmed = g_ownCabTimeOk && nowMs - g_ownCabTimeMs <= kCabSpeedTimeoutMs;
+    blelr2::packModuleClock(body, nowMs / 1000U, timeConfirmed ? g_clock.now(nowMs) : 0U);
 
     // Locate tracked Axle 1 & Axle 2 nodes
     const uint32_t id1 = (g_moduleId24 & 0xFFFFFEU) | 0U;
@@ -567,20 +623,26 @@ void processIncomingCabPackets(uint32_t nowMs) {
             ++g_cabRxRejected;
             continue;
         }
-        ++g_cabRxAccepted;
 
-        // Spec 5.3: Take UTC time from ANY authenticated fleet cab with gnssQuality >= 1
-        if (body.gnssQuality >= 1U && body.utcSec >= 1700000000UL) {
-            g_clockSet       = true;
-            g_clockFromCab   = true;
-            g_clockBaseEpoch = body.utcSec;
-            g_clockBaseMs    = raw.rxMs;
-        }
-
-        // Spec 5.3: Take speed & ACK ONLY from a cab that names us in tractorId24 or trailerId24
+        // Spec 5.3: Take UTC time from ANY authenticated fleet cab with gnssQuality >= 1, but speed & ACK
+        // ONLY from a cab that names us in tractorId24 or trailerId24. A packet whose time is behind ours
+        // is an old recording, for example of the cab this trailer belonged to last week.
         const bool isOurTractor = (body.tractorId24 != 0U && body.tractorId24 == g_moduleId24);
         const bool isOurTrailer = (body.trailerId24 != 0U && body.trailerId24 == g_moduleId24);
+        const bool satTime      = body.gnssQuality >= 1U;
+        if (!g_clock.check(body.utcSec, isOurTractor || isOurTrailer, raw.rxMs, satTime)) {
+            ++g_cabRxRejected;
+            continue;
+        }
+        ++g_cabRxAccepted;
+        if (satTime && body.utcSec >= blelr2::CabClockGuard::kMinEpoch) g_clockFromCab = true;
+
         if (isOurTractor || isOurTrailer) {
+            g_replayGuard.setOwn(0U, hdr.type, hdr.senderId24);
+            if (satTime && body.utcSec >= blelr2::CabClockGuard::kMinEpoch) {
+                g_ownCabTimeOk = true;
+                g_ownCabTimeMs = raw.rxMs;
+            }
             g_pairedCabId24   = hdr.senderId24;
             g_lastPairedCabMs = raw.rxMs;
             g_pairedCabRssi   = raw.rssi;
@@ -593,6 +655,15 @@ void processIncomingCabPackets(uint32_t nowMs) {
             }
             g_cabAckAlarmId = isOurTractor ? body.ackTractorAlarmId : body.ackTrailerAlarmId;
         }
+    }
+
+    nowMs = millis(); // The packets above may be newer than the start of this pass
+    const uint32_t utcNow = g_clock.now(nowMs);
+    if (g_clockFromCab && (utcNow < g_clockSavedUtc || utcNow - g_clockSavedUtc >= kClockSaveSec)) {
+        g_clockSavedUtc = utcNow;
+        g_prefs.begin("tb_m2", false);
+        g_prefs.putUInt("utc_lo", utcNow);
+        g_prefs.end();
     }
 
     if (g_cabSpeedValid && (nowMs - g_lastPairedCabMs > kCabSpeedTimeoutMs)) {
@@ -716,6 +787,11 @@ void printStatus() {
                   cfg.shadowModeEnabled ? "ON" : "OFF",
                   cfg.silentPilotMode ? "ON" : "OFF",
                   static_cast<unsigned long>(g_bootId));
+    if (cfg.silentPilotMode) {
+        Serial.printf("ALARMS ARE MUTED (silent pilot), %lu h left\n", static_cast<unsigned long>(g_pilotLeftMin / 60U));
+    }
+    Serial.printf("Console: %s\n", !g_cliLock.hasPin() ? "open, no PIN (set pin <6..16>)"
+                                                       : (g_cliLock.allowed(millis()) ? "unlocked" : "locked (unlock <pin>)"));
     Serial.printf("Power: Vin=%.1fV USB=%s KL15=%s PFAIL=%s | AlarmId=%u CabAck=%u\n",
                   g_vinV,
                   g_usbOnly ? "YES" : "NO",
@@ -743,11 +819,39 @@ void printStatus() {
                   g_temps.tempC[1], g_temps.openCircuit[1] ? "OPEN" : "OK",
                   g_temps.tempC[2], g_temps.openCircuit[2] ? "OPEN" : "OK",
                   g_temps.tempC[3], g_temps.openCircuit[3] ? "OPEN" : "OK");
-    Serial.println("CLI: status | role tractor|trailer | asset <ID> | set axles <tot> <a1> <a2> | set fleetkey <32hex> | shadow on|off | pilot silent on|off | selftest crypto | vehicle crossover|truck | cfg <json> | relearn | diag | sd | time <epoch> | json | human\n");
+    Serial.println("CLI: status | role tractor|trailer | asset <ID> | set axles <tot> <a1> <a2> | set fleetkey <32hex> | shadow on|off | pilot silent on [hours]|off | unlock <pin> | set pin <pin|none> | selftest crypto | vehicle crossover|truck | cfg <json> | relearn | diag | sd | time <epoch> | json | human\n");
+}
+
+// Commands that only show something work without the PIN
+bool isReadOnlyCommand(const char* line) {
+    static constexpr const char* kReadOnly[] = {"status", "json", "human", "selftest crypto", "diag", "sd", "pilot silent off"};
+    for (const char* c : kReadOnly) {
+        if (std::strcmp(line, c) == 0) return true;
+    }
+    return false;
 }
 
 void handleCli(const char* line) {
-    if (std::strcmp(line, "status") == 0) {
+    if (std::strncmp(line, "unlock ", 7) == 0) {
+        const CliLock::Result r = g_cliLock.unlock(line + 7, millis());
+        Serial.println(r == CliLock::OK ? "[M2] Console unlocked for 10 min."
+                                        : (r == CliLock::WAIT ? "[M2] ERR too many wrong PINs, wait." : "[M2] ERR wrong PIN."));
+        return;
+    }
+    if (!isReadOnlyCommand(line) && !g_cliLock.allowed(millis())) {
+        Serial.println("[M2] ERR console is locked: unlock <pin>");
+        return;
+    }
+    if (std::strncmp(line, "set pin ", 8) == 0) {
+        if (g_cliLock.setPin(std::strcmp(line + 8, "none") == 0 ? "" : line + 8, millis())) {
+            g_prefs.begin("tb_m2", false);
+            g_prefs.putString("pin", g_cliLock.pin());
+            g_prefs.end();
+            Serial.println(g_cliLock.hasPin() ? "[M2] PIN set." : "[M2] PIN removed.");
+        } else {
+            Serial.println("[M2] ERR PIN must be 6..16 letters or digits.");
+        }
+    } else if (std::strcmp(line, "status") == 0) {
         printStatus();
     } else if (std::strcmp(line, "json") == 0) {
         g_serialJson = true;
@@ -834,12 +938,17 @@ void handleCli(const char* line) {
         saveConfigToNvs();
         Serial.printf("[M2] Shadow early-drift logging -> %s\n",
                       g_rules.config().shadowModeEnabled ? "ON" : "OFF");
-    } else if (std::strcmp(line, "pilot silent on") == 0 || std::strcmp(line, "pilot silent off") == 0) {
-        g_rules.config().silentPilotMode = (std::strcmp(line, "pilot silent on") == 0);
-        saveConfigToNvs();
-        g_sd.logSystemEvent(millis(), g_rules.config().silentPilotMode ? "PILOT_SILENT_ON" : "PILOT_SILENT_OFF");
-        Serial.printf("[M2] Silent Pilot mode (record-only, cab GREEN) -> %s\n",
-                      g_rules.config().silentPilotMode ? "ON" : "OFF");
+    } else if (std::strcmp(line, "pilot silent on") == 0 || std::strncmp(line, "pilot silent on ", 16) == 0) {
+        const unsigned long hours = line[15] == ' ' ? std::strtoul(line + 16, nullptr, 10) : kPilotDefaultH;
+        if (hours >= 1UL && hours <= kPilotMaxH) {
+            startPilot(static_cast<uint32_t>(hours), millis());
+            Serial.printf("[M2] Silent Pilot mode (record-only) -> ON for %lu h of work, the cab shows it\n", hours);
+        } else {
+            Serial.printf("[M2] ERR usage: pilot silent on [1..%lu hours]\n", static_cast<unsigned long>(kPilotMaxH));
+        }
+    } else if (std::strcmp(line, "pilot silent off") == 0) {
+        endPilot(millis(), "PILOT_SILENT_OFF");
+        Serial.println("[M2] Silent Pilot mode (record-only) -> OFF");
     } else if (std::strcmp(line, "ack") == 0) {
         const bool cleared = g_rules.acknowledgeHeldAlarms();
         updateActiveAlarmId();
@@ -848,18 +957,23 @@ void handleCli(const char* line) {
         forgetNorm();
         Serial.println("[M2] Auto-Baseline reset, saved norm erased.");
     } else if (std::strncmp(line, "cfg ", 4) == 0) {
+        const bool wasSilent = g_rules.config().silentPilotMode;
         if (rules::applyJsonConfigUpdate(line + 4, g_rules.config())) {
             saveConfigToNvs();
+            if (!wasSilent && g_rules.config().silentPilotMode) startPilot(kPilotDefaultH, millis());
+            if (wasSilent && !g_rules.config().silentPilotMode) endPilot(millis(), "PILOT_SILENT_OFF");
             Serial.printf("[M2] Config updated to v%lu\n",
                           static_cast<unsigned long>(g_rules.config().configVersion));
         }
     } else if (std::strncmp(line, "time ", 5) == 0) {
         const uint32_t epoch = static_cast<uint32_t>(std::strtoul(line + 5, nullptr, 10));
         if (epoch >= 1700000000UL) {
-            g_clockSet       = true;
-            g_clockFromCab   = false;
-            g_clockBaseEpoch = epoch;
-            g_clockBaseMs    = millis();
+            g_clock.set(epoch, millis());
+            g_clockFromCab  = false;
+            g_clockSavedUtc = epoch;
+            g_prefs.begin("tb_m2", false);
+            g_prefs.putUInt("utc_lo", epoch);
+            g_prefs.end();
             Serial.printf("[M2] UTC epoch set -> %lu\n", static_cast<unsigned long>(epoch));
         }
     } else if (std::strcmp(line, "diag") == 0) {
@@ -887,6 +1001,7 @@ void handleCli(const char* line) {
 }
 
 void pollCli() {
+    (void)g_cliLock.allowed(millis()); // Closes the console in time even when nobody types
     while (Serial.available() > 0) {
         const char c = static_cast<char>(Serial.read());
         if (c == '\r' || c == '\n') {
@@ -978,19 +1093,24 @@ void setup() {
                   g_ble.isReady() ? "DUPLEX" : "ERR",
                   g_fleetKeySet ? 1U : 0U);
     g_sd.logSystemEvent(millis(), bootMsg);
+    if (g_rules.config().silentPilotMode) chargePilot(millis());
 
     printStatus();
 }
 
 void loop() {
-    const uint32_t nowMs = millis();
     pollCli();
+    const uint32_t nowMs = millis(); // After the console: its commands take times of their own
     checkPowerSupervision(nowMs);
 
     if (g_pfailLatched) {
         digitalWrite(pins_v2::PIN_LED_STAT, LOW);
         delay(20);
         return;
+    }
+
+    if (g_rules.config().silentPilotMode && nowMs - g_pilotChunkMs >= kPilotChunkMin * 60000U) {
+        chargePilot(nowMs);
     }
 
     // 0. Drain incoming authenticated CAB packets (UTC clock, GPS speed, alarm ACK)

@@ -1072,14 +1072,16 @@ void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& in
         }
 
         const bool anyOffline = (ind.offlineNodeCount > 0U);
-        const char* healthBanner = anyOffline
+        const char* healthBanner = ind.alarmsMuted
+                                       ? "ALARMS MUTED"
+                                       : anyOffline
                                        ? "NO SIGNAL (NODE)"
                                        : (anyUnmapped
                                               ? "UNMAPPED (RUN MAP)"
                                               : (anyWeakSensor
                                                      ? "CHECK WEAK PIEZO"
                                                      : (anyTempOpen ? "NO TEMP SENSOR" : "ALL WHEELS NORMAL")));
-        const bool healthWarn    = (anyOffline || anyUnmapped || anyWeakSensor || anyTempOpen);
+        const bool healthWarn    = (ind.alarmsMuted || anyOffline || anyUnmapped || anyWeakSensor || anyTempOpen);
         const uint16_t healthCol = healthWarn ? kColAmber : kColMuted;
 
         if (activeCnt == 1U) {
@@ -1108,6 +1110,7 @@ void RoundDisplayGc9a01::drawDashboardScene(const rules::CabinIndicatorState& in
             if (first + 1U < activeCnt) {
                 drawNodeCard(38, 119, 164, 56, cfg, nodes[activeIdx[first + 1U]],
                              findPairPartner(nodes, maxNodes, nodes[activeIdx[first + 1U]]), nullptr, nowMs);
+                if (ind.alarmsMuted) drawTextCentered(kCenterX, 181, healthBanner, kColAmber, 1);
             } else {
                 drawTextCentered(kCenterX, 142, healthBanner,
                                  healthWarn ? kColAmber : kColGreen, 1);

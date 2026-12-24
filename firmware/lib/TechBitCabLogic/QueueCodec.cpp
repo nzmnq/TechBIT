@@ -98,7 +98,7 @@ size_t formatIngestBatchJson(const char* devId,
         std::memcpy(tlBuf, r.trailerAsset, 8);
         std::memcpy(wcBuf, r.alarmWheelCode, 6);
 
-        const int kmh = (r.speedKmhX10 == blelr2::kSpeedUnknown)
+        const int kmh = (r.speedKmhX10 > 2200U) // unknown, or an impossible value stored by older firmware
                             ? -1
                             : static_cast<int>((r.speedKmhX10 + 5U) / 10U);
         const double lat = static_cast<double>(r.latE6) * 1e-6;
@@ -145,7 +145,7 @@ size_t formatIngestBatchJson(const char* devId,
             if (!append(wJson)) return 0U;
             firstW = false;
         }
-        if (!append("]}")) return 0U;
+        if (!append((r.flags & REC_FLAG_ALARMS_MUTED) != 0U ? "],\"muted\":true}" : "]}")) return 0U;
     }
 
     if (!append("]}")) return 0U;
@@ -283,16 +283,27 @@ bool parseSemverParts(const char* ver, unsigned& maj, unsigned& min, unsigned& p
 
 } // namespace
 
-bool parseHexSha256(const char* hex64, uint8_t out[32]) {
-    if (!hex64 || !out) return false;
-    if (std::strlen(hex64) != 64U) return false;
-    for (size_t i = 0U; i < 32U; ++i) {
-        const int hi = hexVal(hex64[i * 2U]);
-        const int lo = hexVal(hex64[i * 2U + 1U]);
+bool parseHexBytes(const char* hex, uint8_t* out, size_t outLen) {
+    if (!hex || !out) return false;
+    if (std::strlen(hex) != outLen * 2U) return false;
+    for (size_t i = 0U; i < outLen; ++i) {
+        const int hi = hexVal(hex[i * 2U]);
+        const int lo = hexVal(hex[i * 2U + 1U]);
         if (hi < 0 || lo < 0) return false;
         out[i] = static_cast<uint8_t>((hi << 4) | lo);
     }
     return true;
+}
+
+bool parseHexSha256(const char* hex64, uint8_t out[32]) {
+    return parseHexBytes(hex64, out, 32U);
+}
+
+size_t formatOtaSignedText(const OtaOffer& offer, char* out, size_t outCap) {
+    if (!out || outCap == 0U) return 0U;
+    const int n = std::snprintf(out, outCap, "TechBIT-OTA|1|cab_screen_v2|%s|%s|%lu",
+                                offer.ver, offer.sha256Hex, static_cast<unsigned long>(offer.sizeBytes));
+    return (n > 0 && static_cast<size_t>(n) < outCap) ? static_cast<size_t>(n) : 0U;
 }
 
 bool isNewerSemver(const char* currentVer, const char* offerVer) {
@@ -349,6 +360,13 @@ bool parseIngestOtaOffer(const char* respJson, OtaOffer& out) {
     if (!extractJsonStringInRange(objStart, objEnd, "\"sha256\"", parsed.sha256Hex, sizeof(parsed.sha256Hex))) return false;
     if (!extractJsonU32InRange(objStart, objEnd, "\"size\"", parsed.sizeBytes)) return false;
 
+    // A missing or malformed signature leaves sigHex empty: the offer is shown, but never installed
+    uint8_t sig[64];
+    if (!extractJsonStringInRange(objStart, objEnd, "\"sig\"", parsed.sigHex, sizeof(parsed.sigHex)) ||
+        !parseHexBytes(parsed.sigHex, sig, sizeof(sig))) {
+        parsed.sigHex[0] = '\0';
+    }
+
     unsigned maj = 0U, min = 0U, pat = 0U;
     if (!parseSemverParts(parsed.ver, maj, min, pat)) return false;
     uint8_t digest[32];
@@ -390,7 +408,7 @@ bool resolveOtaUrl(const char* ingestUrl, const char* offerUrl, char* outUrl, si
     };
 
     const size_t ingestOriginLen = extractOriginLen(ingestUrl);
-    const bool ingestIsHttps = isHttpsUrl(ingestUrl);
+    if (!isHttpsUrl(ingestUrl)) return false; // Firmware never travels over plain HTTP
 
     auto startsWithHttp = [](const char* s) -> bool {
         if (!s) return false;
@@ -405,8 +423,7 @@ bool resolveOtaUrl(const char* ingestUrl, const char* offerUrl, char* outUrl, si
 
     const bool offerIsHttps = isHttpsUrl(offerUrl);
     if (offerIsHttps || startsWithHttp(offerUrl)) {
-        // Security: never allow HTTPS -> HTTP downgrade for firmware OTA binaries!
-        if (ingestIsHttps && !offerIsHttps) return false;
+        if (!offerIsHttps) return false;
         const size_t offerOriginLen = extractOriginLen(offerUrl);
         if (offerOriginLen == 0U) return false;
         // Security: enforce same-origin with ingestUrl so X-Device-Key is never sent to third-party hosts!

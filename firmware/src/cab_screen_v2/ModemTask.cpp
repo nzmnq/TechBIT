@@ -75,6 +75,7 @@ const char* otaResultName(OtaDownloadResult r) {
         case OTA_ERR_FLASH:   return "FLASH_ERR";
         case OTA_ERR_SHA256:  return "SHA256_MISMATCH";
         case OTA_ERR_ABORTED: return "ABORTED_UNSAFE";
+        case OTA_ERR_SIGNATURE: return "BAD_SIGNATURE";
         default:              return "UNKNOWN";
     }
 }
@@ -91,7 +92,7 @@ SimcomA7670Uplink::SimcomA7670Uplink()
       certLoaded_(false),
       gnss_{},
       status_{} {
-    std::snprintf(cfg_.ingestUrl, sizeof(cfg_.ingestUrl), "https://api.techbit.ua/api/ingest");
+    std::snprintf(cfg_.ingestUrl, sizeof(cfg_.ingestUrl), "%s", kDefaultIngestUrl);
     gnss_.speedKmhX10 = blelr2::kSpeedUnknown;
 }
 
@@ -566,8 +567,7 @@ bool SimcomA7670Uplink::parseCgnssInfo(const char* resp, uint32_t nowMs) {
     gnss_.lonDeg     = nmeaToDeg(lonRaw, ew);
 
     // 1 knot = 1.852 km/h
-    const double kmh = (speedKnots >= 0.0) ? (speedKnots * 1.852) : 0.0;
-    gnss_.speedKmhX10 = static_cast<uint16_t>(kmh * 10.0 + 0.5);
+    gnss_.speedKmhX10 = cab::gnssSpeedToX10(speedKnots * 1.852);
 
     if (std::sscanf(fields[8], "%2d%2d%2d", &dd, &mo, &yy) == 3 &&
         std::sscanf(fields[9], "%2d%2d%2d.%1d", &hh, &mm, &ss, &tenth) >= 3) {
