@@ -20,6 +20,7 @@ static constexpr uint8_t REC_FLAG_GNSS_VALID     = 0x02;
 static constexpr uint8_t REC_FLAG_TRACTOR_ONLINE = 0x04;
 static constexpr uint8_t REC_FLAG_TRAILER_ONLINE = 0x08;
 static constexpr uint8_t REC_FLAG_LOW_VBUS       = 0x10;
+static constexpr uint8_t REC_FLAG_ALARMS_MUTED   = 0x20; // A module of this truck records alarms but does not warn the driver
 
 static constexpr uint8_t kIngestMagic0 = 'T';
 static constexpr uint8_t kIngestMagic1 = 'R';
@@ -112,17 +113,25 @@ struct OtaOffer {
     char     url[192];
     char     sha256Hex[65];
     uint32_t sizeBytes;
+    char     sigHex[129];   // ECDSA P-256 signature r||s; empty when the server sent none
 };
 
 // Parses optional `"fw":{...}` OTA offer from `/api/ingest` response JSON (zero heap).
 // Returns false on `"fw":null`, missing/invalid fields, bad SHA-256 hex, or out-of-range size.
 bool parseIngestOtaOffer(const char* respJson, OtaOffer& out);
 
+// The text a release signature covers. It names the board and the version as well as the image, so the
+// server cannot pass an old signed image off as a new one. Returns the length, or 0 if it does not fit.
+size_t formatOtaSignedText(const OtaOffer& offer, char* out, size_t outCap);
+
+// Decodes exactly 2 * outLen hex characters.
+bool parseHexBytes(const char* hex, uint8_t* out, size_t outLen);
+
 // Strictly compares semantic versions `major.minor.patch` (returns true iff offerVer > currentVer).
 bool isNewerSemver(const char* currentVer, const char* offerVer);
 
 // Resolves absolute or relative (`/api/ota/download/...`) OTA URL against `ingestUrl`.
-// Rejects HTTPS -> HTTP scheme downgrades and control characters.
+// The result is always HTTPS on the ingest host; plain HTTP and control characters are rejected.
 bool resolveOtaUrl(const char* ingestUrl, const char* offerUrl, char* outUrl, size_t outCap);
 
 // Decodes an exact 64-character hex SHA-256 digest into 32 raw bytes.

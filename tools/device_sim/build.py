@@ -104,7 +104,7 @@ def main():
 
     lvgl, c = find_lvgl(), FW / "src/cab_screen_v2"
     lv = [p for p in sorted((lvgl / "src").rglob("*.c")) if not any(s in p.as_posix() for s in LVGL_SKIP)]
-    image("cab", [shim / "probe_cab.cpp", *(c / f"{n}.cpp" for n in ("CabInputBuzzer", "DisplaySt7796", "FlashQueue", "ModemTask")),
+    image("cab", [shim / "probe_cab.cpp", *(c / f"{n}.cpp" for n in ("CabInputBuzzer", "DisplaySt7796", "FlashQueue", "ModemTask", "OtaSignature")),
                   *sorted((lib / "TechBitCabLogic").glob("*.cpp")), lib / "TechBitCabUi/CabUi.cpp",
                   *sorted((lib / "TechBitCabUi/fonts").glob("*.c")), *shared, *lv],
           [*common, lvgl, lvgl / "src", c, lib / "TechBitCabLogic", lib / "TechBitCabUi"],

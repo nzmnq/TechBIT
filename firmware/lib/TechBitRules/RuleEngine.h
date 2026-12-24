@@ -136,6 +136,7 @@ struct CabinIndicatorState {
     uint8_t       offlineNodeCount;
     AlertSeverity detectedSeverity;     // Underlying rule severity even when silentPilotMode holds driverSeverity GREEN
     char          detectedWheelCode[8]; // Underlying stressed wheel code for SD CSV logging in Silent Pilot mode
+    bool          alarmsMuted;          // Set by cab_unit_v2: a module records alarms but does not raise them
 };
 
 // Domain-Invariant Rule & Auto-Baseline Evaluator (C++17, zero heap allocation).
@@ -161,7 +162,8 @@ public:
     void onNodeHeartbeat(const can2::NodeHeartbeat& hb, bool fromTrailer, uint32_t nowMs);
     void onTrailerEspNowPacket(const espnow2::TrailerTelemetryPacket& pkt, uint32_t nowMs);
 
-    // Road speed from the cab. While it is known, "rolling" comes from it and not from vibration.
+    // Road speed from the cab. A known speed proves that the wheel rolls; a known standstill only
+    // counts while vibration agrees, because GPS can be faked.
     void setVehicleSpeed(bool known, float kmh);
 
     // Learned norm of a two-channel node, to be kept in NVS. Export fails until something is learned;

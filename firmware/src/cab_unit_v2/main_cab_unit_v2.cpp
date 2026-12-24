@@ -6,6 +6,7 @@
 #include "AesCcm128.h"
 #include "BlackBoxBuffer.h"
 #include "BleLrRadioV2.h"
+#include "asset_lock.h"
 #include "RoundDisplayGc9a01.h"
 #include "RuleConfig.h"
 #include "RuleEngine.h"
@@ -43,8 +44,9 @@ LteOfflineQueue         g_lte;
 Preferences             g_prefs;
 
 char                    g_deviceId[16]        = "CAB_000000";
-char                    g_tractorId[16]       = "TR_001";
-char                    g_pairedTrailerId[16] = ""; // Empty = accept first trailer heard
+blelr2::ReplayCounters  g_counters{};   // In NVS: a restart must not make old recordings acceptable again
+AssetLock               g_tractorLock;
+AssetLock               g_trailerLock;
 uint8_t                 g_fleetKey[crypto::kKeyLen] = {};
 bool                    g_fleetKeySet         = false;
 uint32_t                g_bootId              = 0;
@@ -95,6 +97,15 @@ size_t                  g_cmdLen              = 0;
 
 // Module broadcasts every 5 s normal / 1 s alarm -> > 15 s silence = lost radio link
 static constexpr uint32_t kBleModuleTimeoutMs = 15000U;
+static constexpr uint32_t kLinkLostBeepMs     = 120000U; // This long without a module: beep, as cab_screen_v2 does
+static constexpr uint32_t kLinkLostToneMs     = 1200U;
+
+bool                    g_tractorMuted        = false; // The module records alarms but does not raise them
+bool                    g_trailerMuted        = false;
+bool                    g_tractorLostTold     = false;
+bool                    g_trailerLostTold     = false;
+bool                    g_lostBeepOn          = false;
+uint32_t                g_lostBeepMs          = 0;
 
 void deriveDeviceId() {
     uint8_t mac[6] = {};
@@ -104,12 +115,10 @@ void deriveDeviceId() {
 
 void loadNvs() {
     g_prefs.begin("tb_cab2", false);
-    String tr = g_prefs.getString("tractor_id", "TR_001");
+    String tr = g_prefs.getString("tractor_id", "");
     String tl = g_prefs.getString("trailer_id", "");
-    std::snprintf(g_tractorId, sizeof(g_tractorId), "%s",
-                  rules::isValidAssetId(tr.c_str(), 7U) ? tr.c_str() : "TR_001");
-    std::snprintf(g_pairedTrailerId, sizeof(g_pairedTrailerId), "%s",
-                  rules::isValidAssetId(tl.c_str(), 7U) ? tl.c_str() : "");
+    g_tractorLock.configure(rules::isValidAssetId(tr.c_str(), 7U) ? tr.c_str() : "");
+    g_trailerLock.configure(rules::isValidAssetId(tl.c_str(), 7U) ? tl.c_str() : "");
     if (g_prefs.getBytesLength("fkey") == crypto::kKeyLen &&
         g_prefs.getBytes("fkey", g_fleetKey, crypto::kKeyLen) == crypto::kKeyLen) {
         g_fleetKeySet = true;
@@ -117,14 +126,25 @@ void loadNvs() {
         std::memset(g_fleetKey, 0, sizeof(g_fleetKey));
         g_fleetKeySet = false;
     }
+    if (g_prefs.getBytesLength("rx_cnt") != sizeof(g_counters) ||
+        g_prefs.getBytes("rx_cnt", &g_counters, sizeof(g_counters)) != sizeof(g_counters)) {
+        g_counters = blelr2::ReplayCounters{};
+    }
     g_bootId = g_prefs.getUInt("boot_n", 0) + 1U;
     g_prefs.putUInt("boot_n", g_bootId);
     g_prefs.end();
 }
 
-void saveTrailerFilterToNvs() {
+void savePairingToNvs() {
     g_prefs.begin("tb_cab2", false);
-    g_prefs.putString("trailer_id", g_pairedTrailerId);
+    g_prefs.putString("tractor_id", g_tractorLock.configured());
+    g_prefs.putString("trailer_id", g_trailerLock.configured());
+    g_prefs.end();
+}
+
+void saveCounters() {
+    g_prefs.begin("tb_cab2", false);
+    g_prefs.putBytes("rx_cnt", &g_counters, sizeof(g_counters));
     g_prefs.end();
 }
 
@@ -161,7 +181,7 @@ void forwardAlarmToCloud(uint32_t moduleId24, const blelr2::ModulePayloadV3& pkt
     const char* sevStr = (pkt.driverSeverity == rules::SEV_RED) ? "RED" : "YELLOW";
     static char jsonBuf[2400];
     g_blackBox.buildAnomalyBurstJson(
-        jsonBuf, sizeof(jsonBuf), g_deviceId, g_tractorId, g_pairedTrailerId,
+        jsonBuf, sizeof(jsonBuf), g_deviceId, g_tractorLock.current(), g_trailerLock.current(),
         tsUtc, uuid, sevStr, moduleId24,
         blelr2::decodeReasonCode(pkt.reasonCode), sums, cnt);
     g_lte.enqueuePayload(jsonBuf);
@@ -183,13 +203,21 @@ void handleBleRawFrame(const blelr2::ReceivedRawFrameV2& raw) {
         ++g_rxRejected;
         return;
     }
-    if (!g_replayGuard.accept(hdr.type, hdr.senderId24, hdr.bootCount, hdr.seq)) {
+    g_counters.restoreTo(g_replayGuard, hdr.type, hdr.senderId24);
+    if (!g_replayGuard.accept(hdr.type, hdr.senderId24, hdr.bootCount, hdr.seq,
+                              blelr2::moduleUptimeSec(p), raw.rxMs)) {
         return; // Duplicate burst repeat or replay
     }
     ++g_rxAccepted;
 
     const uint32_t nowMs = raw.rxMs;
     if (p.role == blelr2::ROLE_TRACTOR) {
+        // Another truck of the same fleet at the next parking place is not ours
+        if (!g_tractorLock.accept(p.assetId, nowMs, g_tractorSev >= rules::SEV_YELLOW)) {
+            return;
+        }
+        g_replayGuard.setOwn(0U, hdr.type, hdr.senderId24);
+        if (g_counters.update(hdr.senderId24, hdr.bootCount, hdr.seq)) saveCounters();
         const uint8_t  prevSev     = g_tractorSev;
         const uint16_t prevAlarmId = g_tractorAlarmId;
         char prevWheel[8];
@@ -202,9 +230,7 @@ void handleBleRawFrame(const blelr2::ReceivedRawFrameV2& raw) {
         g_tractorAlarmId   = p.alarmId;
         g_tractorHeldAcked = false;
         g_tractorVin       = static_cast<float>(p.vinDeciV) * 0.1f;
-        if (rules::isValidAssetId(p.assetId, 7U)) {
-            std::snprintf(g_tractorId, sizeof(g_tractorId), "%.7s", p.assetId);
-        }
+        g_tractorMuted     = (p.extFlags & blelr2::MOD_EXT_ALARMS_MUTED) != 0U;
         std::snprintf(g_tractorWheelCode, sizeof(g_tractorWheelCode), "%.5s", p.wheelCode);
         std::snprintf(g_tractorReason, sizeof(g_tractorReason), "%s", blelr2::decodeReasonCode(p.reasonCode));
 
@@ -237,9 +263,11 @@ void handleBleRawFrame(const blelr2::ReceivedRawFrameV2& raw) {
         }
     } else if (p.role == blelr2::ROLE_TRAILER) {
         // Spec Section 17.5: only accept our own paired trailer ID (or auto-lock if none set yet)
-        if (g_pairedTrailerId[0] != '\0' && std::strncmp(p.assetId, g_pairedTrailerId, 7) != 0) {
+        if (!g_trailerLock.accept(p.assetId, nowMs, g_trailerSev >= rules::SEV_YELLOW)) {
             return;
         }
+        g_replayGuard.setOwn(1U, hdr.type, hdr.senderId24);
+        if (g_counters.update(hdr.senderId24, hdr.bootCount, hdr.seq)) saveCounters();
         const uint8_t  prevSev     = g_trailerSev;
         const uint16_t prevAlarmId = g_trailerAlarmId;
         char prevWheel[8];
@@ -252,9 +280,7 @@ void handleBleRawFrame(const blelr2::ReceivedRawFrameV2& raw) {
         g_trailerAlarmId   = p.alarmId;
         g_trailerHeldAcked = false;
         g_trailerVin       = static_cast<float>(p.vinDeciV) * 0.1f;
-        if (g_pairedTrailerId[0] == '\0' && rules::isValidAssetId(p.assetId, 7U)) {
-            std::snprintf(g_pairedTrailerId, sizeof(g_pairedTrailerId), "%.7s", p.assetId);
-        }
+        g_trailerMuted     = (p.extFlags & blelr2::MOD_EXT_ALARMS_MUTED) != 0U;
         std::snprintf(g_trailerWheelCode, sizeof(g_trailerWheelCode), "%.5s", p.wheelCode);
         std::snprintf(g_trailerReason, sizeof(g_trailerReason), "%s", blelr2::decodeReasonCode(p.reasonCode));
 
@@ -309,6 +335,16 @@ void acknowledgeCabAlarm() {
     }
 }
 
+// Beeps once when a module that must be there has been silent for two minutes, also since power-on
+void watchLink(bool expected, bool seen, uint32_t lastRxMs, bool& told, uint32_t nowMs) {
+    const bool lost = expected && nowMs - (seen ? lastRxMs : 0U) >= kLinkLostBeepMs;
+    if (lost && !told) {
+        g_lostBeepOn = true;
+        g_lostBeepMs = nowMs;
+    }
+    told = lost;
+}
+
 void refreshIndicator(uint32_t nowMs) {
     const bool trOnline = g_tractorSeen && ((nowMs - g_tractorLastRxMs) <= kBleModuleTimeoutMs);
     const bool tlOnline = g_trailerSeen && ((nowMs - g_trailerLastRxMs) <= kBleModuleTimeoutMs);
@@ -325,6 +361,15 @@ void refreshIndicator(uint32_t nowMs) {
         if (g_axles[i].online) ++active;
         else ++offline;
     }
+
+    // A module that never spoke has no axles yet, but it is missing all the same
+    const bool trailerExpected = g_trailerSeen || g_trailerLock.isSet();
+    if (g_fleetKeySet && nowMs >= kBleModuleTimeoutMs) {
+        if (!g_tractorSeen) ++offline;
+        if (!g_trailerSeen && trailerExpected) ++offline;
+    }
+    watchLink(g_fleetKeySet, g_tractorSeen, g_tractorLastRxMs, g_tractorLostTold, nowMs);
+    watchLink(g_fleetKeySet && trailerExpected, g_trailerSeen, g_trailerLastRxMs, g_trailerLostTold, nowMs);
 
     // Hold active YELLOW/RED alarm even if module goes silent (> 15 s) until driver confirms with ack!
     // Match RoundDisplayGc9a01 culprit selection: prefer online RED over offline RED, and break RED ties
@@ -357,10 +402,13 @@ void refreshIndicator(uint32_t nowMs) {
     g_ind.buzzerOn         = (sev == rules::SEV_RED) && !g_buzzerMuted;
     g_ind.activeNodeCount  = active;
     g_ind.offlineNodeCount = offline;
+    g_ind.alarmsMuted      = (trOnline && g_tractorMuted) || (tlOnline && g_trailerMuted);
     std::snprintf(g_ind.wheelCode, sizeof(g_ind.wheelCode), "%s", code);
     std::snprintf(g_ind.detectedWheelCode, sizeof(g_ind.detectedWheelCode), "%s", code);
 
-    setBuzzer(g_ind.buzzerOn && ((nowMs % 600U) < 250U));
+    if (g_lostBeepOn && nowMs - g_lostBeepMs >= kLinkLostToneMs) g_lostBeepOn = false;
+    setBuzzer((g_ind.buzzerOn && ((nowMs % 600U) < 250U)) ||
+              (!g_ind.buzzerOn && g_lostBeepOn && ((nowMs - g_lostBeepMs) % 400U) < 150U));
 }
 
 void printStatus() {
@@ -375,16 +423,17 @@ void printStatus() {
                   g_display.isReady() ? "OK" : "ERR",
                   g_display.usingPsram() ? "PSRAM" : "BAND");
     Serial.printf("Tractor=%s(%s %ddBm %.1fV) Trailer=%s(%s %ddBm %.1fV)\n",
-                  g_tractorId, g_axles[0].online ? "ONLINE" : "LOST",
+                  g_tractorLock.current()[0] ? g_tractorLock.current() : "AUTO", g_axles[0].online ? "ONLINE" : "LOST",
                   static_cast<int>(g_tractorRssi), g_tractorVin,
-                  g_pairedTrailerId[0] ? g_pairedTrailerId : "AUTO",
+                  g_trailerLock.current()[0] ? g_trailerLock.current() : "AUTO",
                   g_axles[2].online ? "ONLINE" : "LOST",
                   static_cast<int>(g_trailerRssi), g_trailerVin);
+    if (g_ind.alarmsMuted) Serial.println("ALARMS ARE MUTED on a module (silent pilot)");
     Serial.printf("Severity=%u Wheel=%s Muted=%s\n",
                   static_cast<unsigned>(g_ind.driverSeverity),
                   g_ind.wheelCode,
                   g_buzzerMuted ? "YES" : "NO");
-    Serial.println("CLI: status | set fleetkey <32hex> | clear fleetkey | selftest crypto | trailer <ID|auto> | ack | disp | json | human\n");
+    Serial.println("CLI: status | set fleetkey <32hex> | clear fleetkey | selftest crypto | tractor <ID|auto> | trailer <ID|auto> | ack | disp | json | human\n");
 }
 
 void handleCli(const char* line) {
@@ -407,6 +456,8 @@ void handleCli(const char* line) {
             std::memcpy(g_fleetKey, parsed, crypto::kKeyLen);
             g_fleetKeySet = true;
             g_replayGuard.reset();
+            g_counters = blelr2::ReplayCounters{}; // A module with erased memory starts its counters from zero
+            saveCounters();
             saveFleetKeyToNvs();
             char fp[5] = {};
             crypto::keyFingerprint4(g_fleetKey, fp);
@@ -423,18 +474,30 @@ void handleCli(const char* line) {
     } else if (std::strcmp(line, "selftest crypto") == 0) {
         const bool ok = crypto::runRfc3610SelfTest();
         Serial.printf("[CAB2 SELFTEST] AES-128-CCM RFC 3610: %s\n", ok ? "PASS" : "FAIL");
+    } else if (std::strncmp(line, "tractor ", 8) == 0) {
+        const char* id = line + 8;
+        const bool automatic = std::strcmp(id, "auto") == 0;
+        if (!automatic && !rules::isValidAssetId(id, 7U)) {
+            Serial.println("[CAB2] ERR tractor ID must be 1..7 chars matching [A-Za-z0-9_.-]");
+        } else {
+            g_tractorLock.configure(automatic ? "" : id);
+            savePairingToNvs();
+            Serial.printf("[CAB2] Tractor -> %s. Rebooting...\n", automatic ? "AUTO" : id);
+            delay(200);
+            ESP.restart(); // Alarms and axles of the former tractor go with it
+        }
     } else if (std::strncmp(line, "trailer ", 8) == 0) {
         const char* id = line + 8;
         if (std::strcmp(id, "auto") == 0) {
-            g_pairedTrailerId[0] = '\0';
-            saveTrailerFilterToNvs();
+            g_trailerLock.configure("");
+            savePairingToNvs();
             Serial.println("[CAB2] Trailer filter -> AUTO");
         } else if (!rules::isValidAssetId(id, 7U)) {
             Serial.println("[CAB2] ERR trailer ID must be 1..7 chars matching [A-Za-z0-9_.-]");
         } else {
-            std::snprintf(g_pairedTrailerId, sizeof(g_pairedTrailerId), "%s", id);
-            saveTrailerFilterToNvs();
-            Serial.printf("[CAB2] Trailer filter -> %s\n", g_pairedTrailerId);
+            g_trailerLock.configure(id);
+            savePairingToNvs();
+            Serial.printf("[CAB2] Trailer filter -> %s\n", id);
         }
     }
 }
@@ -476,7 +539,7 @@ void setup() {
     g_display.begin();
     g_ble.beginDuplex(blelr2::kPktTypeModule);
 #if TECHBIT_ENABLE_LTE
-    g_lte.begin(PIN_LTE_RX, PIN_LTE_TX, PIN_LTE_PWRKEY, "https://api.techbit.ua/api/ingest");
+    g_lte.begin(PIN_LTE_RX, PIN_LTE_TX, PIN_LTE_PWRKEY, kDefaultIngestUrl);
 #endif
 
     printStatus();
@@ -498,7 +561,7 @@ void loop() {
         acknowledgeCabAlarm();
     }
 
-    refreshIndicator(nowMs);
+    refreshIndicator(millis()); // Not nowMs: the frames above may be a little newer, their age would wrap around
 
     // 3. Render 1.28" GC9A01 round cockpit screen @ 5 Hz (paginates Tractor T1+T2 & Trailer P1+P2)
     if (g_lastDispMs == 0U || (nowMs - g_lastDispMs >= 200U)) {
@@ -555,7 +618,7 @@ void loop() {
             char hbBuf[1200];
             rules::BlackBoxBuffer::formatIsoUtc(g_lte.currentUtcEpoch(nowMs), tsUtc);
             g_blackBox.buildHeartbeatJson(hbBuf, sizeof(hbBuf), g_deviceId,
-                                          g_tractorId, g_pairedTrailerId, tsUtc, sums, cnt, 1);
+                                          g_tractorLock.current(), g_trailerLock.current(), tsUtc, sums, cnt, 1);
             g_lte.enqueuePayload(hbBuf);
         }
     }

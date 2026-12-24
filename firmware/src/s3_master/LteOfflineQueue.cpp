@@ -1,4 +1,5 @@
 #include "LteOfflineQueue.h"
+#include "techbit_config.h"
 
 #include <Arduino.h>
 #include <FS.h>
@@ -20,7 +21,7 @@ LteOfflineQueue::LteOfflineQueue()
       lastFlushMs_(0),
       pendingCount_(0),
       fileSeq_(0) {
-    std::snprintf(ingestUrl_, sizeof(ingestUrl_), "https://api.techbit.ua/api/ingest");
+    std::snprintf(ingestUrl_, sizeof(ingestUrl_), "%s", kDefaultIngestUrl);
 }
 
 bool LteOfflineQueue::begin(int rxPin, int txPin, int pwrKeyPin, const char* ingestUrl) {
@@ -136,7 +137,7 @@ void LteOfflineQueue::refreshUtcFromModem(uint32_t nowMs) {
 }
 
 bool LteOfflineQueue::postHttpJson(const char* json) {
-    if (!modemOnline_ || !json) return false;
+    if (!modemOnline_ || !json || ingestUrl_[0] == '\0') return false;
     // Standard SIMCom/Quectel AT HTTP POST transaction sequence
     if (!sendAtCommand("AT+HTTPINIT", "OK", 300)) {
         return false;

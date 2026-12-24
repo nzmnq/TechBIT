@@ -19,9 +19,11 @@
 #include "DisplaySt7796.h"
 #include "FlashQueue.h"
 #include "ModemTask.h"
+#include "OtaSignature.h"
 #include "QueueCodec.h"
 #include "ble_lr_protocol_v2.h"
 #include "board_pins_cab_screen_v2.h"
+#include "cli_lock.h"
 #include "lvgl.h"
 
 // ============================================================================
@@ -43,11 +45,12 @@ using namespace techbit;
 
 namespace {
 
-static constexpr const char* kCabFwVersion    = "3.1.0";
+static constexpr const char* kCabFwVersion    = "3.2.0";
 static constexpr uint32_t    kCabTxPeriodMs   = 5000U;  // Spec 5.3: CAB packet every 5 s
 static constexpr uint32_t    kWdtTimeoutSec   = 15U;
 static constexpr size_t      kBatchSizeState  = cab::kIngestBatchMaxRecords; // Spec 9.1: batch up to 5 state records
 static constexpr uint8_t     kOtaMaxRetries   = 3U;
+static constexpr uint32_t    kCertLoadMs      = 120000U; // Time to paste a certificate
 
 // Shared state protected by single mutex (spec Section 4)
 SemaphoreHandle_t      g_stateMutex = nullptr;
@@ -58,7 +61,14 @@ cab::CabState          g_state;
 cab::CabPacketBuilder  g_cabPktBuilder;
 cab::DemoScript        g_demo;
 blelr2::BleLrRadioV2   g_ble;
-blelr2::ReplayGuardV3  g_replayGuard;
+blelr2::ReplayGuardV3  g_replayGuard;               // Protected by g_stateMutex
+
+// Radio counters of our tractor and trailer, kept in NVS: without them a restart would make every old
+// recording of these modules acceptable again. All three protected by g_stateMutex.
+blelr2::ReplayCounters g_counters{};
+bool                   g_countersDirty             = false;
+uint32_t               g_oldBootPackets            = 0U; // Our module, but its counter went back: erased memory?
+CliLock                g_cliLock;
 ui::CabUi              g_ui;
 cabhw::DisplaySt7796   g_display;
 cabhw::CabInputBuzzer  g_io;
@@ -75,6 +85,7 @@ bool                   g_uplinkCfgDirty            = false;
 
 bool                   g_serialJson                = true;
 bool                   g_certLoadMode              = false;
+uint32_t               g_certStartMs               = 0U;
 char                   g_certBuf[3072];
 size_t                 g_certLen                   = 0U;
 bool                   g_pendingCertUpload         = false;
@@ -195,7 +206,7 @@ void loadNvs() {
         g_state.setFleetKeyStatus(false, nullptr);
     }
 
-    String url = g_prefs.getString("url", "https://api.techbit.ua/api/ingest");
+    String url = g_prefs.getString("url", kDefaultIngestUrl);
     String dkey = g_prefs.getString("dkey", "");
     String apn = g_prefs.getString("apn", "");
     std::snprintf(g_uplinkCfg.ingestUrl, sizeof(g_uplinkCfg.ingestUrl), "%s", url.c_str());
@@ -226,6 +237,19 @@ void loadNvs() {
     s.lastResolvedDay    = g_prefs.getBool("l_day", true);
     g_state.setSettings(s);
 
+    if (g_prefs.getBytesLength("rx_cnt") != sizeof(g_counters) ||
+        g_prefs.getBytes("rx_cnt", &g_counters, sizeof(g_counters)) != sizeof(g_counters)) {
+        g_counters = blelr2::ReplayCounters{};
+    }
+    g_cliLock.setPin(g_prefs.getString("pin", "").c_str(), 0U);
+    g_cliLock.lock();
+
+    g_prefs.end();
+}
+
+void saveCounters(const blelr2::ReplayCounters& c) {
+    g_prefs.begin("tb_cab3", false);
+    g_prefs.putBytes("rx_cnt", &c, sizeof(c));
     g_prefs.end();
 }
 
@@ -275,7 +299,7 @@ void printCliStatus(const cab::CabSnapshot& snap,
     Serial.printf("FleetKey=%s(%s) DevKey=%s URL=%s APN=%s\n",
                   snap.fleetKeySet ? "SET" : "NONE", snap.fleetKeyFp,
                   g_uplinkCfg.deviceKey[0] ? "SET" : "NONE",
-                  g_uplinkCfg.ingestUrl,
+                  g_uplinkCfg.ingestUrl[0] ? g_uplinkCfg.ingestUrl : "NONE (set url)",
                   g_uplinkCfg.apn[0] ? g_uplinkCfg.apn : "<auto>");
     Serial.printf("Tractor=%s(0x%06X rssi=%d) Trailer=%s(0x%06X rssi=%d axles=%u:%u,%u)\n",
                   snap.tractor.assetId, static_cast<unsigned>(snap.tractor.moduleId24), static_cast<int>(snap.tractor.rssi),
@@ -294,6 +318,10 @@ void printCliStatus(const cab::CabSnapshot& snap,
                   static_cast<unsigned long>(g_queue.alarmPending()),
                   static_cast<unsigned long>(g_queue.statePending()),
                   snap.demoMode ? 1U : 0U);
+    if (g_oldBootPackets != 0U) {
+        Serial.printf("WARN: %lu packets of our module refused, its counter went back. If its memory was erased, repeat set fleetkey here\n",
+                      static_cast<unsigned long>(g_oldBootPackets));
+    }
     Serial.printf("OTA: pending=%s(size=%lu) fails=%u last=%s\n",
                   pendingOta.valid ? pendingOta.ver : "NONE",
                   static_cast<unsigned long>(pendingOta.sizeBytes),
@@ -304,7 +332,7 @@ void printCliStatus(const cab::CabSnapshot& snap,
                   static_cast<unsigned long>(stackFreeBytes(g_uiTaskHandle)),
                   static_cast<unsigned long>(stackFreeBytes(g_modemTaskHandle)),
                   static_cast<unsigned long>(freeHeapBytes()));
-    Serial.println("CLI: status | ota status | set fleetkey <32hex> | set devkey <str> | set url <url> | set apn <str> | set tractor <hex> | set trailer <hex|none> | cert load | selftest | selftest crypto | demo on|off | json | human | factory\n");
+    Serial.println("CLI: status | ota status | set fleetkey <32hex> | set devkey <str> | set url <url> | set apn <str> | set tractor <hex> | set trailer <hex|none> | cert load | unlock <pin> | set pin <pin|none> | selftest | selftest crypto | demo on|off | json | human | factory\n");
 }
 
 void handleCliLine(const char* line) {
@@ -325,7 +353,30 @@ void handleCliLine(const char* line) {
         return;
     }
 
-    if (std::strcmp(line, "status") == 0) {
+    if (std::strncmp(line, "unlock ", 7) == 0) {
+        const CliLock::Result r = g_cliLock.unlock(line + 7, millis());
+        Serial.println(r == CliLock::OK ? "[CAB] Console unlocked for 10 min."
+                                        : (r == CliLock::WAIT ? "[CAB] ERR too many wrong PINs, wait." : "[CAB] ERR wrong PIN."));
+        return;
+    }
+    // Everything that changes the device: keys, server, certificate, pairing, PIN, demo screens, factory reset
+    const bool changes = std::strncmp(line, "set ", 4) == 0 || std::strcmp(line, "cert load") == 0 ||
+                         std::strcmp(line, "demo on") == 0 || std::strcmp(line, "factory") == 0;
+    if (changes && !g_cliLock.allowed(millis())) {
+        Serial.println("[CAB] ERR console is locked: unlock <pin>");
+        return;
+    }
+
+    if (std::strncmp(line, "set pin ", 8) == 0) {
+        if (g_cliLock.setPin(std::strcmp(line + 8, "none") == 0 ? "" : line + 8, millis())) {
+            g_prefs.begin("tb_cab3", false);
+            g_prefs.putString("pin", g_cliLock.pin());
+            g_prefs.end();
+            Serial.println(g_cliLock.hasPin() ? "[CAB] PIN set." : "[CAB] PIN removed.");
+        } else {
+            Serial.println("[CAB] ERR PIN must be 6..16 letters or digits.");
+        }
+    } else if (std::strcmp(line, "status") == 0) {
         xSemaphoreTake(g_stateMutex, portMAX_DELAY);
         g_state.fillSnapshot(g_uiSnap);
         const cab::OtaOffer otaCopy = g_pendingOta;
@@ -359,6 +410,9 @@ void handleCliLine(const char* line) {
             std::memcpy(g_fleetKey, parsed, crypto::kKeyLen);
             g_fleetKeySet = true;
             g_replayGuard.reset();
+            g_counters       = blelr2::ReplayCounters{}; // A module with erased memory starts its counters from zero
+            g_countersDirty  = true;
+            g_oldBootPackets = 0U;
             char fp[5] = {};
             crypto::keyFingerprint4(g_fleetKey, fp);
             g_state.setFleetKeyStatus(true, fp);
@@ -423,6 +477,7 @@ void handleCliLine(const char* line) {
         }
     } else if (std::strcmp(line, "cert load") == 0) {
         g_certLoadMode = true;
+        g_certStartMs  = millis();
         g_certLen      = 0U;
         g_certBuf[0]   = '\0';
         Serial.println("[CAB] Paste PEM certificate ending with -----END CERTIFICATE-----");
@@ -476,6 +531,13 @@ void handleCliLine(const char* line) {
 }
 
 void pollCli() {
+    const uint32_t nowMs = millis();
+    // Closes the console in time even when nobody types, and does not leave the certificate mode open behind it
+    if (g_certLoadMode && (!g_cliLock.allowed(nowMs) || nowMs - g_certStartMs >= kCertLoadMs)) {
+        g_certLoadMode = false;
+        Serial.println("[CAB] ERR certificate was not finished in time.");
+    }
+    (void)g_cliLock.allowed(nowMs);
     while (Serial.available() > 0) {
         const char c = static_cast<char>(Serial.read());
         if (c == '\r' || c == '\n') {
@@ -510,6 +572,10 @@ void radioTask(void* /*arg*/) {
         demoMode = g_state.isDemoMode();
         hasKey   = g_fleetKeySet;
         if (hasKey) std::memcpy(keyCopy, g_fleetKey, crypto::kKeyLen);
+        if (!demoMode) {
+            g_replayGuard.setOwn(0U, blelr2::kPktTypeModule, g_state.pairedTractorId());
+            g_replayGuard.setOwn(1U, blelr2::kPktTypeModule, g_state.pairedTrailerId());
+        }
         xSemaphoreGive(g_stateMutex);
 
         // 1. Drain incoming ModulePacketV3 frames (disabled in Demo mode per spec Section 11)
@@ -523,12 +589,18 @@ void radioTask(void* /*arg*/) {
             if (!blelr2::openModulePacketV3(raw.data, raw.len, keyCopy, hdr, body)) {
                 continue;
             }
-            if (!g_replayGuard.accept(hdr.type, hdr.senderId24, hdr.bootCount, hdr.seq)) {
-                continue;
-            }
             xSemaphoreTake(g_stateMutex, portMAX_DELAY);
             if (!g_state.isDemoMode()) {
-                g_state.onModulePacket(hdr, body, raw.rssi, raw.rxMs);
+                const bool ours = hdr.senderId24 == g_state.pairedTractorId() || hdr.senderId24 == g_state.pairedTrailerId();
+                g_counters.restoreTo(g_replayGuard, hdr.type, hdr.senderId24);
+                if (blelr2::moduleTimeFits(body, g_state.utcNow(raw.rxMs)) &&
+                    g_replayGuard.accept(hdr.type, hdr.senderId24, hdr.bootCount, hdr.seq,
+                                         blelr2::moduleUptimeSec(body), raw.rxMs)) {
+                    if (ours && g_counters.update(hdr.senderId24, hdr.bootCount, hdr.seq)) g_countersDirty = true;
+                    g_state.onModulePacket(hdr, body, raw.rssi, raw.rxMs);
+                } else if (ours && g_counters.isOlderBoot(hdr.senderId24, hdr.bootCount)) {
+                    ++g_oldBootPackets;
+                }
             }
             xSemaphoreGive(g_stateMutex);
         }
@@ -595,6 +667,8 @@ void uiTask(void* /*arg*/) {
         bool settingsDirty = false;
         bool pairingDirty  = false;
         bool selftestReq   = false;
+        bool countersDirty = false;
+        blelr2::ReplayCounters countersCopy{};
         cab::CabSettings settingsCopy{};
 
         const bool doRender = hadInput || (nowMs - lastRenderMs >= 100U);
@@ -622,11 +696,15 @@ void uiTask(void* /*arg*/) {
             pairingDirty  = g_state.consumePairingDirty();
             selftestReq   = g_state.consumeSelftestRequest();
             settingsCopy  = g_state.settings();
+            countersDirty = g_countersDirty;
+            if (countersDirty) countersCopy = g_counters;
+            g_countersDirty = false;
         }
         xSemaphoreGive(g_stateMutex);
 
         if (settingsDirty) saveSettingsToNvs(settingsCopy);
         if (pairingDirty && !g_uiSnap.demoMode) savePairingToNvs(g_uiSnap);
+        if (countersDirty) saveCounters(countersCopy);
         if (selftestReq)   g_io.playSelfTestBeep(nowMs);
 
         if (doRender) {
@@ -681,7 +759,7 @@ void uiTask(void* /*arg*/) {
 void modemTask(void* /*arg*/) {
     esp_task_wdt_add(nullptr);
     static char jsonBuf[cab::kIngestBatchJsonCap];
-    static char respBuf[640]; // Sized to hold full `"ack":[...],"cfg":...,"fw":{ver,url,sha256,size}`
+    static char respBuf[1024]; // Sized to hold full `"ack":[...],"cfg":...,"fw":{ver,url,sha256,size,sig}`
     uint32_t lastUploadTryMs = 0U;
 
     for (;;) {
@@ -780,12 +858,11 @@ void modemTask(void* /*arg*/) {
                         const bool changed = !g_pendingOta.valid ||
                                              std::strcmp(g_pendingOta.ver, offer.ver) != 0 ||
                                              std::strcmp(g_pendingOta.sha256Hex, offer.sha256Hex) != 0 ||
-                                             std::strcmp(g_pendingOta.url, offer.url) != 0;
+                                             std::strcmp(g_pendingOta.sigHex, offer.sigHex) != 0 ||
+                                             g_pendingOta.sizeBytes != offer.sizeBytes;
+                        g_pendingOta = offer; // The address may change, that alone is not a new release
                         if (changed) {
-                            g_pendingOta    = offer;
-                            g_otaFailCount  = 0U;
-                            g_otaLastFailMs = 0U;
-                            g_otaBackoffMs  = 0U;
+                            g_otaFailCount = 0U; // The pause after a failure stays: a server must not make us download without end
                             Serial.printf("[CAB OTA] Queued offer v%s (%lu B); waiting for parked+calm gate.\n",
                                           offer.ver, static_cast<unsigned long>(offer.sizeBytes));
                         }
@@ -815,11 +892,14 @@ void modemTask(void* /*arg*/) {
         if (runOta) {
             Serial.printf("[CAB OTA] Starting download v%s (%lu B)...\n",
                           otaToRun.ver, static_cast<unsigned long>(otaToRun.sizeBytes));
-            const cabhw::OtaDownloadResult r = g_modem.downloadAndFlashOta(devId, otaToRun, otaAbortCheck);
+            const cabhw::OtaDownloadResult r = cabhw::verifyOtaSignature(otaToRun)
+                                                   ? g_modem.downloadAndFlashOta(devId, otaToRun, otaAbortCheck)
+                                                   : cabhw::OTA_ERR_SIGNATURE;
             xSemaphoreTake(g_stateMutex, portMAX_DELAY);
             g_otaLastResult = r;
             if (r != cabhw::OTA_OK) {
-                ++g_otaFailCount;
+                // A bad signature does not get better: wait for another offer
+                g_otaFailCount  = (r == cabhw::OTA_ERR_SIGNATURE) ? kOtaMaxRetries : g_otaFailCount + 1U;
                 g_otaLastFailMs = millis();
                 g_otaBackoffMs  = (g_otaFailCount == 1U) ? 300000U : 900000U;
             }
