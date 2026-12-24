@@ -1,3 +1,10 @@
+# Without a limit Docker keeps the logs until the disk is full
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   cab-ingest:
     build:
@@ -5,6 +12,7 @@ services:
       dockerfile: Dockerfile
     container_name: techbit-cab-ingest
     restart: unless-stopped
+    logging: *logging
     read_only: true
     tmpfs:
       - /tmp
@@ -35,6 +43,7 @@ services:
     image: caddy:2-alpine
     container_name: techbit-caddy
     restart: unless-stopped
+    logging: *logging
     depends_on:
       cab-ingest:
         condition: service_healthy

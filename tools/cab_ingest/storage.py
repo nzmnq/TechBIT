@@ -31,11 +31,28 @@ from .validator import (
     LABEL_UK,
     VALID_MECHANIC_LABELS,
     format_wheel_uk,
+    normalize_phone,
     translate_reason_uk,
 )
 
 
 ALERT_TYPES = frozenset({"alarm", "moving_with_red", "module_lost", "trailer_changed"})
+# JSON may hold these characters as they are, but a terminal obeys some of them and others break a line in two
+ARCHIVE_ESCAPES = {c: f"\\u{c:04x}" for c in (*range(0x7F, 0xA0), 0x2028, 0x2029)}
+# The phone stays in the board registry only, so it is erased together with the board
+DEVICE_WITH_PHONE_SQL = (
+    "SELECT d.*, k.driver_phone FROM devices d LEFT JOIN device_keys k ON k.dev_id = d.dev_id"
+)
+# An alarm itself keeps only the hottest wheel of the whole truck. Its own axle is in the record it came from
+ALERT_WITH_WHEELS_SQL = (
+    "SELECT a.*, t.wheels_json FROM alerts a"
+    " LEFT JOIN telemetry_records t ON t.dev_id = a.dev_id AND t.rec_id = a.rec_id"
+)
+
+
+def _reason_shown(reason: str, wheel: Dict[str, Any]) -> str:
+    """The cab only marks a broken temperature sensor in its records and gives no reason for it."""
+    return "SENSOR_WEAK_SIGNAL" if reason == "NORMAL" and wheel.get("open") else reason
 
 
 def _utc_now_iso() -> str:
@@ -71,10 +88,14 @@ class FleetStorage:
         self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._init_schema()
+        self._read_conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        self._read_conn.row_factory = sqlite3.Row
+        self._read_lock = threading.Lock()
 
     def close(self) -> None:
-        with self._lock:
+        with self._lock, self._read_lock:
             self._conn.close()
+            self._read_conn.close()
 
     def _init_schema(self) -> None:
         with self._lock:
@@ -189,7 +210,8 @@ class FleetStorage:
                     label       TEXT NOT NULL DEFAULT '',
                     enabled     INTEGER NOT NULL DEFAULT 1,
                     created_utc TEXT NOT NULL,
-                    updated_utc TEXT NOT NULL
+                    updated_utc TEXT NOT NULL,
+                    driver_phone TEXT NOT NULL DEFAULT ''
                 );
 
                 CREATE TABLE IF NOT EXISTS deleted_devices (
@@ -209,6 +231,10 @@ class FleetStorage:
                 );
                 """
             )
+            cur.execute("BEGIN IMMEDIATE")  # Of two servers that start together only one may add the column
+            columns = {r["name"] for r in cur.execute("PRAGMA table_info(device_keys)")}
+            if "driver_phone" not in columns:  # A database from an older version
+                cur.execute("ALTER TABLE device_keys ADD COLUMN driver_phone TEXT NOT NULL DEFAULT ''")
             self._conn.commit()
 
     def sync_configured_devices(self, devices: Dict[str, DeviceRecord]) -> List[str]:
@@ -232,10 +258,11 @@ class FleetStorage:
                 cur.execute(
                     """
                     INSERT OR IGNORE INTO device_keys (
-                        dev_id, key_sha256, key_hint, fleet_name, label, enabled, created_utc, updated_utc
-                    ) VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+                        dev_id, key_sha256, key_hint, fleet_name, label, enabled, created_utc, updated_utc,
+                        driver_phone
+                    ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)
                     """,
-                    (rec.dev_id, digest, hint, rec.fleet, rec.label, now, now),
+                    (rec.dev_id, digest, hint, rec.fleet, rec.label, now, now, rec.phone),
                 )
                 if cur.rowcount > 0:
                     continue
@@ -293,7 +320,7 @@ class FleetStorage:
             rows = self._conn.execute(
                 """
                 SELECT k.dev_id, k.key_hint, k.fleet_name, k.label, k.enabled,
-                       k.created_utc, k.updated_utc,
+                       k.created_utc, k.updated_utc, k.driver_phone,
                        d.fw_version, d.tractor_id, d.trailer_id, d.last_seen_utc,
                        d.total_records, d.severity
                 FROM device_keys k
@@ -312,6 +339,7 @@ class FleetStorage:
                     "key_hint": r["key_hint"],
                     "fleet_name": r["fleet_name"],
                     "label": r["label"],
+                    "driver_phone": r["driver_phone"],
                     "enabled": bool(r["enabled"]),
                     "created_utc": r["created_utc"],
                     "updated_utc": r["updated_utc"],
@@ -333,12 +361,14 @@ class FleetStorage:
         fleet_name: str = "Default Fleet",
         label: str = "",
         raw_key: Optional[str] = None,
+        driver_phone: str = "",
     ) -> Tuple[Dict[str, Any], str]:
         clean_id = dev_id.strip()
         if not DEV_ID_RE.match(clean_id):
             raise ValueError("Invalid dev_id (use 3-24 chars: A-Z, 0-9, _, -)")
         clean_fleet = (fleet_name or "Default Fleet").strip()[:64] or "Default Fleet"
         clean_label = (label or "").strip()[:80]
+        clean_phone = normalize_phone(driver_phone)
         secret_key = raw_key.strip() if raw_key and raw_key.strip() else generate_device_key()
         if len(secret_key) < MIN_DEVICE_KEY_LEN or len(secret_key) > 128:
             raise ValueError(f"Device key length must be between {MIN_DEVICE_KEY_LEN} and 128 characters")
@@ -357,10 +387,11 @@ class FleetStorage:
             cur.execute(
                 """
                 INSERT INTO device_keys (
-                    dev_id, key_sha256, key_hint, fleet_name, label, enabled, created_utc, updated_utc
-                ) VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+                    dev_id, key_sha256, key_hint, fleet_name, label, enabled, created_utc, updated_utc,
+                    driver_phone
+                ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)
                 """,
-                (clean_id, digest, hint, clean_fleet, clean_label, now, now),
+                (clean_id, digest, hint, clean_fleet, clean_label, now, now, clean_phone),
             )
             cur.execute("DELETE FROM deleted_devices WHERE dev_id = ?", (clean_id,))
             rec = self._get_registered_device_locked(clean_id)
@@ -373,7 +404,7 @@ class FleetStorage:
         r = self._conn.execute(
             """
             SELECT k.dev_id, k.key_hint, k.fleet_name, k.label, k.enabled,
-                   k.created_utc, k.updated_utc,
+                   k.created_utc, k.updated_utc, k.driver_phone,
                    d.fw_version, d.tractor_id, d.trailer_id, d.last_seen_utc,
                    d.total_records, d.severity
             FROM device_keys k
@@ -392,6 +423,7 @@ class FleetStorage:
             "key_hint": r["key_hint"],
             "fleet_name": r["fleet_name"],
             "label": r["label"],
+            "driver_phone": r["driver_phone"],
             "enabled": bool(r["enabled"]),
             "created_utc": r["created_utc"],
             "updated_utc": r["updated_utc"],
@@ -411,12 +443,14 @@ class FleetStorage:
         fleet_name: Optional[str] = None,
         label: Optional[str] = None,
         enabled: Optional[bool] = None,
+        driver_phone: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
+        clean_phone = normalize_phone(driver_phone) if driver_phone is not None else None
         now = _utc_now_iso()
         with self._lock, self._conn:
             cur = self._conn.cursor()
             row = cur.execute(
-                "SELECT fleet_name, label, enabled FROM device_keys WHERE dev_id = ?",
+                "SELECT fleet_name, label, enabled, driver_phone FROM device_keys WHERE dev_id = ?",
                 (dev_id,),
             ).fetchone()
             if row is None:
@@ -426,13 +460,14 @@ class FleetStorage:
             )
             new_label = label.strip()[:80] if label is not None else row["label"]
             new_enabled = (1 if enabled else 0) if enabled is not None else row["enabled"]
+            new_phone = clean_phone if clean_phone is not None else row["driver_phone"]
             cur.execute(
                 """
                 UPDATE device_keys
-                SET fleet_name = ?, label = ?, enabled = ?, updated_utc = ?
+                SET fleet_name = ?, label = ?, enabled = ?, driver_phone = ?, updated_utc = ?
                 WHERE dev_id = ?
                 """,
-                (new_fleet, new_label, new_enabled, now, dev_id),
+                (new_fleet, new_label, new_enabled, new_phone, now, dev_id),
             )
             cur.execute(
                 "UPDATE devices SET fleet_name = ?, label = ? WHERE dev_id = ?",
@@ -471,7 +506,19 @@ class FleetStorage:
                 "INSERT OR REPLACE INTO deleted_devices(dev_id, deleted_utc) VALUES (?, ?)",
                 (dev_id, _utc_now_iso()),
             )
-            return True
+        with self._lock:  # Otherwise the phone number of the driver stays in the write-ahead log on the disk
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return True
+
+    def hide_from_chart(self, dev_id: str, *, since_utc: str) -> None:
+        """Only for the demo: the heating before an alarm takes the place of the newest measurements.
+
+        The rows stay, because the alarms in the journal read their wheels from them.
+        """
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE telemetry_records SET unbound = 1 WHERE dev_id = ? AND ts_utc >= ?", (dev_id, since_utc)
+            )
 
     def save_ota_release(
         self,
@@ -789,9 +836,19 @@ class FleetStorage:
                     cur_tractor = rec.tractor
                     cur_trailer = rec.trailer
 
+                # This firmware starts with a "state" record without wheels, number 1, and never sends "boot"
+                kind = "boot" if not rec.wheels and rec.rec_id.endswith("-1") else rec.rec_type
+
                 # Update live device snapshot only when fresher and not an unbound foreign trailer
                 if is_fresher and not rec.unbound:
                     moving_red = 1 if rec.rec_type == "moving_with_red" else 0
+                    # The module with the alarm is silent, but the cab still shows the alarm (alarmId stays)
+                    live = {w.code for w in rec.wheels if w.sev not in (-1, 1)}
+                    held = rec.alarm_id and cur_severity >= 2 and rec.wheel not in live
+                    severity = max(rec.severity, cur_severity) if held else rec.severity
+                    # The cab leaves out wheels it does not hear. Only a boot record says nothing about
+                    # them; after any other record a missing wheel must not keep its old temperature.
+                    keep_wheels = kind == "boot" and not rec.wheels
                     cur.execute(
                         """
                         UPDATE devices SET
@@ -800,7 +857,7 @@ class FleetStorage:
                             last_rec_utc    = ?,
                             last_lat        = COALESCE(?, last_lat),
                             last_lon        = COALESCE(?, last_lon),
-                            last_kmh        = COALESCE(?, last_kmh),
+                            last_kmh        = ?,
                             last_vbus       = COALESCE(?, last_vbus),
                             severity        = CASE WHEN ? = 'boot' THEN severity ELSE ? END,
                             moving_with_red = CASE
@@ -808,11 +865,11 @@ class FleetStorage:
                                 WHEN ? < 3 THEN 0
                                 ELSE moving_with_red
                             END,
-                            max_temp_c      = COALESCE(?, max_temp_c),
-                            max_delta_c     = CASE WHEN ? != '[]' THEN ? ELSE max_delta_c END,
-                            hottest_wheel   = CASE WHEN ? != '' THEN ? ELSE hottest_wheel END,
+                            max_temp_c      = CASE WHEN ? THEN max_temp_c ELSE ? END,
+                            max_delta_c     = CASE WHEN ? THEN max_delta_c ELSE ? END,
+                            hottest_wheel   = CASE WHEN ? THEN hottest_wheel ELSE ? END,
                             alarm_reason    = CASE WHEN ? = 'boot' THEN alarm_reason ELSE ? END,
-                            wheels_json     = CASE WHEN ? != '[]' THEN ? ELSE wheels_json END,
+                            wheels_json     = CASE WHEN ? THEN wheels_json ELSE ? END,
                             total_records   = total_records + 1
                         WHERE dev_id = ?
                         """,
@@ -825,18 +882,19 @@ class FleetStorage:
                             rec.lon,
                             rec.kmh,
                             rec.vbus,
-                            rec.rec_type,
-                            rec.severity,
+                            kind,
+                            severity,
                             moving_red,
-                            rec.severity,
+                            severity,
+                            keep_wheels,
                             rec.max_temp_c,
-                            wheels_json,
+                            keep_wheels,
                             rec.max_delta_c,
-                            rec.hottest_wheel,
-                            rec.hottest_wheel,
-                            rec.rec_type,
+                            keep_wheels,
+                            rec.wheel if held else rec.hottest_wheel,
+                            kind,
                             rec.reason,
-                            wheels_json,
+                            keep_wheels,
                             wheels_json,
                             batch.dev_id,
                         ),
@@ -853,8 +911,8 @@ class FleetStorage:
                 should_alert = rec.rec_type in ALERT_TYPES or (
                     rec.rec_type == "state" and rec.severity >= 2 and rec.severity > cur_severity
                 )
-                if is_fresher and not rec.unbound and rec.rec_type != "boot":
-                    cur_severity = rec.severity
+                if is_fresher and not rec.unbound and kind != "boot":
+                    cur_severity = severity
                 if should_alert:
                     alert_sev = rec.severity
                     if rec.rec_type == "module_lost" and alert_sev < 2:
@@ -882,7 +940,7 @@ class FleetStorage:
                             rec.rec_type,
                             rec.alarm_id,
                             alert_sev,
-                            rec.wheel or rec.hottest_wheel,
+                            rec.hottest_wheel if rec.wheel in ("", "OK") and not rec.unbound else rec.wheel,
                             rec.reason,
                             rec.max_temp_c,
                             rec.max_delta_c,
@@ -893,7 +951,7 @@ class FleetStorage:
                     )
                     if cur.rowcount > 0:
                         alert_row = cur.execute(
-                            "SELECT * FROM alerts WHERE id = ?",
+                            ALERT_WITH_WHEELS_SQL + " WHERE a.id = ?",
                             (cur.lastrowid,),
                         ).fetchone()
                         if alert_row is not None:
@@ -914,13 +972,16 @@ class FleetStorage:
                 )
                 # A lone surrogate from a bad text field stays a JSON escape instead of failing the write
                 with self.jsonl_path.open("a", encoding="utf-8", errors="backslashreplace") as fh:
-                    fh.write(line + "\n")
+                    fh.write(line.translate(ARCHIVE_ESCAPES) + "\n")
 
         return acked_ids, new_alerts, duplicates
 
     def _serialize_alert(self, row: sqlite3.Row) -> Dict[str, Any]:
         wheel = row["wheel_code"] or ""
-        reason = row["reason"] or "NORMAL"
+        # An alarm of another truck nearby comes with the wheels of the truck that heard it
+        wheels = {} if row["unbound"] else {w["w"]: w for w in json.loads(row["wheels_json"] or "[]")}
+        pair = wheel[:-1] + ("R" if wheel.endswith("L") else "L")
+        reason = _reason_shown(row["reason"] or "NORMAL", wheels.get(wheel, {}))
         label = row["mechanic_label"] or "unreviewed"
         alert_type = row["alert_type"]
         return {
@@ -943,6 +1004,8 @@ class FleetStorage:
             "reason_uk": translate_reason_uk(reason),
             "max_temp_c": row["max_temp_c"],
             "max_delta_c": row["max_delta_c"],
+            "wheel_c": wheels.get(wheel, {}).get("c"),
+            "pair_c": wheels.get(pair, {}).get("c"),
             "kmh": row["kmh"],
             "lat": row["lat"],
             "lon": row["lon"],
@@ -958,6 +1021,8 @@ class FleetStorage:
         age_sec = max(0, int(now_epoch - seen_epoch)) if seen_epoch > 0 else 999999
         online = age_sec <= self.offline_after_sec
         wheels = json.loads(row["wheels_json"] or "[]")
+        own = next((w for w in wheels if w["w"] == row["hottest_wheel"]), {})
+        reason = _reason_shown(row["alarm_reason"], own)
         low_vbus = row["last_vbus"] is not None and float(row["last_vbus"]) < 4.6
         sev = int(row["severity"])
         moving_red = bool(row["moving_with_red"])
@@ -983,6 +1048,7 @@ class FleetStorage:
             "dev_id": row["dev_id"],
             "fleet_name": row["fleet_name"],
             "label": row["label"],
+            "driver_phone": row["driver_phone"] or "",
             "fw": row["fw_version"],
             "tractor": row["tractor_id"] or row["dev_id"],
             "trailer": row["trailer_id"],
@@ -1003,8 +1069,8 @@ class FleetStorage:
             "max_delta_c": row["max_delta_c"],
             "hottest_wheel": row["hottest_wheel"],
             "hottest_wheel_uk": format_wheel_uk(row["hottest_wheel"]),
-            "reason": row["alarm_reason"],
-            "reason_uk": translate_reason_uk(row["alarm_reason"]),
+            "reason": reason,
+            "reason_uk": translate_reason_uk(reason),
             "wheels": wheels,
             "total_records": row["total_records"],
         }
@@ -1012,7 +1078,10 @@ class FleetStorage:
     def get_fleet_overview(self) -> Dict[str, Any]:
         now_epoch = datetime.now(timezone.utc).timestamp()
         with self._lock:
-            rows = self._conn.execute("SELECT * FROM devices").fetchall()
+            # A deleted truck cannot report any more: its last red alarm would ask to stop it forever
+            rows = self._conn.execute(
+                DEVICE_WITH_PHONE_SQL + " WHERE d.dev_id NOT IN (SELECT dev_id FROM deleted_devices)"
+            ).fetchall()
             unreviewed_alerts = self._conn.execute(
                 "SELECT COUNT(*) AS c FROM alerts WHERE severity >= 2 AND mechanic_label = 'unreviewed'"
             ).fetchone()["c"]
@@ -1046,6 +1115,27 @@ class FleetStorage:
             "vehicles": vehicles,
         }
 
+    def _history_rows(self, dev_id: str, cutoff_iso: str, limit: int) -> List[sqlite3.Row]:
+        """At most `limit` records that cover the whole period, oldest first.
+
+        A cab sends a record every minute, so a day does not fit into the chart. The period is cut into
+        equal slots and each slot gives its hottest record: a short peak must not disappear.
+        """
+        where = "FROM telemetry_records WHERE dev_id = ? AND unbound = 0 AND ts_utc >= ?"
+        args = (dev_id, cutoff_iso)
+        span = self._read_conn.execute(
+            f"SELECT COUNT(*) AS n, julianday(MIN(ts_utc)) AS first, julianday(MAX(ts_utc)) AS last {where}", args
+        ).fetchone()
+        if span["n"] <= limit:
+            return self._read_conn.execute(f"SELECT * {where} ORDER BY ts_utc, id", args).fetchall()
+        rows = self._read_conn.execute(
+            f"SELECT *, MAX((alarm_id > 0) * severity * 1000 + COALESCE(max_temp_c, -999) + max_delta_c) FROM (SELECT *,"
+            f" (ROW_NUMBER() OVER (ORDER BY ts_utc, id) - 1) * ? / ? AS slot {where}) GROUP BY slot ORDER BY ts_utc, id",
+            (limit - 1, span["n"], *args),
+        ).fetchall()
+        newest = self._read_conn.execute(f"SELECT * {where} ORDER BY ts_utc DESC, id DESC LIMIT 1", args).fetchone()
+        return ([r for r in rows if r["id"] != newest["id"]] + [newest])[-limit:]
+
     def get_vehicle_detail(
         self, dev_id: str, history_limit: int = 120, hours: int = 0
     ) -> Optional[Dict[str, Any]]:
@@ -1054,37 +1144,14 @@ class FleetStorage:
         cutoff_iso = (
             (now_dt - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ") if hours > 0 else ""
         )
+        with self._read_lock:
+            hist_rows = self._history_rows(dev_id, cutoff_iso, history_limit)
         with self._lock:
             dev_row = self._conn.execute(
-                "SELECT * FROM devices WHERE dev_id = ?", (dev_id,)
+                DEVICE_WITH_PHONE_SQL + " WHERE d.dev_id = ?", (dev_id,)
             ).fetchone()
             if dev_row is None:
                 return None
-
-            if cutoff_iso:
-                hist_rows = self._conn.execute(
-                    """
-                    SELECT rec_id, ts_utc, rec_type, lat, lon, kmh, vbus, severity,
-                           max_temp_c, max_delta_c, hottest_wheel, wheels_json
-                    FROM telemetry_records
-                    WHERE dev_id = ? AND unbound = 0 AND ts_utc >= ?
-                    ORDER BY ts_utc DESC, id DESC
-                    LIMIT ?
-                    """,
-                    (dev_id, cutoff_iso, history_limit),
-                ).fetchall()
-            else:
-                hist_rows = self._conn.execute(
-                    """
-                    SELECT rec_id, ts_utc, rec_type, lat, lon, kmh, vbus, severity,
-                           max_temp_c, max_delta_c, hottest_wheel, wheels_json
-                    FROM telemetry_records
-                    WHERE dev_id = ? AND unbound = 0
-                    ORDER BY ts_utc DESC, id DESC
-                    LIMIT ?
-                    """,
-                    (dev_id, history_limit),
-                ).fetchall()
 
             hitch_rows = self._conn.execute(
                 """
@@ -1098,17 +1165,12 @@ class FleetStorage:
             ).fetchall()
 
             alert_rows = self._conn.execute(
-                """
-                SELECT * FROM alerts
-                WHERE dev_id = ?
-                ORDER BY id DESC
-                LIMIT 30
-                """,
+                ALERT_WITH_WHEELS_SQL + " WHERE a.dev_id = ? ORDER BY a.id DESC LIMIT 30",
                 (dev_id,),
             ).fetchall()
 
         history = []
-        for r in reversed(hist_rows):
+        for r in hist_rows:
             history.append(
                 {
                     "rec_id": r["rec_id"],
@@ -1145,20 +1207,11 @@ class FleetStorage:
         }
 
     def list_alerts(self, limit: int = 80, only_unreviewed: bool = False) -> List[Dict[str, Any]]:
+        where = " WHERE a.severity >= 2 AND a.mechanic_label = 'unreviewed'" if only_unreviewed else ""
         with self._lock:
-            if only_unreviewed:
-                rows = self._conn.execute(
-                    """
-                    SELECT * FROM alerts
-                    WHERE severity >= 2 AND mechanic_label = 'unreviewed'
-                    ORDER BY id DESC LIMIT ?
-                    """,
-                    (limit,),
-                ).fetchall()
-            else:
-                rows = self._conn.execute(
-                    "SELECT * FROM alerts ORDER BY id DESC LIMIT ?", (limit,)
-                ).fetchall()
+            rows = self._conn.execute(
+                ALERT_WITH_WHEELS_SQL + where + " ORDER BY a.id DESC LIMIT ?", (limit,)
+            ).fetchall()
         return [self._serialize_alert(r) for r in rows]
 
     def set_alert_label(
@@ -1185,5 +1238,5 @@ class FleetStorage:
             self._conn.commit()
             if cur.rowcount == 0:
                 return None
-            row = cur.execute("SELECT * FROM alerts WHERE id = ?", (alert_id,)).fetchone()
+            row = cur.execute(ALERT_WITH_WHEELS_SQL + " WHERE a.id = ?", (alert_id,)).fetchone()
             return self._serialize_alert(row) if row is not None else None

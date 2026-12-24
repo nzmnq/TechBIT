@@ -12,11 +12,13 @@ import json
 import os
 from pathlib import Path
 import socket
+import struct
+import sys
 import tempfile
 import threading
 import time
 import unittest
-from typing import Any, Dict, Tuple
+from typing import Any, Callable, Dict, Tuple
 from unittest import mock
 
 from tools.cab_ingest import server as server_module
@@ -40,7 +42,12 @@ from tools.cab_ingest.demo_feed import build_scenario_batch
 from tools.cab_ingest.server import CabIngestHttpServer, CabIngestRequestHandler, IngestApp, create_server
 from tools.cab_ingest.storage import FleetStorage
 from tools.cab_ingest.telegram_bot import format_telegram_alert, parse_callback_data
-from tools.cab_ingest.validator import ValidationError, clean_ingest_body, validate_ingest_batch
+from tools.cab_ingest.validator import (
+    ValidationError,
+    clean_ingest_body,
+    normalize_phone,
+    validate_ingest_batch,
+)
 
 COMPONENT_DIR = Path(__file__).resolve().parent
 
@@ -199,9 +206,28 @@ class TestDeviceRegistryAcrossRestarts(unittest.TestCase):
     def test_database_from_an_older_version_opens(self) -> None:
         app = self._start(self.REAL)
         with app.storage._conn as conn:
-            conn.execute("DROP TABLE deleted_devices")
+            conn.executescript(
+                """
+                DROP TABLE deleted_devices;
+                ALTER TABLE device_keys RENAME TO newer;
+                CREATE TABLE device_keys (
+                    dev_id TEXT PRIMARY KEY, key_sha256 TEXT NOT NULL, key_hint TEXT NOT NULL DEFAULT '',
+                    fleet_name TEXT NOT NULL DEFAULT 'Default Fleet', label TEXT NOT NULL DEFAULT '',
+                    enabled INTEGER NOT NULL DEFAULT 1, created_utc TEXT NOT NULL, updated_utc TEXT NOT NULL
+                );
+                INSERT INTO device_keys
+                    SELECT dev_id, key_sha256, key_hint, fleet_name, label, enabled, created_utc, updated_utc
+                    FROM newer;
+                DROP TABLE newer;
+                """
+            )
         app = self._start(self.REAL)
         self.assertIsNotNone(app.storage.verify_device_key("CAB_A1B2C3", "real-key-0123456789"))
+        self.assertEqual(app.storage.list_registered_devices()[0]["driver_phone"], "")
+        app.storage.update_device("CAB_A1B2C3", driver_phone="067 123 45 67")
+
+        app = self._start(self.REAL)  # The second start finds the column already there
+        self.assertEqual(app.storage.list_registered_devices()[0]["driver_phone"], "+380671234567")
         self.assertTrue(app.storage.delete_device("CAB_A1B2C3"))
 
     def test_key_changed_in_the_file_is_ignored_with_a_note(self) -> None:
@@ -267,6 +293,21 @@ class TestDeviceRegistryAcrossRestarts(unittest.TestCase):
         app.storage.delete_device("CAB_D4E5F6")
         self.assertEqual(app.run_demo_scenario("recover_all")["acked"], 3)
 
+    def test_demo_alarm_comes_after_the_wheel_heated_up(self) -> None:
+        app = self._start(self.DEMO, demo=True)
+        app.run_demo_scenario("seed_fleet")
+        # The second time right after "everything is fine again", when there was no time to heat up
+        for before in ("seed_fleet", "recover_all"):
+            app.run_demo_scenario(before)
+            self.assertGreater(app.run_demo_scenario("moving_with_red")["acked"], 5)
+            history = app.storage.get_vehicle_detail("CAB_A1B2C3", hours=1)["history"]
+            temps = [w["c"] for rec in history for w in rec["wheels"] if w["w"] == "P3-L"]
+            steps = [b - a for a, b in zip(temps, temps[1:])]
+            self.assertEqual(temps[-1], 114.2)
+            self.assertTrue(-3 < min(steps) and max(steps) < 25, steps)
+        alarms = app.storage.list_alerts()
+        self.assertTrue(alarms and all(a["wheel_c"] for a in alarms), alarms)  # The hidden records still serve the journal
+
     def test_archive_accepts_a_lone_surrogate(self) -> None:
         app = self._start(self.REAL)
         rec = {**_sample_record("s-1"), "wheel": "\ud800"}
@@ -275,6 +316,14 @@ class TestDeviceRegistryAcrossRestarts(unittest.TestCase):
         self.assertEqual((status, resp["ack"]), (200, ["s-1"]))
         line = (self.dir / "ingest.jsonl").read_text(encoding="utf-8")
         self.assertEqual(json.loads(line)["recs"][0]["wheel"], "\ud800")
+
+    def test_archive_shows_control_characters_as_text(self) -> None:
+        app = self._start(self.REAL)
+        rec = {**_sample_record("c-1"), "wheel": "\x7f\x85\x9b2J\u2028"}
+        app.process_ingest({"v": 1, "dev": "CAB_A1B2C3", "fw": "3.0.0", "recs": [rec]}, "real-key-0123456789")
+        line = (self.dir / "ingest.jsonl").read_text(encoding="utf-8")
+        self.assertNotRegex(line, "[\x7f-\x9f\u2028]")
+        self.assertEqual(json.loads(line)["recs"][0], rec)
 
 
 class TestAuthAndSemver(unittest.TestCase):
@@ -299,6 +348,22 @@ class TestAuthAndSemver(unittest.TestCase):
         # Cookie extraction
         hdr = f"other=1; {mgr.COOKIE_NAME}={tok}; theme=night"
         self.assertEqual(mgr.extract_cookie(hdr), tok)
+
+    def test_made_up_cookies_do_not_bring_a_session_back_after_logout(self) -> None:
+        sessions = SessionManager("test-secret")
+        token = sessions.issue_token("dispatcher")
+        sessions.revoke_token(token)
+        for n in range(4096):
+            sessions.revoke_token(f"made.up{n}")
+        self.assertIsNone(sessions.verify_token(token))
+
+    def test_foreign_cookie_with_the_same_name_does_not_hide_the_session(self) -> None:
+        sessions = SessionManager("test-secret")
+        token = sessions.issue_token("dispatcher")
+        name = SessionManager.COOKIE_NAME
+        self.assertEqual(sessions.extract_cookie(f"{name}=foreign; lang=uk; {name}={token}"), token)
+        self.assertEqual(sessions.extract_cookie(f"{name}=foreign"), "foreign")
+        self.assertEqual(sessions.extract_cookie("lang=uk"), "")
 
     def test_password_change_ends_sessions(self) -> None:
         old = SessionManager("fixed-secret", password_setting="old-password")
@@ -469,9 +534,11 @@ class TestValidatorAndTelegram(unittest.TestCase):
         for bad in (
             {**batch(), "v": 2},
             {**batch(), "dev": "no spaces allowed"},
+            {**batch(), "dev": "CAB_01\n"},
             {**batch(), "recs": []},
             {**batch(), "recs": ["text"]},
             batch(id="=1-1"),
+            batch(id="1-1\n"),
             batch(id=None),
             batch(type="party"),
         ):
@@ -529,6 +596,28 @@ class TestValidatorAndTelegram(unittest.TestCase):
                 rec = validate_ingest_batch(json.loads(clean_ingest_body(body))).records[0]
                 self.assertEqual((rec.rec_id, rec.rec_type, rec.kmh), ("1-2", "alarm", 80), (field, bad))
 
+    def test_phone_is_understood_however_it_is_written(self) -> None:
+        for raw in (
+            "067 123-45-67",
+            "(067) 123 45 67",
+            "8 067 123 45 67",
+            "380671234567",
+            "00380671234567",
+            "+38 (067) 123\u201345\u201367",
+        ):
+            self.assertEqual(normalize_phone(raw), "+380671234567", raw)
+        self.assertEqual(normalize_phone("+48 600 100 200"), "+48600100200")
+        self.assertEqual(normalize_phone("  "), "")
+        for raw in ("+38067123456", "+3806712345678", "671234567", "067 123 45 67 Іван", "+123", "+"):
+            with self.assertRaises(ValueError, msg=raw):
+                normalize_phone(raw)
+        for info in DEMO_DEVICE_KEYS.values():
+            # Operator code 00 does not exist: a click on the demo fleet must not call a stranger
+            self.assertTrue(info.get("phone", "+38000").startswith("+38000"))
+            self.assertEqual(normalize_phone(info.get("phone", "")), info.get("phone", ""))
+        # The console shows a demo phone like this, and it must be possible to save it back
+        self.assertEqual(normalize_phone("000 000 00 01"), "+380000000001")
+
     def test_demo_scenarios_all_pass_validation(self) -> None:
         for scenario in (
             "seed_fleet",
@@ -571,6 +660,10 @@ class TestValidatorAndTelegram(unittest.TestCase):
         self.assertEqual(len(markup["inline_keyboard"]), 2)
         self.assertEqual(markup["inline_keyboard"][0][0]["callback_data"], "lbl:7:brake_caliper")
 
+        alert = {"id": 8, "wheel": "T1-L", "max_temp_c": 96.0, "wheel_c": 58.0, "kmh": 62}
+        self.assertIn("Показники: 58.0°C · 62 км/год", format_telegram_alert(alert)[0])
+        self.assertNotIn("Показники", format_telegram_alert({**alert, "unbound": True})[0])
+
         self.assertEqual(parse_callback_data("lbl:7:brake_caliper"), (7, "brake_caliper"))
         self.assertEqual(parse_callback_data("lbl:42:false_alarm"), (42, "false_alarm"))
         self.assertIsNone(parse_callback_data("lbl:0:bearing"))
@@ -580,6 +673,19 @@ class TestValidatorAndTelegram(unittest.TestCase):
 
 class _HttpTestMixin:
     port: int
+
+    def _raw(self, request: bytes) -> bytes:
+        """Sends the bytes as they are and returns all that comes back until the server closes the connection."""
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5.0) as conn:
+            conn.sendall(request)
+            return b"".join(iter(lambda: conn.recv(65536), b""))
+
+    def _until(self, condition: Callable[[], bool]) -> None:
+        for _ in range(500):
+            if condition():
+                return
+            time.sleep(0.01)
+        raise AssertionError("this has never come true")
 
     def _req(
         self,
@@ -703,6 +809,35 @@ class TestIngestHttpServer(_HttpTestMixin, unittest.TestCase):
         self.assertEqual(alerts["7-3"]["trailer"], "?")
         self.assertEqual(len(self.srv.app.telegram.recent_messages()), 4)
 
+    def test_json_that_python_cannot_read_gets_an_ordinary_answer(self) -> None:
+        bodies = [b"[" * 60000, b'{"a":' * 10000]
+        if hasattr(sys, "set_int_max_str_digits"):  # An older Python reads an integer of any length
+            bodies.append(b'{"username":' + b"9" * 5000 + b"}")
+        for path in ("/api/ingest", "/api/auth/login"):
+            for body in bodies:
+                status, _, raw = self._req("POST", path, body, {"X-Device-Key": "key-alpha"})
+                self.assertEqual((status, json.loads(raw).get("error")), (400, "invalid_json"), (path, body[:15]))
+
+    def test_too_deeply_nested_batch_leaves_nothing_behind(self) -> None:
+        rec = {**_sample_record("9-1"), "extra": "@"}
+        batch = json.dumps({"v": 1, "dev": "CAB_A1B2C3", "fw": "3.0.0", "recs": [rec]})
+
+        def send(depth: int) -> Tuple[int, Dict[str, Any]]:
+            body = batch.replace('"@"', "[" * depth + "]" * depth).encode()
+            status, _, raw = self._req("POST", "/api/ingest", body, {"X-Device-Key": "key-alpha"})
+            return status, json.loads(raw)
+
+        # Python 3.9 and 3.11 can read this batch with 980 levels, but cannot write it to the archive
+        for depth in (40, 980, 9980, 30000):
+            status, resp = send(depth)
+            self.assertEqual((status, resp.get("error")), (400, "invalid_json"), depth)
+        self.assertEqual(self.srv.app.storage.get_fleet_overview()["counts"]["total"], 0)
+        self.assertFalse(self.cfg.jsonl_path.exists())
+
+        # A newer cab may nest a little more than today
+        self.assertEqual(send(20), (200, {"ack": ["9-1"], "cfg": 1, "fw": None}))
+        self.assertEqual(len(self.cfg.jsonl_path.read_text(encoding="utf-8").splitlines()), 1)
+
     def test_unread_body_is_not_taken_for_the_next_request(self) -> None:
         def answers(raw: bytes) -> int:
             """Sends everything at once and counts the answers until the server closes the connection."""
@@ -740,6 +875,65 @@ class TestIngestHttpServer(_HttpTestMixin, unittest.TestCase):
         ):
             self.assertEqual(answers(head + b"\r\n" + hidden), 2, head)
         self.assertEqual(answers(b"POST /api/auth/logout HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}" + hidden), 2)
+
+    def test_request_cannot_put_control_characters_into_the_log(self) -> None:
+        def logged(request_line: bytes) -> str:
+            """Sends one request and returns what the server logged before it closed the connection."""
+            err = io.StringIO()
+            with mock.patch.object(server_module.sys, "stderr", err):
+                with socket.create_connection(("127.0.0.1", self.port), timeout=5.0) as conn:
+                    conn.sendall(request_line + b"\r\n\r\n")
+                    while conn.recv(4096):
+                        pass
+            return err.getvalue()
+
+        entry = '[cab_ingest] 127.0.0.1 - "{}" {} -\n'
+        self.assertEqual(logged(b"GET /missing HTTP/1.1"), entry.format("GET /missing HTTP/1.1", 404))
+
+        # Every byte that fits into a request line, then an escape that the client typed as plain text
+        sent = b"GET /" + bytes(b for b in range(256) if b != 0x0A) + rb"\x1b HTTP/1.1"
+        text = logged(sent)
+        self.assertNotRegex(text, r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
+        # Undoing the escapes gives back what was sent, so the typed one cannot be confused with a real one
+        undone = text.encode("latin-1").decode("unicode_escape")
+        self.assertIn(entry.format(sent.decode("latin-1"), 400), undone)
+
+    def test_client_that_disappears_is_not_logged_as_an_error(self) -> None:
+        with mock.patch.object(server_module.sys, "stderr", io.StringIO()) as err:
+            with socket.create_connection(("127.0.0.1", self.port), timeout=5.0) as conn:
+                conn.sendall(b"POST /api/ingest HTTP/1.1\r\nX-Device-Key: any\r\nContent-Length: 5000\r\n\r\n{")
+                self._until(lambda: bool(self.srv.waiting))
+                conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))  # Closing resets it
+            self._until(lambda: self.srv._worker_sem._value == server_module.MAX_WORKERS)
+        self.assertEqual(err.getvalue(), "")
+
+    def test_firmware_reaches_a_cab_with_a_weak_signal(self) -> None:
+        image = os.urandom(4 * 1024 * 1024)
+        head = {"Content-Type": "application/octet-stream", "X-FW-Version": "3.3.0"}
+        self.assertEqual(self._req("POST", "/api/ota/releases", image, head)[0], 201)
+        got = bytearray()
+        with mock.patch.object(CabIngestRequestHandler, "socket_timeout_sec", 0.3), socket.socket() as conn:
+            conn.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
+            conn.settimeout(5.0)
+            conn.connect(("127.0.0.1", self.port))
+            conn.sendall(b"GET /api/ota/download/3.3.0 HTTP/1.1\r\nConnection: close\r\n\r\n")
+            while chunk := conn.recv(65536):  # Without a pause longer than the limit, but the image takes several limits
+                got += chunk
+                time.sleep(0.02)
+        self.assertTrue(got.endswith(image), f"{len(got)} bytes")
+
+    def test_headers_may_hold_ukrainian_text(self) -> None:
+        text = "Гальма Р"  # The last byte of this "Р" is a space in latin-1
+        self.srv.app.config.admin_token = text
+        status, _, _ = self._req("POST", "/api/admin/fault-mode", {"mode": "normal"}, {"X-Admin-Token": text.encode()})
+        self.assertEqual(status, 200)
+        self.srv.app.config.admin_token = "cl\u00e9-2026"  # Some clients send such letters as latin-1
+        for sent in ("cl\u00e9-2026".encode("latin-1"), "cl\u00e9-2026".encode("utf-8")):
+            status, _, _ = self._req("POST", "/api/admin/fault-mode", {"mode": "normal"}, {"X-Admin-Token": sent})
+            self.assertEqual(status, 200, sent)
+        head = {"Content-Type": "application/octet-stream", "X-FW-Version": "3.3.1", "X-FW-Notes": text.encode()}
+        status, _, raw = self._req("POST", "/api/ota/releases", b"\xe9" * 64, head)
+        self.assertEqual((status, json.loads(raw)["release"]["notes"]), (201, text))
 
     def test_slow_request_is_dropped_at_the_deadline(self) -> None:
         with mock.patch.object(CabIngestRequestHandler, "request_deadline_sec", 0.6):
@@ -814,6 +1008,8 @@ class TestIngestHttpServer(_HttpTestMixin, unittest.TestCase):
         self.assertEqual(len(alerts), 1)
         self.assertTrue(alerts[0]["unbound"])
         self.assertEqual(alerts[0]["trailer"], "TL_999")
+        # The cab puts the temperatures of its own wheels into such a record (CabState::pushRecord)
+        self.assertEqual((alerts[0]["wheel_c"], alerts[0]["pair_c"]), (None, None))
 
     def test_hitch_history_and_priority_sorting(self) -> None:
         r1 = _sample_record("1-1", rec_type="state", tractor="TR_001", trailer="TL_042")
@@ -891,6 +1087,28 @@ class TestIngestHttpServer(_HttpTestMixin, unittest.TestCase):
         s_bad_h, _, _ = self._req("GET", "/api/vehicles/CAB_A1B2C3?hours=abc")
         self.assertEqual(s_bad_h, 400)
 
+    def test_csv_text_cannot_start_a_formula_wherever_it_is_split(self) -> None:
+        notes = {
+            "ремонт; все добре, -5": "ремонт; все добре, -5",
+            "x;=1+1": "x;'=1+1",
+            'a, "b";"=1+1"': 'a, "b";"\'=1+1"',
+            "x\t=1\r+1\n -1\n\n@A1": "x\t'=1\r'+1\n '-1\n\n'@A1",
+            "\x00=1+1": "'=1+1",
+        }
+        self._req("PATCH", "/api/devices/CAB_A1B2C3", {"fleet_name": "Київ;=1+1"})
+        recs = [_sample_record(f"1-{i}", rec_type="alarm", wheel="P3-L", sev=2) for i in range(len(notes))]
+        self._req("POST", "/api/ingest", {"v": 1, "dev": "CAB_A1B2C3", "fw": "3.0.0", "recs": recs}, {"X-Device-Key": "key-alpha"})
+        for alert, note in zip(json.loads(self._req("GET", "/api/alerts")[2])["alerts"], notes):
+            self._req("POST", f"/api/alerts/{alert['id']}/label", {"label": "bearing", "note": note, "actor": note})
+        text = self._req("GET", "/api/export/ml?format=csv")[2].decode("utf-8-sig")
+
+        # Like a spreadsheet with Ukrainian settings: splits at ";", ends a row at a lone CR too, skips NUL
+        cells = csv.reader(io.StringIO(text.replace("\x00", ""), None), delimiter=";")
+        self.assertEqual([c for row in cells for c in row if c.strip()[:1] in ("=", "+", "-", "@")], [])
+        rows = list(csv.DictReader(io.StringIO(text)))
+        self.assertEqual([(r["mechanic_note"], r["labeled_by"]) for r in rows], [(n, n) for n in notes.values()])
+        self.assertEqual({r["fleet_name"] for r in rows}, {"Київ;'=1+1"})
+
     def test_device_registry_crud_key_rotation_and_disable(self) -> None:
         # Register new cab board
         s, _, raw = self._req(
@@ -931,6 +1149,177 @@ class TestIngestHttpServer(_HttpTestMixin, unittest.TestCase):
         s_del, _, _ = self._req("DELETE", "/api/devices/CAB_NEW01")
         self.assertEqual(s_del, 200)
         self.assertEqual(self._req("DELETE", "/api/devices/CAB_NEW01")[0], 404)
+
+    def test_long_history_covers_the_whole_period_and_keeps_the_peak(self) -> None:
+        # Half a minute away from every whole minute, so that no record leaves the last hour while the test runs
+        now = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(seconds=30)
+        ts = lambda minutes_ago: (now - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        recs = []
+        for n in range(600):  # ten hours, one record a minute
+            rec = _sample_record(f"h-{n}", ts_utc=ts(600 - n))
+            rec["wheels"] = [{**w, "c": 118.0 if n == 77 else 40.0} for w in rec["wheels"]]
+            recs.append(rec)
+        for i in range(0, 600, 30):
+            body = {"v": 1, "dev": "CAB_A1B2C3", "fw": "3.0.0", "recs": recs[i : i + 30]}
+            self.assertEqual(self._req("POST", "/api/ingest", body, {"X-Device-Key": "key-alpha"})[0], 200)
+
+        hist = json.loads(self._req("GET", "/api/vehicles/CAB_A1B2C3?hours=24&limit=60")[2])["history"]
+        times = [h["ts_utc"] for h in hist]
+        self.assertLessEqual(len(hist), 60)
+        self.assertGreater(len(hist), 50)
+        self.assertEqual(times, sorted(times))
+        self.assertLess(times[0], ts(580))
+        self.assertEqual(hist[-1]["rec_id"], "h-599")
+        self.assertIn(118.0, [h["max_temp_c"] for h in hist])
+        self.assertEqual(len(json.loads(self._req("GET", "/api/vehicles/CAB_A1B2C3?hours=1&limit=60")[2])["history"]), 60)
+
+    def test_silent_sensors_do_not_keep_their_old_temperatures(self) -> None:
+        def send(rec: Dict[str, Any]) -> Dict[str, Any]:
+            body = {"v": 1, "dev": "CAB_A1B2C3", "fw": "3.0.0", "recs": [rec]}
+            self.assertEqual(self._req("POST", "/api/ingest", body, {"X-Device-Key": "key-alpha"})[0], 200)
+            return json.loads(self._req("GET", "/api/fleet")[2])["vehicles"][0]
+
+        v = send(_sample_record("q-1", ts_utc="2026-12-20T12:00:00Z"))
+        self.assertEqual((len(v["wheels"]), v["max_temp_c"]), (4, 44.5))
+
+        # The cab restarted: it has not heard the sensors yet, so the last known picture stays
+        v = send({**_sample_record("q-2", rec_type="boot", ts_utc="2026-12-20T12:01:00Z"), "wheels": []})
+        self.assertEqual((len(v["wheels"]), v["max_temp_c"]), (4, 44.5))
+
+        # The trailer module went silent: only the tractor's wheels are left
+        rec = _sample_record("q-3", ts_utc="2026-12-20T12:02:00Z")
+        v = send({**rec, "wheels": rec["wheels"][:2]})
+        self.assertEqual([w["w"] for w in v["wheels"]], ["T1-L", "T1-R"])
+
+        # Both modules are silent: no number may look current
+        v = send({**_sample_record("q-4", ts_utc="2026-12-20T12:03:00Z"), "wheels": []})
+        self.assertEqual((v["wheels"], v["max_temp_c"], v["max_delta_c"], v["hottest_wheel"]), ([], None, 0.0, ""))
+
+    def test_red_alarm_stays_when_its_module_goes_silent(self) -> None:
+        def send(rec: Dict[str, Any]) -> Dict[str, Any]:
+            body = {"v": 1, "dev": "CAB_A1B2C3", "fw": "3.1.0", "recs": [rec]}
+            self.assertEqual(self._req("POST", "/api/ingest", body, {"X-Device-Key": "key-alpha"})[0], 200)
+            return json.loads(self._req("GET", "/api/fleet")[2])["vehicles"][0]
+
+        def rec(rec_id: str, ts: str, **kwargs: Any) -> Dict[str, Any]:
+            hot = _sample_record(rec_id, ts_utc=ts, wheel="P3-L", reason="TEMP_CRITICAL_BRAKE", sev=3, hot_temp=118.0, **kwargs)
+            return {**hot, "alarmId": 7}
+
+        v = send(rec("r-2", "2026-12-20T12:00:00Z", rec_type="alarm"))
+        self.assertEqual((v["severity"], v["hottest_wheel"]), (3, "P3-L"))
+
+        # The driver's screen keeps the alarm (alarmId stays), although the module of the trailer sends nothing any more
+        quiet = rec("r-3", "2026-12-20T12:01:00Z", rec_type="state")
+        v = send({**quiet, "wheels": quiet["wheels"][:2]})
+        self.assertEqual((v["severity"], v["hottest_wheel"]), (3, "P3-L"))
+
+        # The driver has confirmed it: the alarm is over
+        calm = _sample_record("r-4", ts_utc="2026-12-20T12:02:00Z")
+        self.assertEqual(send({**calm, "alarmId": 0, "wheels": calm["wheels"][:2]})["severity"], 0)
+
+    def test_restart_of_the_cab_keeps_the_last_known_state(self) -> None:
+        # The firmware has no "boot" record: after a restart it counts from 1 and has not heard any wheel yet
+        hot = _sample_record("a1-9", rec_type="alarm", ts_utc="2026-12-20T12:00:00Z", wheel="P3-L", reason="TEMP_CRITICAL_BRAKE", sev=3, hot_temp=118.0)
+        first = {**_sample_record("b2-1", ts_utc="2026-12-20T12:01:00Z"), "wheels": []}
+        for rec in (hot, first):
+            body = {"v": 1, "dev": "CAB_A1B2C3", "fw": "3.1.0", "recs": [rec]}
+            self.assertEqual(self._req("POST", "/api/ingest", body, {"X-Device-Key": "key-alpha"})[0], 200)
+        v = json.loads(self._req("GET", "/api/fleet")[2])["vehicles"][0]
+        self.assertEqual((v["severity"], len(v["wheels"]), v["max_temp_c"]), (3, 4, 118.0))
+
+    def test_deleted_truck_leaves_the_fleet_but_not_the_journal(self) -> None:
+        hot = _sample_record("d-1", rec_type="alarm", wheel="P3-L", reason="TEMP_CRITICAL_BRAKE", sev=3, hot_temp=118.0)
+        body = {"v": 1, "dev": "CAB_A1B2C3", "fw": "3.1.0", "recs": [hot]}
+        self.assertEqual(self._req("POST", "/api/ingest", body, {"X-Device-Key": "key-alpha"})[0], 200)
+        self.assertEqual(len(json.loads(self._req("GET", "/api/fleet")[2])["vehicles"]), 1)
+        self.assertEqual(self._req("DELETE", "/api/devices/CAB_A1B2C3")[0], 200)
+        self.assertEqual(json.loads(self._req("GET", "/api/fleet")[2])["vehicles"], [])
+        self.assertEqual(len(json.loads(self._req("GET", "/api/alerts")[2])["alerts"]), 1)
+
+    def test_foreign_page_cannot_change_anything_without_login(self) -> None:
+        for site, status in (("cross-site", 403), ("same-site", 403), ("same-origin", 200), ("", 200)):
+            headers = {"Sec-Fetch-Site": site} if site else {}
+            self.assertEqual(self._req("PATCH", "/api/devices/CAB_A1B2C3", {"label": "A"}, headers)[0], status, site)
+
+    def test_unknown_speed_does_not_leave_the_old_one(self) -> None:
+        for rec_id, kmh, shown in (("k-1", 54, 54), ("k-2", -1, None)):
+            body = {"v": 1, "dev": "CAB_A1B2C3", "fw": "3.1.0", "recs": [_sample_record(rec_id, kmh=kmh)]}
+            self.assertEqual(self._req("POST", "/api/ingest", body, {"X-Device-Key": "key-alpha"})[0], 200)
+            self.assertEqual(json.loads(self._req("GET", "/api/fleet")[2])["vehicles"][0]["kmh"], shown)
+
+    def test_broken_sensor_is_named_and_has_no_temperature(self) -> None:
+        # The cab raises no alarm for it: the record names no wheel, only marks one as open (QueueCodec.cpp)
+        rec = {**_sample_record("o-1"), "wheel": "OK"}
+        rec["wheels"][3].update(c=0.0, sev=2, open=True)
+        body = {"v": 1, "dev": "CAB_A1B2C3", "fw": "3.1.0", "recs": [rec]}
+        self.assertEqual(self._req("POST", "/api/ingest", body, {"X-Device-Key": "key-alpha"})[0], 200)
+
+        v = json.loads(self._req("GET", "/api/fleet")[2])["vehicles"][0]
+        self.assertEqual((v["status_code"], v["hottest_wheel"], v["reason"]), ("yellow", "P3-R", "SENSOR_WEAK_SIGNAL"))
+        self.assertEqual((v["max_temp_c"], v["max_delta_c"]), (44.5, 0.5))  # 0.0 of the broken one does not count
+        self.assertEqual([(w["c"], w["open"]) for w in v["wheels"] if w["w"] == "P3-R"], [(None, True)])
+        [alert] = json.loads(self._req("GET", "/api/alerts")[2])["alerts"]
+        self.assertEqual((alert["wheel"], alert["reason"], alert["wheel_c"], alert["pair_c"]), ("P3-R", "SENSOR_WEAK_SIGNAL", None, 44.5))
+
+    def test_alarm_shows_the_temperatures_of_its_own_axle(self) -> None:
+        # The bearing of a cool wheel knocks while another wheel of the truck is warmer
+        rec = _sample_record("x-1", rec_type="alarm", wheel="T1-L", reason="ML_BEARING_IMPULSE", hot_temp=58.0)
+        rec["wheels"][0]["sev"] = 2
+        body = {"v": 1, "dev": "CAB_A1B2C3", "fw": "3.1.0", "recs": [rec]}
+        self.assertEqual(self._req("POST", "/api/ingest", body, {"X-Device-Key": "key-alpha"})[0], 200)
+        for path in ("/api/alerts", "/api/alerts?unreviewed=1", "/api/vehicles/CAB_A1B2C3"):
+            [alert] = json.loads(self._req("GET", path)[2])["alerts"]
+            self.assertEqual((alert["max_temp_c"], alert["wheel_c"], alert["pair_c"]), (58.0, 41.0, 41.5), path)
+
+    def test_driver_phone_is_shown_with_the_truck_and_nowhere_else(self) -> None:
+        phone = "+380671234567"
+        s, _, raw = self._req("PATCH", "/api/devices/CAB_A1B2C3", {"driver_phone": "067 123-45-67"})
+        self.assertEqual((s, json.loads(raw)["device"]["driver_phone"]), (200, phone))
+        self.assertEqual(json.loads(raw)["device"]["label"], "DAF XF")  # Other fields stay
+
+        rec = _sample_record("p-1", rec_type="alarm", wheel="P3-L", reason="TEMP_CRITICAL_BRAKE", sev=3)
+        self._req(
+            "POST",
+            "/api/ingest",
+            {"v": 1, "dev": "CAB_A1B2C3", "fw": "3.0.0", "recs": [rec]},
+            {"X-Device-Key": "key-alpha"},
+        )
+        _, _, fleet_raw = self._req("GET", "/api/fleet")
+        self.assertEqual(json.loads(fleet_raw)["vehicles"][0]["driver_phone"], phone)
+        _, _, vehicle_raw = self._req("GET", "/api/vehicles/CAB_A1B2C3")
+        self.assertEqual(json.loads(vehicle_raw)["vehicle"]["driver_phone"], phone)
+
+        fleet = json.loads(fleet_raw)
+        self.assertEqual(len(fleet["telegram_recent"]), 1)
+        for where, text in {
+            "telegram": json.dumps(fleet["telegram_recent"]),
+            "alerts": self._req("GET", "/api/alerts")[2].decode("utf-8"),
+            "csv": self._req("GET", "/api/export/ml?format=csv&labeled_only=0")[2].decode("utf-8"),
+            "jsonl": self._req("GET", "/api/export/ml?format=jsonl&labeled_only=0")[2].decode("utf-8"),
+            "archive": (self.data_dir / "ingest.jsonl").read_text(encoding="utf-8"),
+            "health": self._req("GET", "/api/health")[2].decode("utf-8"),
+        }.items():
+            self.assertNotIn(phone[4:], text, where)
+
+        s, _, raw = self._req("PATCH", "/api/devices/CAB_A1B2C3", {"driver_phone": "067 123"})
+        self.assertEqual((s, json.loads(raw)["error"]), (400, "invalid_phone"))
+        s, _, raw = self._req("PATCH", "/api/devices/CAB_A1B2C3", {"label": "DAF XF 105"})
+        self.assertEqual(json.loads(raw)["device"]["driver_phone"], phone)
+        s, _, raw = self._req("PATCH", "/api/devices/CAB_A1B2C3", {"driver_phone": None})
+        self.assertEqual((s, json.loads(raw)["device"]["driver_phone"]), (200, ""))
+
+        s, _, raw = self._req("POST", "/api/devices", {"dev_id": "CAB_NEW02", "driver_phone": "+48 600 100 200"})
+        self.assertEqual((s, json.loads(raw)["device"]["driver_phone"]), (201, "+48600100200"))
+        s, _, raw = self._req("POST", "/api/devices", {"dev_id": "CAB_NEW03", "driver_phone": "12"})
+        self.assertEqual((s, json.loads(raw)["error"]), (400, "invalid_phone"))
+        _, _, raw = self._req("GET", "/api/devices")
+        self.assertNotIn("CAB_NEW03", raw.decode("utf-8"))
+
+        # A truck deleted from the registry takes the phone with it, its history stays
+        self._req("PATCH", "/api/devices/CAB_A1B2C3", {"driver_phone": phone})
+        self._req("DELETE", "/api/devices/CAB_A1B2C3")
+        _, _, vehicle_raw = self._req("GET", "/api/vehicles/CAB_A1B2C3")
+        self.assertEqual(json.loads(vehicle_raw)["vehicle"]["driver_phone"], "")
 
     def test_backfill_does_not_overwrite_live_red_and_keepalive_stays_clean(self) -> None:
         live_red = _sample_record(
@@ -1083,7 +1472,7 @@ class TestWorkerPool(_HttpTestMixin, unittest.TestCase):
         self.addCleanup(self.app.close)
 
     def _serve(self, **kwargs: Any) -> None:
-        srv = CabIngestHttpServer(("127.0.0.1", 0), self.app, **kwargs)
+        self.srv = srv = CabIngestHttpServer(("127.0.0.1", 0), self.app, **kwargs)
         self.port = srv.server_address[1]
         thread = threading.Thread(target=srv.serve_forever, daemon=True)
         thread.start()
@@ -1101,6 +1490,10 @@ class TestWorkerPool(_HttpTestMixin, unittest.TestCase):
         conn.sendall(request)
         return conn
 
+    def _upload(self, rec_id: str) -> bytes:
+        body = _cab_body(rec_id)
+        return b"POST /api/ingest HTTP/1.1\r\nX-Device-Key: key-alpha\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body)
+
     def _wait_for_status(self, path: str, status: int) -> None:
         for _ in range(50):
             if self._req("GET", path)[0] == status:
@@ -1111,13 +1504,89 @@ class TestWorkerPool(_HttpTestMixin, unittest.TestCase):
     def test_busy_console_leaves_workers_for_cab_uploads(self) -> None:
         self._serve(max_workers=4, ingest_reserved=2)
         slow = [self._open(b"POST /api/auth/login HTTP/1.1\r\nContent-Length: 50\r\n\r\n{") for _ in range(2)]
-        self._wait_for_status("/api/health", 503)
+        self._until(lambda: self.srv.console_sem._value == 0)  # A request before that could take the place of a slow one
+        self.assertEqual(self._req("GET", "/api/health")[0], 503)
         status, _, _ = self._req("POST", "/api/ingest", _cab_body("1-1"), {"X-Device-Key": "key-alpha"})
         self.assertEqual(status, 200)
         for conn in slow:
             conn.sendall(b"x" * 49)
             self.assertTrue(conn.recv(4096).startswith(b"HTTP/1.1 400"))
         self._wait_for_status("/api/health", 200)
+
+    def test_hanging_connections_give_way_to_a_cab_upload(self) -> None:
+        self._serve(max_workers=4, ingest_reserved=2)
+        ota = self._open(
+            b"POST /api/ota/releases HTTP/1.1\r\nContent-Type: application/octet-stream\r\nX-FW-Version: 3.2.0\r\n"
+            b"Expect: 100-continue\r\nContent-Length: 64\r\n\r\n"
+        )
+        self.assertIn(b"100 Continue", ota.recv(4096))  # It has reached the body
+        for i, sent in enumerate((
+            b"",
+            b"GET / HTTP/1.1\r\nX-Slow: ",
+            b"POST /api/ingest HTTP/1.1\r\nX-Device-Key: any\r\nContent-Length: 5000\r\n\r\n{",
+            b"HEAD /api/health HTTP/1.1\r\n\r\n",  # Answered, then idle
+            b"POST /api/auth/login HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n",  # Refused, but the body never comes
+        )):
+            for _ in range(6):  # More than there are workers
+                conn = self._open(sent)
+                if sent.startswith(b"HEAD"):
+                    self.assertTrue(conn.recv(4096).startswith(b"HTTP/1.1 200"))
+            status, _, _ = self._req("POST", "/api/ingest", _cab_body(f"2-{i}"), {"X-Device-Key": "key-alpha"})
+            self.assertEqual(status, 200, sent)
+        ota.sendall(b"\xe9" * 64)
+        self.assertTrue(ota.recv(4096).startswith(b"HTTP/1.1 201"))
+
+    def test_slow_upload_outlives_silent_connections(self) -> None:
+        self._serve(max_workers=4, ingest_reserved=2)
+        upload = self._upload("3-1")
+        cab = self._open(b"")
+        for start in range(0, len(upload), len(upload) // 12 + 1):
+            cab.sendall(upload[start : start + len(upload) // 12 + 1])
+            self._open(b"")  # Needs a worker, and all the others are silent for longer than the cab
+            time.sleep(0.02)
+        self.assertTrue(cab.recv(4096).startswith(b"HTTP/1.1 200"))
+
+    def test_upload_waits_until_a_busy_worker_becomes_idle(self) -> None:
+        self._serve(max_workers=2, ingest_reserved=1)
+        with self.app.storage._lock:
+            for n in range(2):  # Both workers have a complete upload and wait for the database
+                self._open(self._upload(f"4-{n}"))
+            self._until(lambda: self.srv._worker_sem._value == 0 and not self.srv.waiting)
+            late = self._open(self._upload("4-9"))
+            time.sleep(0.3)
+        self.assertTrue(late.recv(4096).startswith(b"HTTP/1.1 200"))  # The first two stay connected and idle
+
+    def test_replaced_connection_does_not_run_half_a_request(self) -> None:
+        self._serve(max_workers=4, ingest_reserved=2)
+        conn = self._open(b"")
+        self._until(lambda: bool(self.srv.waiting))
+        with self.srv.waiting_lock:  # The data and the interruption come at the same moment
+            conn.sendall(b"HEAD /api/health HTTP/1.1\r\n\r\nDELETE /api/devices/CAB_A1B2C3 HTTP/1.1\r\nCookie: ")
+            time.sleep(0.1)
+            next(iter(self.srv.waiting)).interrupt()
+        answers = b"".join(iter(lambda: conn.recv(4096), b""))
+        self.assertEqual(answers.count(b"HTTP/1.1 "), 1)
+        self.assertEqual([d["dev_id"] for d in self.app.storage.list_registered_devices()], ["CAB_A1B2C3"])
+
+    def test_pages_opened_at_the_same_moment_are_all_served(self) -> None:
+        # One page asks for about a dozen files. A short queue made the system reset a part of the connections
+        self._serve()
+        answers: list[Any] = []
+        together = threading.Barrier(40)
+
+        def visit() -> None:
+            together.wait()
+            try:
+                answers.append(self._req("GET", "/words.js")[0])
+            except OSError as exc:
+                answers.append(exc)
+
+        visitors = [threading.Thread(target=visit) for _ in range(40)]
+        for visitor in visitors:
+            visitor.start()
+        for visitor in visitors:
+            visitor.join()
+        self.assertEqual(answers, [200] * 40)
 
     def test_live_streams_cannot_take_all_workers(self) -> None:
         self._serve()
@@ -1261,6 +1730,58 @@ class TestAuthenticatedServer(_HttpTestMixin, unittest.TestCase):
             )[0],
             200,
         )
+
+    def test_unreadable_request_gets_an_ordinary_answer(self) -> None:
+        def login(body: bytes) -> bytes:
+            return b"POST /api/auth/login HTTP/1.1\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body)
+
+        for request, status in (
+            (login(rb'{"username":"\ud800","password":"x"}'), 400),
+            (login(rb'{"username":"dispatcher","password":"\ud800"}'), 400),
+            (b"POST /api/auth/logout HTTP/1.1\r\nHost: a\r\nOrigin: http://[\r\n\r\n", 403),
+            (b"POST /api/auth/logout HTTP/1.1\r\nHost: a\r\nReferer: http://[\r\n\r\n", 403),
+            (b"GET http://[ HTTP/1.1\r\n\r\n", 400),
+            (b"GET /\0 HTTP/1.1\r\n\r\n", 400),
+            (b"GET /" + b"a" * 300 + b" HTTP/1.1\r\n\r\n", 404),
+        ):
+            with self.subTest(request[:70]):
+                self.assertEqual(self._raw(request)[:13], b"HTTP/1.1 %d " % status)
+
+    def test_answer_arrives_although_the_body_was_not_needed(self) -> None:
+        body = b"x" * (4 * 1024 * 1024)
+        self.assertEqual(self._req("POST", "/api/auth/login", body)[0], 413)
+        self.assertEqual(self._req("POST", "/api/ota/releases", body)[0], 401)
+
+    def test_log_names_the_visitor_and_not_the_proxy(self) -> None:
+        with mock.patch.object(server_module.sys, "stderr", io.StringIO()) as err:
+            self._raw(
+                b"HEAD /api/health HTTP/1.1\r\nX-Forwarded-For: 203.0.113.7\r\n\r\n"
+                b"GET /this cannot be read HTTP/1.1\r\n\r\n"  # So nobody knows whose it is
+            )
+        first, second = err.getvalue().splitlines()[:2]
+        self.assertTrue(first.startswith("[cab_ingest] 203.0.113.7 - "), first)
+        self.assertTrue(second.startswith("[cab_ingest] 127.0.0.1 - "), second)
+
+    def test_damaged_cookie_means_not_logged_in(self) -> None:
+        token = self.srv.app.sessions.issue_token("dispatcher")
+        login = {"username": "dispatcher", "password": "pilot-pass-2026"}
+        for damaged in (f"é{token}", f"{token}é"):
+            cookie = {"Cookie": f"techbit_session={damaged}"}
+            _, _, raw = self._req("GET", "/api/auth/me", headers=cookie)
+            self.assertFalse(json.loads(raw)["authenticated"])  # Without this answer the page shows no login form
+            for method, path, body, status in (
+                ("GET", "/api/health", None, 200),
+                ("GET", "/api/fleet", None, 401),
+                ("GET", "/api/stream", None, 401),
+                ("POST", "/api/devices", {"dev_id": "CAB_NEW"}, 401),
+                ("POST", "/api/auth/logout", {}, 200),
+                ("POST", "/api/auth/login", login, 200),
+            ):
+                self.assertEqual(self._req(method, path, body, cookie)[0], status, path)
+
+        # The same session in an undamaged cookie is good, whatever the other cookies hold
+        cookie = {"Cookie": f"theme=é; techbit_session={token}"}
+        self.assertEqual(self._req("GET", "/api/fleet", headers=cookie)[0], 200)
 
 
 if __name__ == "__main__":

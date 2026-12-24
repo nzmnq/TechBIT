@@ -1,0 +1,737 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-24T03:49:08+01:00",
+  "title": "Design System: WheelGuard dispatcher cabinet",
+  "extensions": {
+    "colorMeta": {
+      "ground": {
+        "role": "neutral",
+        "displayName": "Slate Ground",
+        "canonical": "#1d262d",
+        "tonalRamp": [
+          "oklch(15% 0.009 242)",
+          "oklch(27% 0.014 242)",
+          "oklch(38% 0.017 242)",
+          "oklch(50% 0.018 242)",
+          "oklch(61% 0.018 242)",
+          "oklch(73% 0.016 242)",
+          "oklch(84% 0.010 242)",
+          "oklch(95% 0.005 242)"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Raised Slate",
+        "canonical": "#26313a",
+        "tonalRamp": [
+          "oklch(15% 0.011 243)",
+          "oklch(27% 0.017 243)",
+          "oklch(38% 0.021 243)",
+          "oklch(50% 0.022 243)",
+          "oklch(61% 0.022 243)",
+          "oklch(73% 0.019 243)",
+          "oklch(84% 0.012 243)",
+          "oklch(95% 0.006 243)"
+        ]
+      },
+      "tile": {
+        "role": "neutral",
+        "displayName": "Tile",
+        "canonical": "#33414c",
+        "tonalRamp": [
+          "oklch(15% 0.013 242)",
+          "oklch(27% 0.020 242)",
+          "oklch(38% 0.025 242)",
+          "oklch(50% 0.026 242)",
+          "oklch(61% 0.026 242)",
+          "oklch(73% 0.022 242)",
+          "oklch(84% 0.014 242)",
+          "oklch(95% 0.007 242)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#37454f",
+        "tonalRamp": [
+          "oklch(15% 0.012 239)",
+          "oklch(27% 0.019 239)",
+          "oklch(38% 0.024 239)",
+          "oklch(50% 0.025 239)",
+          "oklch(61% 0.025 239)",
+          "oklch(73% 0.021 239)",
+          "oklch(84% 0.014 239)",
+          "oklch(95% 0.006 239)"
+        ]
+      },
+      "edge": {
+        "role": "neutral",
+        "displayName": "Edge",
+        "canonical": "#71848f",
+        "tonalRamp": [
+          "oklch(15% 0.014 233)",
+          "oklch(27% 0.021 233)",
+          "oklch(38% 0.026 233)",
+          "oklch(50% 0.028 233)",
+          "oklch(61% 0.028 233)",
+          "oklch(73% 0.024 233)",
+          "oklch(84% 0.015 233)",
+          "oklch(95% 0.007 233)"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Text",
+        "canonical": "#e3eaee",
+        "tonalRamp": [
+          "oklch(15% 0.005 232)",
+          "oklch(27% 0.007 232)",
+          "oklch(38% 0.009 232)",
+          "oklch(50% 0.009 232)",
+          "oklch(61% 0.009 232)",
+          "oklch(73% 0.008 232)",
+          "oklch(84% 0.005 232)",
+          "oklch(95% 0.002 232)"
+        ]
+      },
+      "soft": {
+        "role": "neutral",
+        "displayName": "Soft Text",
+        "canonical": "#a9b8c1",
+        "tonalRamp": [
+          "oklch(15% 0.011 234)",
+          "oklch(27% 0.016 234)",
+          "oklch(38% 0.020 234)",
+          "oklch(50% 0.021 234)",
+          "oklch(61% 0.021 234)",
+          "oklch(73% 0.018 234)",
+          "oklch(84% 0.012 234)",
+          "oklch(95% 0.005 234)"
+        ]
+      },
+      "stop": {
+        "role": "primary",
+        "displayName": "Hot Wheel Red",
+        "canonical": "#c9463a",
+        "tonalRamp": [
+          "oklch(15% 0.084 29)",
+          "oklch(27% 0.127 29)",
+          "oklch(38% 0.160 29)",
+          "oklch(50% 0.169 29)",
+          "oklch(61% 0.169 29)",
+          "oklch(73% 0.143 29)",
+          "oklch(84% 0.093 29)",
+          "oklch(95% 0.042 29)"
+        ]
+      },
+      "stop-text": {
+        "role": "primary",
+        "displayName": "Hot Number",
+        "canonical": "#f19a8e",
+        "tonalRamp": [
+          "oklch(15% 0.053 28)",
+          "oklch(27% 0.080 28)",
+          "oklch(38% 0.101 28)",
+          "oklch(50% 0.107 28)",
+          "oklch(61% 0.107 28)",
+          "oklch(73% 0.091 28)",
+          "oklch(84% 0.059 28)",
+          "oklch(95% 0.027 28)"
+        ]
+      },
+      "warn": {
+        "role": "secondary",
+        "displayName": "Check Amber",
+        "canonical": "#d9a03a",
+        "tonalRamp": [
+          "oklch(15% 0.066 78)",
+          "oklch(27% 0.100 78)",
+          "oklch(38% 0.126 78)",
+          "oklch(50% 0.133 78)",
+          "oklch(61% 0.133 78)",
+          "oklch(73% 0.113 78)",
+          "oklch(84% 0.073 78)",
+          "oklch(95% 0.033 78)"
+        ]
+      },
+      "warn-text": {
+        "role": "secondary",
+        "displayName": "Check Number",
+        "canonical": "#e6b964",
+        "tonalRamp": [
+          "oklch(15% 0.058 82)",
+          "oklch(27% 0.087 82)",
+          "oklch(38% 0.110 82)",
+          "oklch(50% 0.116 82)",
+          "oklch(61% 0.116 82)",
+          "oklch(73% 0.098 82)",
+          "oklch(84% 0.064 82)",
+          "oklch(95% 0.029 82)"
+        ]
+      },
+      "on-warn": {
+        "role": "secondary",
+        "displayName": "On Warn",
+        "canonical": "#1d262d",
+        "tonalRamp": [
+          "oklch(15% 0.009 242)",
+          "oklch(27% 0.014 242)",
+          "oklch(38% 0.017 242)",
+          "oklch(50% 0.018 242)",
+          "oklch(61% 0.018 242)",
+          "oklch(73% 0.016 242)",
+          "oklch(84% 0.010 242)",
+          "oklch(95% 0.005 242)"
+        ]
+      },
+      "metal": {
+        "role": "neutral",
+        "displayName": "Truck Metal",
+        "canonical": "#8fa3ae",
+        "tonalRamp": [
+          "oklch(15% 0.014 232)",
+          "oklch(27% 0.021 232)",
+          "oklch(38% 0.026 232)",
+          "oklch(50% 0.028 232)",
+          "oklch(61% 0.028 232)",
+          "oklch(73% 0.024 232)",
+          "oklch(84% 0.015 232)",
+          "oklch(95% 0.007 232)"
+        ]
+      },
+      "on-metal": {
+        "role": "neutral",
+        "displayName": "On Metal",
+        "canonical": "#131c22",
+        "tonalRamp": [
+          "oklch(15% 0.009 238)",
+          "oklch(27% 0.013 238)",
+          "oklch(38% 0.017 238)",
+          "oklch(50% 0.018 238)",
+          "oklch(61% 0.018 238)",
+          "oklch(73% 0.015 238)",
+          "oklch(84% 0.010 238)",
+          "oklch(95% 0.004 238)"
+        ]
+      },
+      "body": {
+        "role": "neutral",
+        "displayName": "Body",
+        "canonical": "#45555f",
+        "tonalRamp": [
+          "oklch(15% 0.013 236)",
+          "oklch(27% 0.019 236)",
+          "oklch(38% 0.025 236)",
+          "oklch(50% 0.026 236)",
+          "oklch(61% 0.026 236)",
+          "oklch(73% 0.022 236)",
+          "oklch(84% 0.014 236)",
+          "oklch(95% 0.006 236)"
+        ]
+      },
+      "wheel": {
+        "role": "neutral",
+        "displayName": "Wheel",
+        "canonical": "#8397a3",
+        "tonalRamp": [
+          "oklch(15% 0.014 234)",
+          "oklch(27% 0.022 234)",
+          "oklch(38% 0.027 234)",
+          "oklch(50% 0.029 234)",
+          "oklch(61% 0.029 234)",
+          "oklch(73% 0.025 234)",
+          "oklch(84% 0.016 234)",
+          "oklch(95% 0.007 234)"
+        ]
+      },
+      "press": {
+        "role": "neutral",
+        "displayName": "Press",
+        "canonical": "#f7fafb",
+        "tonalRamp": [
+          "oklch(15% 0.002 220)",
+          "oklch(27% 0.003 220)",
+          "oklch(38% 0.003 220)",
+          "oklch(50% 0.003 220)",
+          "oklch(61% 0.003 220)",
+          "oklch(73% 0.003 220)",
+          "oklch(84% 0.002 220)",
+          "oklch(95% 0.001 220)"
+        ]
+      },
+      "logo-hot": {
+        "role": "brand",
+        "displayName": "Wordmark Heat",
+        "canonical": "#e0764a",
+        "tonalRamp": [
+          "oklch(15% 0.072 42)",
+          "oklch(27% 0.108 42)",
+          "oklch(38% 0.137 42)",
+          "oklch(50% 0.145 42)",
+          "oklch(61% 0.145 42)",
+          "oklch(73% 0.123 42)",
+          "oklch(84% 0.079 42)",
+          "oklch(95% 0.036 42)"
+        ]
+      },
+      "day-ground": {
+        "role": "neutral",
+        "displayName": "Slate Ground (light theme)",
+        "canonical": "#e8eef0",
+        "tonalRamp": [
+          "oklch(15% 0.003 220)",
+          "oklch(27% 0.005 220)",
+          "oklch(38% 0.007 220)",
+          "oklch(50% 0.007 220)",
+          "oklch(61% 0.007 220)",
+          "oklch(73% 0.006 220)",
+          "oklch(84% 0.004 220)",
+          "oklch(95% 0.002 220)"
+        ]
+      },
+      "day-surface": {
+        "role": "neutral",
+        "displayName": "Raised Slate (light theme)",
+        "canonical": "#fbfcfc",
+        "tonalRamp": [
+          "oklch(15% 0.001 197)",
+          "oklch(27% 0.001 197)",
+          "oklch(38% 0.001 197)",
+          "oklch(50% 0.001 197)",
+          "oklch(61% 0.001 197)",
+          "oklch(73% 0.001 197)",
+          "oklch(84% 0.001 197)",
+          "oklch(95% 0.000 197)"
+        ]
+      },
+      "day-tile": {
+        "role": "neutral",
+        "displayName": "Tile (light theme)",
+        "canonical": "#e9eff1",
+        "tonalRamp": [
+          "oklch(15% 0.003 220)",
+          "oklch(27% 0.005 220)",
+          "oklch(38% 0.007 220)",
+          "oklch(50% 0.007 220)",
+          "oklch(61% 0.007 220)",
+          "oklch(73% 0.006 220)",
+          "oklch(84% 0.004 220)",
+          "oklch(95% 0.002 220)"
+        ]
+      },
+      "day-line": {
+        "role": "neutral",
+        "displayName": "Hairline (light theme)",
+        "canonical": "#d3dce0",
+        "tonalRamp": [
+          "oklch(15% 0.006 226)",
+          "oklch(27% 0.008 226)",
+          "oklch(38% 0.011 226)",
+          "oklch(50% 0.011 226)",
+          "oklch(61% 0.011 226)",
+          "oklch(73% 0.010 226)",
+          "oklch(84% 0.006 226)",
+          "oklch(95% 0.003 226)"
+        ]
+      },
+      "day-edge": {
+        "role": "neutral",
+        "displayName": "Edge (light theme)",
+        "canonical": "#728590",
+        "tonalRamp": [
+          "oklch(15% 0.014 233)",
+          "oklch(27% 0.021 233)",
+          "oklch(38% 0.026 233)",
+          "oklch(50% 0.028 233)",
+          "oklch(61% 0.028 233)",
+          "oklch(73% 0.024 233)",
+          "oklch(84% 0.015 233)",
+          "oklch(95% 0.007 233)"
+        ]
+      },
+      "day-text": {
+        "role": "neutral",
+        "displayName": "Text (light theme)",
+        "canonical": "#26343d",
+        "tonalRamp": [
+          "oklch(15% 0.012 237)",
+          "oklch(27% 0.018 237)",
+          "oklch(38% 0.023 237)",
+          "oklch(50% 0.025 237)",
+          "oklch(61% 0.025 237)",
+          "oklch(73% 0.021 237)",
+          "oklch(84% 0.014 237)",
+          "oklch(95% 0.006 237)"
+        ]
+      },
+      "day-soft": {
+        "role": "neutral",
+        "displayName": "Soft Text (light theme)",
+        "canonical": "#50616c",
+        "tonalRamp": [
+          "oklch(15% 0.014 237)",
+          "oklch(27% 0.020 237)",
+          "oklch(38% 0.026 237)",
+          "oklch(50% 0.027 237)",
+          "oklch(61% 0.027 237)",
+          "oklch(73% 0.023 237)",
+          "oklch(84% 0.015 237)",
+          "oklch(95% 0.007 237)"
+        ]
+      },
+      "day-stop": {
+        "role": "primary",
+        "displayName": "Hot Wheel Red (light theme)",
+        "canonical": "#bf4034",
+        "tonalRamp": [
+          "oklch(15% 0.082 29)",
+          "oklch(27% 0.124 29)",
+          "oklch(38% 0.157 29)",
+          "oklch(50% 0.165 29)",
+          "oklch(61% 0.165 29)",
+          "oklch(73% 0.140 29)",
+          "oklch(84% 0.091 29)",
+          "oklch(95% 0.041 29)"
+        ]
+      },
+      "day-stop-text": {
+        "role": "primary",
+        "displayName": "Hot Number (light theme)",
+        "canonical": "#ad3529",
+        "tonalRamp": [
+          "oklch(15% 0.079 29)",
+          "oklch(27% 0.119 29)",
+          "oklch(38% 0.150 29)",
+          "oklch(50% 0.158 29)",
+          "oklch(61% 0.158 29)",
+          "oklch(73% 0.134 29)",
+          "oklch(84% 0.087 29)",
+          "oklch(95% 0.040 29)"
+        ]
+      },
+      "day-warn": {
+        "role": "secondary",
+        "displayName": "Check Amber (light theme)",
+        "canonical": "#c8841a",
+        "tonalRamp": [
+          "oklch(15% 0.068 71)",
+          "oklch(27% 0.102 71)",
+          "oklch(38% 0.130 71)",
+          "oklch(50% 0.137 71)",
+          "oklch(61% 0.137 71)",
+          "oklch(73% 0.116 71)",
+          "oklch(84% 0.075 71)",
+          "oklch(95% 0.034 71)"
+        ]
+      },
+      "day-warn-text": {
+        "role": "secondary",
+        "displayName": "Check Number (light theme)",
+        "canonical": "#83590c",
+        "tonalRamp": [
+          "oklch(15% 0.050 75)",
+          "oklch(27% 0.075 75)",
+          "oklch(38% 0.095 75)",
+          "oklch(50% 0.100 75)",
+          "oklch(61% 0.100 75)",
+          "oklch(73% 0.085 75)",
+          "oklch(84% 0.055 75)",
+          "oklch(95% 0.025 75)"
+        ]
+      },
+      "day-metal": {
+        "role": "neutral",
+        "displayName": "Truck Metal (light theme)",
+        "canonical": "#768c98",
+        "tonalRamp": [
+          "oklch(15% 0.016 232)",
+          "oklch(27% 0.023 232)",
+          "oklch(38% 0.030 232)",
+          "oklch(50% 0.031 232)",
+          "oklch(61% 0.031 232)",
+          "oklch(73% 0.026 232)",
+          "oklch(84% 0.017 232)",
+          "oklch(95% 0.008 232)"
+        ]
+      },
+      "day-body": {
+        "role": "neutral",
+        "displayName": "Body (light theme)",
+        "canonical": "#d0dbe0",
+        "tonalRamp": [
+          "oklch(15% 0.007 227)",
+          "oklch(27% 0.010 227)",
+          "oklch(38% 0.013 227)",
+          "oklch(50% 0.014 227)",
+          "oklch(61% 0.014 227)",
+          "oklch(73% 0.012 227)",
+          "oklch(84% 0.008 227)",
+          "oklch(95% 0.003 227)"
+        ]
+      },
+      "day-wheel": {
+        "role": "neutral",
+        "displayName": "Wheel (light theme)",
+        "canonical": "#71858f",
+        "tonalRamp": [
+          "oklch(15% 0.014 229)",
+          "oklch(27% 0.021 229)",
+          "oklch(38% 0.026 229)",
+          "oklch(50% 0.028 229)",
+          "oklch(61% 0.028 229)",
+          "oklch(73% 0.024 229)",
+          "oklch(84% 0.015 229)",
+          "oklch(95% 0.007 229)"
+        ]
+      },
+      "day-press": {
+        "role": "neutral",
+        "displayName": "Press (light theme)",
+        "canonical": "#131c22",
+        "tonalRamp": [
+          "oklch(15% 0.009 238)",
+          "oklch(27% 0.013 238)",
+          "oklch(38% 0.017 238)",
+          "oklch(50% 0.018 238)",
+          "oklch(61% 0.018 238)",
+          "oklch(73% 0.015 238)",
+          "oklch(84% 0.010 238)",
+          "oklch(95% 0.004 238)"
+        ]
+      },
+      "day-logo-hot": {
+        "role": "brand",
+        "displayName": "Wordmark Heat (light theme)",
+        "canonical": "#b8501f",
+        "tonalRamp": [
+          "oklch(15% 0.074 43)",
+          "oklch(27% 0.111 43)",
+          "oklch(38% 0.140 43)",
+          "oklch(50% 0.148 43)",
+          "oklch(61% 0.148 43)",
+          "oklch(73% 0.125 43)",
+          "oklch(84% 0.081 43)",
+          "oklch(95% 0.037 43)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "The answer of the page, one h1."
+      },
+      "card-title": {
+        "displayName": "Card title",
+        "purpose": "Truck name on a stop card."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Default h2."
+      },
+      "sentence": {
+        "displayName": "Sentence",
+        "purpose": "What is wrong with the truck."
+      },
+      "lead": {
+        "displayName": "Lead",
+        "purpose": "Line under the headline."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Everything else."
+      },
+      "small": {
+        "displayName": "Small",
+        "purpose": "Secondary details."
+      },
+      "number": {
+        "displayName": "Number",
+        "purpose": "Temperatures that stand alone, phone numbers, IDs and keys."
+      }
+    },
+    "shadows": [
+      {
+        "name": "current-bar",
+        "value": "inset 0 -3px var(--text)",
+        "purpose": "Current section or period; a flat mark, not depth. The phone tabs use the top edge."
+      },
+      {
+        "name": "field-error",
+        "value": "inset 0 0 0 1.5px var(--text)",
+        "purpose": "Doubles the border of a field with an error."
+      }
+    ],
+    "motion": [
+      {
+        "name": "state",
+        "value": ".16s",
+        "purpose": "Colour and border changes."
+      },
+      {
+        "name": "toast",
+        "value": ".2s",
+        "purpose": "Toast appears and leaves; map tiles fade in."
+      },
+      {
+        "name": "wheel-fill",
+        "value": ".3s",
+        "purpose": "A wheel changes its state."
+      },
+      {
+        "name": "truck-moves",
+        "value": ".34s cubic-bezier(.2, .75, .25, 1)",
+        "purpose": "View transition when a truck changes its group."
+      },
+      {
+        "name": "truck-fades",
+        "value": ".22s",
+        "purpose": "Old and new image in the view transition."
+      },
+      {
+        "name": "first-load",
+        "value": "1.6s ease-in-out infinite alternate",
+        "purpose": "Grey blocks before the first data."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "narrow",
+        "value": "max-width: 1080px"
+      },
+      {
+        "name": "table-to-list",
+        "value": "max-width: 900px"
+      },
+      {
+        "name": "phone",
+        "value": "max-width: 760px"
+      },
+      {
+        "name": "small-phone",
+        "value": "max-width: 359px"
+      },
+      {
+        "name": "phone-on-its-side",
+        "value": "(max-height: 480px) and (min-width: 761px)"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Ordinary action.",
+      "html": "<button class=\"ds-btn\">Де вона зараз</button>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;min-height:3rem;padding:.375rem 1.25rem;border:1.5px solid var(--edge);border-radius:0;background:none;color:var(--text);font:650 1.0625rem/1.2 \"Roboto Flex\",Arial,sans-serif;cursor:pointer;transition:background-color .16s,border-color .16s}@media(hover:hover){.ds-btn:hover{background:var(--tile);border-color:var(--text)}}.ds-btn:active{background:var(--line)}.ds-btn:focus-visible{outline:2px solid var(--text);outline-offset:3px;}"
+    },
+    {
+      "name": "Main Button",
+      "kind": "button",
+      "refersTo": "button-main",
+      "description": "The call on a truck that must stop, or the step that completes a form.",
+      "html": "<button class=\"ds-main\">Подзвонити водію</button>",
+      "css": ".ds-main{display:inline-flex;align-items:center;justify-content:center;min-height:3rem;padding:.375rem 1.25rem;border:1.5px solid var(--edge);border-radius:0;background:none;color:var(--text);font:650 1.0625rem/1.2 \"Roboto Flex\",Arial,sans-serif;cursor:pointer;transition:background-color .16s,border-color .16s}.ds-main{min-height:3.375rem;padding-inline:1.5rem;font-size:1.125rem;background:var(--text);border-color:var(--text);color:var(--ground)}.ds-main:hover{background:var(--press);border-color:var(--press)}.ds-main:active{background:var(--line)}.ds-main:focus-visible{outline:2px solid var(--text);outline-offset:3px;}"
+    },
+    {
+      "name": "Quiet Link",
+      "kind": "button",
+      "refersTo": "quiet-link",
+      "description": "Rare or secondary action.",
+      "html": "<button class=\"ds-quiet\">Змінити телефон</button>",
+      "css": ".ds-quiet{min-height:2.75rem;padding:0;border:0;background:none;color:var(--soft);font-size:1.0625rem;font-family:\"Roboto Flex\",Arial,sans-serif;text-decoration:underline;text-decoration-color:var(--edge);text-decoration-thickness:1.5px;text-underline-offset:.22em;cursor:pointer}.ds-quiet:hover,.ds-quiet:active{color:var(--text);text-decoration-color:currentColor}.ds-quiet:focus-visible{outline:2px solid var(--text);outline-offset:3px;}"
+    },
+    {
+      "name": "Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Label above, square field on the ground colour.",
+      "html": "<label class=\"ds-field\">Телефон водія<input class=\"ds-input\" type=\"tel\" placeholder=\"067 123 45 67\"></label>",
+      "css": ".ds-field{display:grid;gap:.375rem;color:var(--text);font-weight:600;font-family:\"Roboto Flex\",Arial,sans-serif;}.ds-input{box-sizing:border-box;width:100%;min-height:3rem;padding:0 .875rem;border:1.5px solid var(--edge);border-radius:0;background:var(--ground);color:var(--text);font:400 1.0625rem \"Roboto Flex\",Arial,sans-serif}.ds-input:hover{border-color:var(--text)}.ds-input:focus-visible{outline:2px solid var(--text);outline-offset:3px;}.ds-input[aria-invalid=true]{border-color:var(--text);box-shadow:inset 0 0 0 1.5px var(--text)}"
+    },
+    {
+      "name": "Check Card",
+      "kind": "card",
+      "refersTo": "card-check",
+      "description": "A truck to check: small drawing, name and one sentence.",
+      "html": "<article class=\"ds-check\"><svg class=\"ds-rig\" viewBox=\"0 0 88 118\" aria-hidden=\"true\"><rect class=\"ds-m\" x=\"25\" y=\"2\" width=\"38\" height=\"32\"/><rect class=\"ds-m\" x=\"35\" y=\"28\" width=\"18\" height=\"54\"/><rect class=\"ds-w\" x=\"5\" y=\"10\" width=\"14\" height=\"26\"/><rect class=\"ds-w\" x=\"69\" y=\"10\" width=\"14\" height=\"26\"/><rect class=\"ds-w\" x=\"5\" y=\"47\" width=\"14\" height=\"26\"/><rect class=\"ds-amber\" x=\"69\" y=\"47\" width=\"14\" height=\"26\"/></svg><div><h2>DAF 4821</h2><p>Праве колесо на 2-й осі тягача сильно вібрує.</p></div></article>",
+      "css": ".ds-check{display:grid;grid-template-columns:3rem 1fr;gap:1.75rem;align-items:center;padding:1.25rem 2.5rem;background:var(--surface);color:var(--text);font-family:\"Roboto Flex\",Arial,sans-serif;}.ds-check h2{margin:0;font-size:1.375rem;font-weight:700;line-height:1.2}.ds-check p{margin:0;line-height:1.5}.ds-rig{display:block;width:1.6875rem;height:auto}.ds-m{fill:var(--metal)}.ds-w{fill:var(--wheel)}.ds-hot{fill:var(--stop)}.ds-amber{fill:var(--warn)}"
+    },
+    {
+      "name": "Calm Row",
+      "kind": "card",
+      "refersTo": "row",
+      "description": "A truck without an alarm; the whole row is a link.",
+      "html": "<a class=\"ds-row\" href=\"#\"><svg class=\"ds-rig\" viewBox=\"0 0 88 118\" aria-hidden=\"true\"><rect class=\"ds-m\" x=\"25\" y=\"2\" width=\"38\" height=\"32\"/><rect class=\"ds-m\" x=\"35\" y=\"28\" width=\"18\" height=\"54\"/><rect class=\"ds-w\" x=\"5\" y=\"10\" width=\"14\" height=\"26\"/><rect class=\"ds-w\" x=\"69\" y=\"10\" width=\"14\" height=\"26\"/><rect class=\"ds-w\" x=\"5\" y=\"47\" width=\"14\" height=\"26\"/><rect class=\"ds-w\" x=\"69\" y=\"47\" width=\"14\" height=\"26\"/></svg><b>DAF 4821</b><span>Найгарячіше колесо 48°</span></a>",
+      "css": ".ds-row{display:grid;grid-template-columns:3rem 1fr 1fr;gap:1.75rem;align-items:center;min-height:5rem;padding:.5rem 2.5rem;border-top:1px solid var(--line);color:var(--soft);text-decoration:none;font-family:\"Roboto Flex\",Arial,sans-serif;}.ds-row b{font-size:1.1875rem;font-weight:650;color:var(--text)}.ds-row:hover,.ds-row:active{background:var(--surface)}.ds-row:focus-visible{outline:2px solid var(--text);outline-offset:3px;}.ds-rig{display:block;width:1.6875rem;height:auto}.ds-m{fill:var(--metal)}.ds-w{fill:var(--wheel)}.ds-hot{fill:var(--stop)}.ds-amber{fill:var(--warn)}"
+    },
+    {
+      "name": "Alarm Line",
+      "kind": "custom",
+      "refersTo": "alarm-line",
+      "description": "A truck that must stop and is not on the screen now.",
+      "html": "<a class=\"ds-urgent\" href=\"#\"><b>DAF 4821: треба зупинити</b><span>Подивитися</span></a>",
+      "css": ".ds-urgent{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:0 1.25rem;padding:.75rem 2.5rem;background:var(--surface);border-bottom:3px solid var(--stop);color:var(--text);text-decoration:none;font-family:\"Roboto Flex\",Arial,sans-serif;}.ds-urgent b{font-weight:650}.ds-urgent b::before{content:\"\";display:inline-block;width:1.75rem;height:.875rem;margin-right:.75rem;background:var(--stop)}.ds-urgent span{text-decoration:underline;text-decoration-color:var(--edge)}.ds-urgent:hover span,.ds-urgent:active span{text-decoration-color:currentColor}.ds-urgent:focus-visible{outline:2px solid var(--text);outline-offset:-6px}"
+    },
+    {
+      "name": "Map Plate",
+      "kind": "chip",
+      "refersTo": "map-plate",
+      "description": "The name of a truck on the map; red means stop.",
+      "html": "<button class=\"ds-pin\">DAF 4821</button> <button class=\"ds-pin ds-stop\">MAN 1177</button>",
+      "css": ".ds-pin{min-height:2.25rem;padding:0 .75rem;border:1.5px solid var(--edge);border-radius:0;background:var(--surface);color:var(--text);font:650 1.0625rem \"Roboto Flex\",Arial,sans-serif;cursor:pointer}.ds-pin.ds-stop{background:var(--stop);border-color:var(--stop);color:#fff}.ds-pin:hover,.ds-pin:active{border-color:var(--text)}.ds-pin:focus-visible{outline:4px solid var(--text);outline-offset:3px}"
+    },
+    {
+      "name": "Toast",
+      "kind": "custom",
+      "refersTo": "toast",
+      "description": "Result of an action, for 4 seconds.",
+      "html": "<p class=\"ds-toast\" role=\"status\">Ключ скопійовано</p>",
+      "css": ".ds-toast{display:inline-block;margin:0;padding:.875rem 1.25rem;background:var(--text);color:var(--ground);font-weight:600;font-family:\"Roboto Flex\",Arial,sans-serif;}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Night Desk",
+    "overview": "The cabinet is open all day beside other work, and in a hand in the yard. It stays dark, grey and still until a wheel gets hot. The page then says in a sentence which truck has to stop and offers one light button to call the driver.\n\nTrouble comes first. The headline answers in words («Одну машину треба зупинити», «Усе добре»), the trucks to stop follow as large cards, the trucks to check as short cards, and the calm rest as plain rows. There are no counters, status chips or gauges on the way to that answer.\n\nEvery truck is drawn from above, cab up, as on the driver's screen. The picture shows which wheel is meant, so the dispatcher and the driver talk about the same one.",
+    "keyCharacteristics": [
+      "Dark slate by default; a light theme uses the same roles.",
+      "One saturated thing on a page: the wheel that needs attention.",
+      "Square corners, thin lines and no shadows.",
+      "Sentences for state, large targets for actions.",
+      "Desk monitor and phone are equal; no function is missing on either."
+    ],
+    "rules": [
+      {
+        "name": "The One Hot Thing Rule",
+        "body": "Red and amber fill a wheel, or a map plate or mark that stands for it. They never fill a card, a header or a button.",
+        "section": "colors"
+      },
+      {
+        "name": "The Words Too Rule",
+        "body": "A state is never told by colour alone. The headline, the sentence and the label of the wheel say the same.",
+        "section": "colors"
+      },
+      {
+        "name": "The Unbroken Value Rule",
+        "body": "«114°», «54 км/год», «3-тя» and a number plate stay on one line. `words.js` puts in the no-break space, the word joiner and the minus sign.",
+        "section": "typography"
+      }
+    ],
+    "dos": [
+      "Do put the truck that must stop first and say it in the headline.",
+      "Do keep `stop` and `warn` for a wheel that needs attention, on the page and on the map.",
+      "Do use the words of the driver's screen (`firmware/lib/TechBitCabUi/strings_uk.h`) and address the reader as «ви».",
+      "Do say how old the data are when a truck is silent for three minutes or more («Дані о 02:45»).",
+      "Do take both themes from the custom properties and check each change in both.",
+      "Do keep the call button on the first screen, on a desk monitor and on a phone."
+    ],
+    "donts": [
+      "Don't fill cards, headers, buttons or errors with red or amber. Large saturated blocks hurt the eyes over a working day.",
+      "Don't add rounded corners, drop shadows or gradients.",
+      "Don't show codes, voltages, temperature differences or UTC on the dispatcher's pages.",
+      "Don't write that the system prevents or protects. It measures and warns.",
+      "Don't give repair advice. Say what was measured and what to check.",
+      "Don't reorder calm trucks by temperature; rows would jump under the finger."
+    ]
+  }
+}

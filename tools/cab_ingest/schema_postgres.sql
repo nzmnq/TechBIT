@@ -116,8 +116,10 @@ CREATE TABLE IF NOT EXISTS device_keys (
     label       TEXT NOT NULL DEFAULT '',
     enabled     BOOLEAN NOT NULL DEFAULT TRUE,
     created_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_utc TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    updated_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    driver_phone TEXT NOT NULL DEFAULT ''
 );
+ALTER TABLE device_keys ADD COLUMN IF NOT EXISTS driver_phone TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS deleted_devices (
     dev_id      TEXT PRIMARY KEY,

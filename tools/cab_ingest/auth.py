@@ -131,8 +131,8 @@ class SessionManager:
             self._revoked.pop(k, None)
 
     def revoke_token(self, token: str) -> None:
-        if not token:
-            return
+        if self.verify_token(token) is None:
+            return  # Not a session. The list below is limited, and made-up tokens would push real ones out of it
         digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
         now = int(time.time())
         with self._lock:
@@ -166,7 +166,9 @@ class SessionManager:
         return f"{body}.{sig}"
 
     def verify_token(self, token: str) -> Optional[str]:
-        if not token or "." not in token:
+        # Headers are read as latin-1, so a cookie can hold characters that no token of ours has.
+        # The signature check below would raise on them.
+        if not token or "." not in token or not token.isascii():
             return None
         if self.is_revoked(token):
             return None
@@ -197,16 +199,13 @@ class SessionManager:
         return user
 
     def extract_cookie(self, cookie_header: str) -> str:
-        if not cookie_header:
-            return ""
-        for part in cookie_header.split(";"):
-            item = part.strip()
-            if "=" not in item:
-                continue
-            k, v = item.split("=", 1)
-            if k.strip() == self.COOKIE_NAME:
-                return v.strip()
-        return ""
+        """The session token. A valid one goes first: another site of the same domain can set a cookie of this name."""
+        found = [
+            value.strip()
+            for name, _, value in (part.partition("=") for part in cookie_header.split(";"))
+            if name.strip() == self.COOKIE_NAME
+        ]
+        return next(filter(self.verify_token, found), found[0] if found else "")
 
     def format_set_cookie(self, token: str, *, secure: bool = False) -> str:
         attrs = [

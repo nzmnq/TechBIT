@@ -24,14 +24,17 @@ VALID_REC_TYPES = frozenset(
 VALID_MECHANIC_LABELS = frozenset(
     {"brake_caliper", "bearing", "sensor_cable", "false_alarm", "unreviewed"}
 )
-DEV_ID_RE = re.compile(r"^[A-Za-z0-9_-]{3,24}$")
-REC_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+DEV_ID_RE = re.compile(r"^[A-Za-z0-9_-]{3,24}\Z")  # Not "$", which lets a line break through at the end
+REC_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}\Z")
 ASSET_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{0,16}$")
 # Record-level wheel code also allows module-level "P0" / "T0" emitted by module_lost
 RECORD_WHEEL_RE = re.compile(r"^(?:[TP][1-4]-[LR]|[TP]0|OK|)$")
 # Individual wheel sample must be an actual wheel position (never "OK" or "P0")
 SAMPLE_WHEEL_RE = re.compile(r"^[TP][1-4]-[LR]$")
 REASON_RE = re.compile(r"^[A-Z0-9_]{1,40}$")
+# A Ukrainian number has exactly 9 digits after +380, so a missed or extra digit is caught
+PHONE_RE = re.compile(r"\+(?:380[0-9]{9}|(?!380)[1-9][0-9]{7,14})")
+PHONE_SEPARATORS_RE = re.compile(r"[\s().\-\u00ad\u200b-\u200f\u2010-\u2015\u202a-\u202e\u2060-\u2069\u2212\ufeff]+")
 
 # "" would mean "no trailer", which is a different statement
 UNKNOWN_TRAILER = "?"
@@ -138,6 +141,28 @@ def format_wheel_uk(code: str) -> str:
     return f"{unit} · вісь {axle} · {side} ({code})"
 
 
+def normalize_phone(raw: str) -> str:
+    """Brings a phone typed by a person to "+380671234567". An empty text means "no phone".
+
+    Accepts the usual Ukrainian ways to write it (067 123-45-67, 8 067 ..., 380 67 ..., 00380 ...)
+    and any other country's number with a plus. Raises ValueError for everything else.
+    """
+    text = PHONE_SEPARATORS_RE.sub("", raw)
+    if not text:
+        return ""
+    if re.fullmatch(r"0[0-9]{9}", text):  # Before the 00 prefix, because the demo phones have the made-up code 00
+        text = "+38" + text
+    elif text.startswith("00"):
+        text = "+" + text[2:]
+    elif re.fullmatch(r"80[0-9]{9}", text):
+        text = "+3" + text
+    elif re.fullmatch(r"380[0-9]{9}", text):
+        text = "+" + text
+    if not PHONE_RE.fullmatch(text):
+        raise ValueError("invalid_phone")
+    return text
+
+
 def translate_reason_uk(reason: str) -> str:
     return REASON_UK.get(reason, reason or "Аномалія")
 
@@ -173,7 +198,7 @@ def _parse_iso_utc(raw: Any) -> str:
         # Firmware emits 1970-01-01T00:00:00Z before first GNSS/AT+CCLK fix;
         # substitute server receive time so time-windowed charts stay accurate.
         # A date from the future would hide all later records from the live state.
-        if dt_utc.year < 2020 or dt_utc > now + timedelta(days=1):
+        if dt_utc.year < 2020 or dt_utc > now + timedelta(minutes=5):
             return now_iso
         return dt_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
     except (ValueError, OverflowError):
@@ -193,7 +218,7 @@ def _text(val: Any, pattern: Pattern[str], fallback: str) -> str:
 
 
 def _normalize_raw_wheels(
-    raw_parsed: List[Tuple[str, Optional[float], int, int]],
+    raw_parsed: List[Tuple[str, Optional[float], int, int, bool]],
     rec_type: str,
     reason: str,
     alarm_id: int,
@@ -202,17 +227,18 @@ def _normalize_raw_wheels(
     if not raw_parsed:
         return []
 
-    has_visual_enum = any(sev >= 4 for _, _, _, sev in raw_parsed)
+    has_visual_enum = any(sev >= 4 for _, _, _, sev, _ in raw_parsed)
     if not has_visual_enum:
         # Detect healthy v3.0.0 boards sending WHL_OK=3 across calm state records
-        max_raw_t = max((t for _, t, _, _ in raw_parsed if t is not None), default=0.0)
+        max_raw_t = max((t for _, t, _, _, _ in raw_parsed if t is not None), default=0.0)
         if (
             rec_type in ("state", "boot", "trailer_changed")
             and reason == "NORMAL"
             and alarm_id == 0
             and max_raw_t < 70.0
-            and any(sev == 3 for _, _, _, sev in raw_parsed)
-            and all(sev in (-1, 0, 1, 2, 3) for _, _, _, sev in raw_parsed)
+            and any(sev == 3 for _, _, _, sev, _ in raw_parsed)
+            and not any(is_open and sev == 3 for _, _, _, sev, is_open in raw_parsed)  # That is a real red alarm
+            and all(sev in (-1, 0, 1, 2, 3) for _, _, _, sev, _ in raw_parsed)
         ):
             has_visual_enum = True
 
@@ -220,7 +246,7 @@ def _normalize_raw_wheels(
     if has_visual_enum:
         # Map CabState.h WheelVisualState:
         # 0=NO_SENSOR, 1=NO_DATA, 2=STALE, 3=OK, 4=WARN, 5=DANGER, 6=SENSOR_OPEN
-        for code, temp_c, vib_i, vis in raw_parsed:
+        for code, temp_c, vib_i, vis, _ in raw_parsed:
             if vis in (-1, 0, 1):  # -1: the board sent an unknown state
                 out.append(WheelSample(code=code, temp_c=None, vib_level=0, sev=-1))
             elif vis == 2:
@@ -237,9 +263,9 @@ def _normalize_raw_wheels(
                 )
         return out
 
-    # Canonical Spec 9.3: 0=green, 1=shadow/stale, 2=yellow, 3=red
-    for code, temp_c, vib_i, sev in raw_parsed:
-        out.append(WheelSample(code=code, temp_c=temp_c, vib_level=vib_i, sev=sev))
+    # Canonical Spec 9.3: 0=green, 1=shadow/stale, 2=yellow, 3=red. "open" marks a broken temperature sensor
+    for code, temp_c, vib_i, sev, is_open in raw_parsed:
+        out.append(WheelSample(code=code, temp_c=temp_c, vib_level=vib_i, sev=sev, sensor_open=is_open))
     return out
 
 
@@ -285,8 +311,13 @@ def _compute_wheel_metrics(
     elif rec_type == "module_lost" and highest_sev < 2:
         highest_sev = 2
 
-    if alarm_wheel and alarm_wheel != "OK" and highest_sev >= 2:
-        hottest = alarm_wheel
+    if highest_sev >= 2:
+        # The cab raises no alarm for a broken sensor, so its record names no wheel
+        worst = max(wheels, key=lambda w: w.sev, default=None)
+        if alarm_wheel and alarm_wheel != "OK":
+            hottest = alarm_wheel
+        elif worst is not None and worst.sev >= 2:
+            hottest = worst.code
 
     return (
         round(max_temp, 1) if max_temp is not None else None,
@@ -363,16 +394,17 @@ def validate_ingest_batch(payload: Any) -> IngestBatch:
         if not isinstance(raw_wheels, list):
             raw_wheels = []
 
-        raw_parsed: List[Tuple[str, Optional[float], int, int]] = []
+        raw_parsed: List[Tuple[str, Optional[float], int, int, bool]] = []
         for w_item in raw_wheels[:16]:
             w_code = _text(w_item.get("w"), SAMPLE_WHEEL_RE, "") if isinstance(w_item, dict) else ""
             if not w_code:
                 continue
+            is_open = w_item.get("open") is True
             temp_f = _num(w_item.get("c", 0.0), -55.0, 650.0)
-            temp_c = None if temp_f is None else round(temp_f, 1)
+            temp_c = None if temp_f is None or is_open else round(temp_f, 1)  # the cab sends 0.0 for a broken sensor
             vib_f = _num(w_item.get("vib", w_item.get("v", 0)), 0, 3)
             sev_f = _num(w_item.get("sev", w_item.get("s", 0)), 0, 6)
-            raw_parsed.append((w_code, temp_c, int(vib_f or 0), -1 if sev_f is None else int(sev_f)))
+            raw_parsed.append((w_code, temp_c, int(vib_f or 0), -1 if sev_f is None else int(sev_f), is_open))
 
         wheels = _normalize_raw_wheels(raw_parsed, rec_type, reason, alarm_id)
         max_temp, max_delta, hottest, sev = _compute_wheel_metrics(wheels, rec_type, wheel, reason)
