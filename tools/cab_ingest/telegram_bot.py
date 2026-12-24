@@ -66,6 +66,10 @@ def format_telegram_alert(alert: Dict[str, Any], public_base_url: str = "") -> T
         if metrics:
             lines.append("Показники: " + " · ".join(metrics))
 
+    # The flag is about the modules of this truck, so it says nothing about another truck's trailer
+    if alert.get("muted") and not unbound and alert_type != "trailer_changed":
+        lines.append("Тривоги вимкнено (пробний режим): прилад міг не попередити водія")
+
     # No place here: the server can erase it from its own files, but not from the chat
     if public_base_url:
         lines.append(f"Кабінет: {public_base_url}/#vehicle={alert.get('dev_id', '')}")

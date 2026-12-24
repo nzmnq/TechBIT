@@ -5,6 +5,7 @@ import { h } from "./dom.js";
 import { cap, phoneText, plural, when } from "./words.js";
 
 export const MAX_FIRMWARE_BYTES = 4 * 1024 * 1024;
+export const UNSIGNED = "Без підпису: екрани відмовлять";
 
 const FAULTS = [
   ["normal", "Норма (200 + ack)"],
@@ -58,15 +59,16 @@ function firmware(s) {
   const active = s.ota.active;
   return [
     h("p", null, active
-      ? ["Екрани отримують ", h("b.m", null, `v${active.version}`), `: ${size(active.size_bytes)}, завантажень ${active.download_count}. `, h("button.quiet", { type: "button", "data-action": "ota-stop" }, "Призупинити")]
+      ? ["Екрани отримують ", h("b.m", null, `v${active.version}`), `: ${size(active.size_bytes)}, завантажень ${active.download_count}. `, !active.sig && `${UNSIGNED}. `, h("button.quiet", { type: "button", "data-action": "ota-stop" }, "Призупинити")]
       : ["Оновлення не роздається, екрани отримують ", h("code", null, "fw: null"), "."]),
     s.ota.releases.length > 0 && h("ul.lines", null, s.ota.releases.map((r) => h("li", { "data-key": r.version },
       h("b.m", null, `v${r.version}`),
-      h("span", null, [size(r.size_bytes), `завантажень ${r.download_count}`, r.notes].filter(Boolean).join(", "), h("small.m", null, `SHA-256 ${r.sha256.slice(0, 16)}…`)),
+      h("span", null, [size(r.size_bytes), `завантажень ${r.download_count}`, r.notes].filter(Boolean).join(", "), h("small.m", null, `SHA-256 ${r.sha256.slice(0, 16)}…`), h(r.sig ? "small.m" : "small", null, r.sig ? `Підпис ${r.sig.slice(0, 16)}…` : UNSIGNED)),
       r.is_active ? h("span", null, "Роздається") : h("button.quiet", { type: "button", "data-action": "ota-start", "data-id": r.version }, "Роздавати цю")))),
     h("form.fields", { "data-submit": "ota", "data-own": "ota", novalidate: true },
       field("version", "Версія", { placeholder: "3.1.0", pattern: "v?\\d+\\.\\d+\\.\\d+", required: true }),
       field("notes", "Що змінилося", { placeholder: "Пороги підшипника" }),
+      field("sig", "Підпис (sig)", { placeholder: "128 шістнадцяткових знаків", pattern: "\\s*[0-9a-fA-F]{128}\\s*", spellcheck: "false" }),
       field("file", "Файл .bin, до 4 МБ", { type: "file", accept: ".bin,application/octet-stream", required: true }),
       h("p.error", { role: "alert" }),
       h("div.acts", null,

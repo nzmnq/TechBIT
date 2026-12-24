@@ -90,8 +90,8 @@ export const stands = (v) => known(v.kmh) && v.kmh < 3;
 /** A truck reports every minute. After three silent minutes its speed and place are history, and the page says so. */
 export const stale = (v) => v.age_sec >= 180;
 
-/** Nothing to look at: no alarm, fresh data, all sensors talk and the screen in the cab is charged. */
-const fine = (v) => kind(v) === "ok" && !stale(v) && !silence(v) && !v.low_vbus;
+/** Nothing to look at: no alarm, alarms are on, fresh data, all sensors talk and the screen in the cab is charged. */
+const fine = (v) => kind(v) === "ok" && !stale(v) && !silence(v) && !v.low_vbus && !v.muted;
 
 export function speed(v) {
   if (stale(v)) return `дані ${atTime(new Date(v.last_seen_utc))}`;
@@ -238,6 +238,7 @@ export function calmNote(v) {
   if (kind(v) === "lost") return [`Останні дані ${when(v.last_seen_utc)}`];
   const quiet = silence(v);
   if (quiet) return [quiet];
+  if (v.muted) return known(v.max_temp_c) ? ["Тривоги вимкнено, найгарячіше колесо ", { num: deg(v.max_temp_c) }] : ["Тривоги вимкнено"];
   if (v.low_vbus) return ["Екран у кабіні слабо заряджається"];
   return known(v.max_temp_c) ? ["Найгарячіше колесо ", { num: deg(v.max_temp_c) }] : ["Температури ще немає"];
 }
@@ -350,6 +351,7 @@ const ERRORS = [
   ["already exists", "Екран із таким ID уже є."],
   ["admin_token", "Потрібен ключ адміністратора."],
   ["payload_too_large", "Файл завеликий. Найбільше 4\u00a0МБ."],
+  ["Signature must be", "Підпис має рівно 128 шістнадцяткових знаків, без «sig=»."],
   ["Version must follow", "Версія має вигляд 3.1.0."],
   ["too_many_attempts", "Забагато невдалих спроб. Зачекайте 1\u00a0хвилину."],
   ["invalid_credentials", "Неправильний логін або пароль."],

@@ -44,12 +44,16 @@ function whereLink(v, big) {
     !v.online ? "Де була востаннє" : stale(v) ? `Де була ${atTime(new Date(v.last_seen_utc))}` : "Де вона зараз");
 }
 
+/** In the pilot mode the unit stays silent, so the driver may not know about the alarm on this card. */
+const mutedNote = (v) => v.muted && h("p.note", null, "Тривоги вимкнено: прилад міг не попередити водія.");
+
 function stopCard(s, v) {
   const card = h("article.card.stop", { "data-key": `stop-${v.dev_id}` },
     h("div", null,
       h("h2", null, h("a", { href: truckLink(v) }, truckName(v))),
       h("p.soft", null, ride(v)),
       h("p.what", null, say(describe(v))),
+      mutedNote(v),
       h("div.acts", null, call(s, v, { main: true, big: true }), whereLink(v, true))),
     h("a.look", { href: truckLink(v), "aria-label": `${truckName(v)}: усі колеса` }, sameThing(rig(v, { size: "big" }), `rig-${v.dev_id}`)));
   return sameThing(card, `truck-${v.dev_id}`);
@@ -58,7 +62,7 @@ function stopCard(s, v) {
 function checkCard(s, v) {
   const card = h("article.card.check", { "data-key": `check-${v.dev_id}` },
     sameThing(rig(v), `rig-${v.dev_id}`),
-    h("div", null, h("h2", null, h("a", { href: truckLink(v) }, truckName(v))), h("p", null, say(describe(v)))),
+    h("div", null, h("h2", null, h("a", { href: truckLink(v) }, truckName(v))), h("p", null, say(describe(v))), mutedNote(v)),
     h("div.acts", null, call(s, v, { short: true })));
   return sameThing(card, `truck-${v.dev_id}`);
 }
@@ -115,7 +119,7 @@ export function trucksPage(s) {
     all.length > MANY_TRUCKS && h("div.search", { "data-own": "search", "data-key": "search" },
       h("label.sr", { for: "search" }, "Знайти машину або причіп"),
       h("input", { id: "search", type: "search", value: s.search, placeholder: "Знайти машину або причіп", autocomplete: "off", "data-input": "search" })),
-    rows(!alarms ? "Машини на зв’язку" : by("lost").length || by("ok").some((v) => silence(v) || stale(v) || v.low_vbus) ? "Решта без тривог" : "З рештою все добре", ok, !alarms),
+    rows(!alarms ? "Машини на зв’язку" : by("lost").length || by("ok").some((v) => silence(v) || stale(v) || v.low_vbus || v.muted) ? "Решта без тривог" : "З рештою все добре", ok, !alarms),
     rows("Немає зв’язку", lost, false),
     wanted && !ok.length && !lost.length && h("p.empty", null, [...stop, ...check].some(fits) ? "Ця машина вище, серед тривог." : `Нічого не знайдено за словом «${wanted}».`),
   ];
@@ -180,6 +184,7 @@ export function truckPage(s) {
       h("h1", { tabindex: "-1" }, truckName(v)),
       h("p.soft", null, ride(v)),
       h("p.what", null, say(describe(v))),
+      v.muted && h("p.note", null, "Тривоги вимкнено (пробний режим). Модуль лише записує їх: ні водій, ні диспетчер їх не отримують. Стежте за температурами самі."),
       v.low_vbus && h("p.note", null, "Екран у кабіні слабо заряджається. Перевірити кабель і зарядку."),
       h("div.acts", null,
         call(s, v, { main: alarmed, big: alarmed }),
@@ -239,7 +244,8 @@ function alarm(s, group, title = null) {
       title && h(title, null, truck ? h("a", { href: truckLink(truck) }, truckName(truck)) : a.tractor || a.dev_id),
       h("p", null, say(describeAlarm(a, group))),
       h("p.soft", null, `${time}. ${ride ? `${ride}. ` : ""}`,
-        located(a) && h("a", { href: `https://maps.google.com/?q=${a.lat},${a.lon}`, target: "_blank", rel: "noopener noreferrer" }, "Де це було"))),
+        located(a) && h("a", { href: `https://maps.google.com/?q=${a.lat},${a.lon}`, target: "_blank", rel: "noopener noreferrer" }, "Де це було")),
+      a.muted && !a.unbound && h("p.note", null, "Тривоги були вимкнені (пробний режим): прилад міг не попередити водія.")),
     answer(s, group, group.map((x) => x.id).join()));
 }
 

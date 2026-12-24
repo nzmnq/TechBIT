@@ -50,6 +50,8 @@ from .validator import ValidationError, clean_ingest_body, validate_ingest_batch
 WEB_DIR = Path(__file__).resolve().parent / "web"
 CLEANING_INTERVAL_SEC = 24 * 3600
 INGEST_PATHS = ("/api/ingest", "/api/v1/ingest")
+# cab_screen_v2 keeps the reply in 1024 bytes together with the closing zero and cuts off the rest
+MAX_CAB_REPLY_BYTES = 1022
 # A live stream holds a worker for as long as the page is open, so there are far fewer of them than workers
 MAX_WORKERS = 64
 MAX_STREAM_CLIENTS = 16
@@ -113,6 +115,10 @@ CSV_COLUMNS = [
     "labeled_utc",
     "wheels_json",
 ]
+
+
+def _json_bytes(body: Any) -> bytes:
+    return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
 def _csv_safe(val: Any) -> Any:
@@ -344,6 +350,7 @@ class IngestApp:
             "url": url,
             "sha256": active["sha256"],
             "size": active["size_bytes"],
+            "sig": active["sig"],  # Empty for an unsigned release: the cab then refuses to install it
         }
 
     def process_ingest(
@@ -385,10 +392,21 @@ class IngestApp:
         )
 
         fw_hint = self._ota_hint_for_fw(batch.fw, base_url=base_url)
-        if self.fault_mode == "drop_ack":
-            return HTTPStatus.OK, {"ack": [], "cfg": self.config.cfg_version, "fw": fw_hint}
-
-        return HTTPStatus.OK, {"ack": acked_ids, "cfg": self.config.cfg_version, "fw": fw_hint}
+        reply = {
+            "ack": [] if self.fault_mode == "drop_ack" else acked_ids,
+            "cfg": self.config.cfg_version,
+            "fw": fw_hint,
+        }
+        size = len(_json_bytes(reply))
+        if fw_hint is not None and size > MAX_CAB_REPLY_BYTES:
+            # The ack matters more: without it the cab sends the same records again
+            reply["fw"] = None
+            print(
+                f"[cab_ingest] {batch.dev_id}: update {fw_hint['ver']} not offered, "
+                f"the reply would take {size} bytes of {MAX_CAB_REPLY_BYTES}",
+                file=sys.stderr,
+            )
+        return HTTPStatus.OK, reply
 
     def run_demo_scenario(self, scenario: str) -> Dict[str, Any]:
         if not self.config.allow_demo_keys:
@@ -640,7 +658,7 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
         *,
         extra_headers: Optional[List[Tuple[str, str]]] = None,
     ) -> None:
-        raw = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        raw = _json_bytes(body)
         self.send_response(status)
         self._send_security_headers(is_api=True)
         if status >= 400:
@@ -1347,6 +1365,7 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
                     return
                 version = self.headers.get("X-FW-Version", "").strip()
                 notes = self._header_text("X-FW-Notes")
+                sig = self.headers.get("X-FW-Sig", "").strip()
                 activate = self.headers.get("X-FW-Active", "0").strip().lower() in ("1", "true", "yes")
             else:
                 max_json = int(self.app.config.max_ota_bytes * 1.4) + 4096
@@ -1359,6 +1378,7 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
                     return
                 version = str(payload.get("version", "")).strip()
                 notes = str(payload.get("notes", "")).strip()
+                sig = str(payload.get("sig") or "").strip()
                 activate = bool(payload.get("activate", False))
                 b64_data = str(payload.get("data_b64", "")).strip()
                 try:
@@ -1373,6 +1393,7 @@ class CabIngestRequestHandler(BaseHTTPRequestHandler):
                     data=raw_bin,
                     ota_dir=self.app.config.ota_dir,
                     notes=notes,
+                    sig=sig,
                     activate=activate,
                     max_bytes=self.app.config.max_ota_bytes,
                 )

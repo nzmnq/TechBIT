@@ -3,7 +3,7 @@
 
 import { Chart } from "./chart.js";
 import { patch } from "./dom.js";
-import { engineerPage, MAX_FIRMWARE_BYTES } from "./engineer.js";
+import { engineerPage, MAX_FIRMWARE_BYTES, UNSIGNED } from "./engineer.js";
 import { FleetMap } from "./fleet_map.js";
 import { alarmsPage, firstWheel, loginPage, mapPage, noServerPage, trucksPage, truckPage } from "./screens.js";
 import { cap, clock, describe, errorText, headline, kind, kindWords, phoneText, place, temp, truckName, wheelAt } from "./words.js";
@@ -581,11 +581,12 @@ const forms = {
     const { release } = await post("/api/ota/releases", {
       version: values.version.trim(),
       notes: values.notes.trim(),
+      sig: values.sig.trim(),
       activate: values.activate === "on",
       data_b64: await inBase64(values.file),
     });
     form.reset();
-    toast(`Прошивку v${release.version} завантажено`);
+    toast(`Прошивку v${release.version} завантажено${release.sig ? "" : `. ${UNSIGNED}`}`);
     await refresh();
   },
 };

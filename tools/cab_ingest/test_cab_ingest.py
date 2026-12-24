@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import csv
+import dataclasses
 from datetime import datetime, timedelta, timezone
 import hashlib
 import http.client
@@ -65,6 +66,7 @@ def _sample_record(
     sev: int = 0,
     hot_temp: float = 44.5,
     kmh: int = 78,
+    **extra: Any,
 ) -> Dict[str, Any]:
     return {
         "id": rec_id,
@@ -86,6 +88,7 @@ def _sample_record(
             {"w": "P3-L", "c": hot_temp, "vib": 2 if sev >= 2 else 0, "sev": sev},
             {"w": "P3-R", "c": 43.0, "vib": 0, "sev": 0},
         ],
+        **extra,
     }
 
 
@@ -229,6 +232,39 @@ class TestDeviceRegistryAcrossRestarts(unittest.TestCase):
         app = self._start(self.REAL)  # The second start finds the column already there
         self.assertEqual(app.storage.list_registered_devices()[0]["driver_phone"], "+380671234567")
         self.assertTrue(app.storage.delete_device("CAB_A1B2C3"))
+
+    def test_database_without_signatures_and_muted_opens(self) -> None:
+        old = self._start(self.REAL).storage
+        old.save_ota_release(version="3.1.0", data=b"old image", ota_dir=self.dir / "ota", activate=True)
+        payload = {
+            "v": 1,
+            "dev": "CAB_A1B2C3",
+            "fw": "3.0.0",
+            "recs": [_sample_record("m-1", rec_type="alarm", wheel="P3-L", sev=2)],
+        }
+        batch = validate_ingest_batch(payload)
+        old.ingest_batch(batch, fleet_name="Львів-Транс", device_label="DAF XF", raw_payload=payload)
+        with old._conn as conn:
+            for table, column in (
+                ("devices", "muted"),
+                ("telemetry_records", "muted"),
+                ("alerts", "muted"),
+                ("ota_releases", "sig"),
+            ):
+                conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+        old.close()
+
+        for _ in range(2):  # The second start finds the columns in place
+            app = self._start(self.REAL)
+            self.assertEqual(app.storage.get_active_ota_release()["sig"], "")
+            self.assertIs(app.storage.get_fleet_overview()["vehicles"][0]["muted"], False)
+            self.assertEqual([a["muted"] for a in app.storage.list_alerts()], [False])
+
+        payload["recs"] = [_sample_record("m-2", ts_utc="2026-12-20T12:01:00Z", muted=True)]
+        app.process_ingest(payload, "real-key-0123456789")
+        self.assertIs(app.storage.get_fleet_overview()["vehicles"][0]["muted"], True)
+        app.storage.save_ota_release(version="3.1.0", data=b"old image", ota_dir=self.dir / "ota", sig="0f" * 64)
+        self.assertEqual(app.storage.get_active_ota_release()["sig"], "0f" * 64)
 
     def test_key_changed_in_the_file_is_ignored_with_a_note(self) -> None:
         self._start(self.REAL)
@@ -690,6 +726,17 @@ class TestValidatorAndTelegram(unittest.TestCase):
         rec = parse(kmh=999, lat=500, wheel="??", wheels=[{"w": "T0-L", "c": 40.0, "vib": 0, "sev": 0}])
         self.assertEqual((rec.rec_type, rec.severity, rec.reason), ("alarm", 2, "TEMP_DELTA_HIGH"))
 
+    def test_muted_is_true_only_for_a_json_true(self) -> None:
+        recs = [_sample_record("1-1"), _sample_record("1-2", muted=True), _sample_record("1-3", muted=False)]
+        recs += [_sample_record(f"2-{i}", muted=bad) for i, bad in enumerate(("false", 1, None, [True]))]
+        batch = validate_ingest_batch({"v": 1, "dev": "CAB_A1B2C3", "recs": recs})
+        self.assertEqual([r.rec_id for r in batch.records if r.muted], ["1-2"])
+
+        # QueueCodec.cpp prints the flag after the wheels; an unreadable trailer name must not hide it
+        body = _cab_body("17-1", trailer=b'T"\x01').replace(b"]}]}", b'],"muted":true}]}')
+        rec = validate_ingest_batch(json.loads(clean_ingest_body(body))).records[0]
+        self.assertEqual((rec.trailer, rec.muted, len(rec.wheels)), ("?", True, 2))
+
     def test_bad_wheel_sample_does_not_change_the_others(self) -> None:
         rec = _sample_record(hot_temp=-3276.8)
         rec["wheels"][0].update(vib=200, sev=77)
@@ -782,6 +829,16 @@ class TestValidatorAndTelegram(unittest.TestCase):
         alert = {"id": 8, "wheel": "T1-L", "max_temp_c": 96.0, "wheel_c": 58.0, "kmh": 62}
         self.assertIn("Показники: 58.0°C · 62 км/год", format_telegram_alert(alert)[0])
         self.assertNotIn("Показники", format_telegram_alert({**alert, "unbound": True})[0])
+
+        self.assertNotIn("Тривоги вимкнено", text)
+        for alert_type, unbound, shown in (
+            ("alarm", False, True),
+            ("module_lost", False, True),
+            ("trailer_changed", False, False),
+            ("alarm", True, False),  # Another truck's trailer: our flag says nothing about it
+        ):
+            muted_text, _ = format_telegram_alert({"id": 8, "type": alert_type, "unbound": unbound, "muted": True})
+            self.assertEqual("Тривоги вимкнено" in muted_text, shown, (alert_type, unbound))
 
         self.assertEqual(parse_callback_data("lbl:7:brake_caliper"), (7, "brake_caliper"))
         self.assertEqual(parse_callback_data("lbl:42:false_alarm"), (42, "false_alarm"))
@@ -1131,6 +1188,46 @@ class TestIngestHttpServer(_HttpTestMixin, unittest.TestCase):
         self.assertEqual(alerts[0]["trailer"], "TL_999")
         # The cab puts the temperatures of its own wheels into such a record (CabState::pushRecord)
         self.assertEqual((alerts[0]["wheel_c"], alerts[0]["pair_c"]), (None, None))
+
+    def _send(self, *recs: Dict[str, Any]) -> Dict[str, Any]:
+        payload = {"v": 1, "dev": "CAB_A1B2C3", "fw": "3.0.0", "recs": list(recs)}
+        status, _, raw = self._req("POST", "/api/ingest", payload, {"X-Device-Key": "key-alpha"})
+        self.assertEqual(status, 200)
+        self.assertLess(len(raw), 1023)
+        return json.loads(raw)
+
+    def test_muted_truck_is_marked_until_it_warns_again(self) -> None:
+        def muted_now() -> bool:
+            _, _, raw = self._req("GET", "/api/fleet")
+            _, _, detail = self._req("GET", "/api/vehicles/CAB_A1B2C3")
+            in_list = json.loads(raw)["vehicles"][0]["muted"]
+            self.assertIs(json.loads(detail)["vehicle"]["muted"], in_list)
+            return in_list
+
+        self._send(_sample_record("1-1", ts_utc="2026-12-20T12:00:00Z"))
+        self.assertFalse(muted_now())
+        self._send(_sample_record("1-2", ts_utc="2026-12-20T12:10:00Z", muted=True))
+        self.assertTrue(muted_now())
+
+        # Neither an old record from the queue, nor a restart, nor another truck's trailer clears the mark
+        self._send(_sample_record("1-3", ts_utc="2026-12-20T12:05:00Z"))
+        self._send(_sample_record("1-4", ts_utc="2026-12-20T12:11:00Z", rec_type="boot"))
+        self._send(_sample_record("1-5", ts_utc="2026-12-20T12:12:00Z", unbound=True))
+        self.assertTrue(muted_now())
+
+        self._send(
+            _sample_record(
+                "1-6", ts_utc="2026-12-20T12:13:00Z", rec_type="alarm", wheel="P3-L", sev=3, hot_temp=112.0, muted=True
+            )
+        )
+        _, _, raw = self._req("GET", "/api/alerts")
+        self.assertTrue(json.loads(raw)["alerts"][0]["muted"])
+        self.assertIn("Тривоги вимкнено", self.srv.app.telegram.recent_messages()[0]["text"])
+
+        self._send(_sample_record("1-7", ts_utc="2026-12-20T12:14:00Z"))
+        self.assertFalse(muted_now())
+        rows = self.srv.app.storage._conn.execute("SELECT rec_id FROM telemetry_records WHERE muted = 1 ORDER BY id")
+        self.assertEqual([r["rec_id"] for r in rows], ["1-2", "1-6"])
 
     def test_hitch_history_and_priority_sorting(self) -> None:
         r1 = _sample_record("1-1", rec_type="state", tractor="TR_001", trailer="TL_042")
@@ -1554,6 +1651,70 @@ class TestIngestHttpServer(_HttpTestMixin, unittest.TestCase):
         p_after = {"v": 1, "dev": "CAB_A1B2C3", "fw": "3.0.0", "recs": [_sample_record("o-3")]}
         _, _, r_i3 = self._req("POST", "/api/ingest", p_after, {"X-Device-Key": "key-alpha"})
         self.assertIsNone(json.loads(r_i3)["fw"])
+
+    def _upload(self, data: bytes, **fields: Any) -> Tuple[int, Dict[str, Any]]:
+        body = {"version": "3.3.0", "activate": True, "data_b64": base64.b64encode(data).decode("ascii"), **fields}
+        status, _, raw = self._req("POST", "/api/ota/releases", body)
+        return status, json.loads(raw)
+
+    def test_ota_signature_is_checked_stored_and_offered(self) -> None:
+        image = b"\xe9signed image" * 64
+        sig = "0123456789abcdef" * 8
+        status, res = self._upload(image, sig=f" {sig.upper()}\n")
+        self.assertEqual((status, res["release"]["sig"]), (201, sig))
+        offer = {
+            "ver": "3.3.0",
+            "url": f"http://127.0.0.1:{self.port}/api/ota/download/3.3.0",
+            "sha256": hashlib.sha256(image).hexdigest(),
+            "size": len(image),
+            "sig": sig,
+        }
+        self.assertEqual(self._send(_sample_record("s-1"))["fw"], offer)
+
+        # A bad signature is refused before anything is replaced
+        for bad in (sig[:-1], sig + "0", "g" + sig[1:], f"sig={sig}", sig[:64] + " " + sig[64:], 128, True):
+            status, res = self._upload(b"another image", sig=bad)
+            self.assertEqual(status, 400, bad)
+            self.assertIn("128 hex", res["error"])
+        self.assertEqual(self._send(_sample_record("s-2"))["fw"], offer)
+        self.assertEqual(self._req("GET", "/api/ota/download/3.3.0")[2], image)
+
+        # A new image does not inherit the signature of the old one
+        for unsigned in ({}, {"sig": ""}, {"sig": None}):
+            status, res = self._upload(b"another image", **unsigned)
+            self.assertEqual((status, res["release"]["sig"]), (201, ""))
+        self.assertEqual(self._send(_sample_record("s-3"))["fw"]["sig"], "")
+
+        headers = {
+            "Content-Type": "application/octet-stream",
+            "X-FW-Version": "3.4.0",
+            "X-FW-Active": "1",
+            "X-FW-Sig": sig,
+        }
+        self.assertEqual(self._req("POST", "/api/ota/releases", image, headers)[0], 201)
+        offered = self._send(_sample_record("s-4"))["fw"]
+        self.assertEqual((offered["ver"], offered["sig"]), ("3.4.0", sig))
+        self.assertEqual(
+            self._req("POST", "/api/ota/releases", image, {**headers, "X-FW-Sig": "abc"})[0], 400
+        )
+
+    def test_reply_never_outgrows_the_buffer_of_the_cab(self) -> None:
+        # The longest values that cab_screen_v2 accepts: five records, 191 characters of address
+        self.assertEqual(self._upload(b"x" * 1000, version="999.999.999", sig="f" * 128)[0], 201)
+        tail = "/api/ota/download/999.999.999"
+        base = "https://fleet.example/"
+        recs = [_sample_record(f"4294967295-429496729{i}") for i in range(5)]
+        ids = [r["id"] for r in recs]
+        app = self.srv.app
+        app.config = dataclasses.replace(app.config, public_base_url=base + "a" * (191 - len(base + tail)))
+        reply = self._send(*recs)
+        self.assertEqual((reply["ack"], len(reply["fw"]["url"])), (ids, 191))
+
+        # When it does not fit, the offer gives way and the ack stays whole
+        app.config = dataclasses.replace(app.config, public_base_url=base + "a" * 700)
+        with mock.patch.object(server_module.sys, "stderr", io.StringIO()) as err:
+            self.assertEqual(self._send(*recs), {"ack": ids, "cfg": 1, "fw": None})
+        self.assertIn("update 999.999.999 not offered", err.getvalue())
 
     def test_fault_injection_modes_and_admin_token(self) -> None:
         self.assertEqual(self._req("POST", "/api/admin/fault-mode", {"mode": "http_500"})[0], 401)
