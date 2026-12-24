@@ -12,7 +12,7 @@ import { ContactActions } from '@/components/ContactActions';
 export const metadata = buildPageMetadata({
   locale: 'en',
   path: '/en/team/',
-  title: 'TechBIT Team — WheelGuard in Lviv, Ukraine',
+  title: 'TechBIT Team in Lviv, Ukraine',
   description:
     'Meet the TechBIT team behind WheelGuard in Lviv, Ukraine: Nazarii Doskochynskyi, Taras Nedoviz, and Matvii Ivkov.',
 });

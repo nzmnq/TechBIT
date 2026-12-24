@@ -115,6 +115,9 @@ export default function NotFound() {
             Ймовірно, адреса застаріла або містить помилку. Поверніться на головну сторінку WheelGuard або зателефонуйте нам напряму:{' '}
             <a href={CONTACTS.phoneHref}>{CONTACTS.phoneDisplay}</a>.
           </p>
+          <p className="wg-404-text" lang="en">
+            Page not found. The address may be out of date or mistyped. Go to the English home page or call us.
+          </p>
 
           <div className="wg-404-actions">
             <Link href="/" className="wg-404-btn-primary">

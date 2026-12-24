@@ -14,9 +14,9 @@ import { ArrowRightIcon } from '@/components/Icons';
 export const metadata = buildPageMetadata({
   locale: 'uk',
   path: '/yak-pratsiuie/',
-  title: 'Як працює система контролю коліс і гальм WheelGuard',
+  title: 'Як працює контроль гальм і ступиць',
   description:
-    'Як WheelGuard допомагає автопаркам виявляти перегрів гальм і знос підшипників у дорозі: без хибних тривог на спусках, без батарейок у колесах, з автоматичним підхопленням змінних причепів і 3.5″ екраном у кабіні.',
+    'Як WheelGuard стежить за гальмами й ступицями в дорозі: сигнал водію на екрані 3,5″, сповіщення диспетчера, без батарейок у колесах.',
 });
 
 export default function HowItWorksUkPage() {
@@ -64,7 +64,11 @@ export default function HowItWorksUkPage() {
             Колісні вузли вантажівки щодня працюють під впливом бруду, солі, води та перепадів температур. Системи з батарейками в колесах потребують регулярного обслуговування, часто розряджаються взимку та заважають під час шиномонтажу.
           </p>
           <p className="mt-3 text-sm leading-relaxed text-ink-secondary sm:text-base">
-            У WheelGuard основне обладнання захищене на рамі та живиться від штатної бортової мережі 24 В. Водночас причіп і кабіна працюють без жодних додаткових кабелів, тому перечеплення напівпричепа не вимагає від водія жодних дій.
+            У WheelGuard основне обладнання захищене на рамі та живиться від штатної бортової мережі 24 В. Водночас причіп і кабіна працюють без жодних додаткових кабелів, тому перечеплення напівпричепа не вимагає від водія жодних дій. Докладніше у статті про{' '}
+            <Link href="/statti/kontrol-koles-prychipa-koli-tiagachi-zminiuiutsia/" className="font-semibold text-accent-text underline">
+              контроль коліс причепа при зміні тягачів
+            </Link>
+            .
           </p>
         </div>
       </section>
@@ -103,6 +107,17 @@ export default function HowItWorksUkPage() {
             </article>
           ))}
         </div>
+        <p className="mt-5 max-w-[68ch] text-sm leading-relaxed text-ink-secondary sm:text-base">
+          Два випадки розібрано окремо:{' '}
+          <Link href="/statti/perehriv-halm-na-spuskakh-iak-vidriznyty-normu-vid-avarii/" className="font-semibold text-accent-text underline">
+            як відрізнити нагрів на спуску від несправності
+          </Link>{' '}
+          та{' '}
+          <Link href="/statti/pidklynyv-suport-na-furi-symptomy-i-dii-vodiia/" className="font-semibold text-accent-text underline">
+            чому водій не відчуває підклиненого супорта
+          </Link>
+          .
+        </p>
       </section>
 
       <section aria-labelledby="components-heading" className="mt-14">

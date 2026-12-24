@@ -7,7 +7,7 @@ import { ContactActions } from '@/components/ContactActions';
 export const metadata = buildPageMetadata({
   locale: 'en',
   path: '/en/contact/',
-  title: 'Contact TechBIT — WheelGuard Sales & Fleet Quotes',
+  title: 'Contact and Fleet Quotes',
   description:
     'Contact the TechBIT team (Lviv, Ukraine) for WheelGuard fleet quotes: +380 (96) 923-04-68, Telegram @Techbitcorp, Viber, and techbit.corp@gmail.com.',
 });

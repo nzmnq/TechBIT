@@ -14,9 +14,9 @@ import { ContactActions } from '@/components/ContactActions';
 export const metadata = buildPageMetadata({
   locale: 'en',
   path: '/en/how-it-works/',
-  title: 'How WheelGuard Works — Fleet Overview & Benefits',
+  title: 'How Wheel-End Monitoring Works',
   description:
-    'How WheelGuard monitors heavy truck and semi-trailer wheel ends in operation: false-alarm filtering on descents, zero hub batteries, automatic trailer recognition, and 3.5-inch cab display.',
+    'How WheelGuard monitors truck and semi-trailer wheel ends: descent false-alarm filtering, no wheel batteries, trailer recognition, 3.5-inch display.',
 });
 
 export default function EnHowItWorksPage() {

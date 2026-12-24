@@ -14,7 +14,7 @@ import { ArrowRightIcon } from '@/components/Icons';
 export const metadata = buildPageMetadata({
   locale: 'uk',
   path: '/pro-nas/',
-  title: 'Команда TechBIT — розробники WheelGuard у Львові',
+  title: 'Команда TechBIT зі Львова',
   description:
     'Хто створює систему контролю гальм, коліс і підшипників WheelGuard у Львові: Назарій Доскочинський, Тарас Недовіз і Матвій Івков. Прямий зв’язок для автопарків.',
 });

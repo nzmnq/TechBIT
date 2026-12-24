@@ -5,7 +5,7 @@ import { MDXRemote } from 'next-mdx-remote/rsc';
 import remarkGfm from 'remark-gfm';
 import { isArticlePhoto, rehypeArticleMedia } from '@/lib/article-media';
 import { getAllArticles, getArticleBySlug, type ArticleMeta } from '@/lib/articles';
-import { TEAM_MEMBERS } from '@/lib/site-config';
+import { BRAND, TEAM_MEMBERS } from '@/lib/site-config';
 import {
   buildArticleJsonLd,
   buildBreadcrumbJsonLd,
@@ -42,11 +42,14 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const { slug } = await params;
   const article = getArticleBySlug(slug);
   if (!article) return {};
+  const title = article.seoTitle || article.title;
 
   return buildPageMetadata({
     locale: 'uk',
     path: `/statti/${article.slug}/`,
-    title: article.title,
+    title,
+    // The template adds the brand; a title that names it already stays as it is.
+    useRawTitle: title.includes(BRAND.productName),
     description: article.description,
     type: 'article',
     publishedTime: article.datePublished,
@@ -60,9 +63,10 @@ export default async function ArticleDetailPage({ params }: PageProps) {
   if (!article) notFound();
 
   const author = getByline(article);
-  const related = getAllArticles()
-    .filter((item) => item.slug !== article.slug)
-    .slice(0, 3);
+  // The next three in the list, starting over at its end, so every article gets links.
+  const all = getAllArticles();
+  const position = all.findIndex((item) => item.slug === article.slug);
+  const related = [...all.slice(position + 1), ...all.slice(0, position)].slice(0, 3);
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6 lg:px-8">

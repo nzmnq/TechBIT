@@ -9,9 +9,9 @@ import { ArrowRightIcon } from '@/components/Icons';
 export const metadata = buildPageMetadata({
   locale: 'uk',
   path: '/porivniannia/',
-  title: 'Порівняння WheelGuard із TPMS, пірометром і термоковпачками',
+  title: 'Контроль гальм, TPMS і пірометр: порівняння',
   description:
-    'Порівняння системи контролю гальм і ступиць WheelGuard із ручним оглядом пірометром, шинною TPMS та термоіндикаторними накладками на гайки для комерційних автопарків.',
+    'Порівняння контролю гальм і ступиць WheelGuard з ручним оглядом пірометром, шинною TPMS та термоковпачками для комерційних автопарків.',
 });
 
 export default function ComparisonPage() {
@@ -59,7 +59,15 @@ export default function ComparisonPage() {
         <article className="surface-card rounded-2xl p-6">
           <h3 className="text-lg font-semibold text-ink">Коли потрібен WheelGuard?</h3>
           <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
-            Коли потрібно вчасно помічати перегрів супорта, руйнування підшипника ступиці та ризик пожежі в дорозі на тягачах і змінних напівпричепах — без батарейок у колесах і без ручної переприв’язки причепа.
+            Коли потрібно вчасно помічати перегрів супорта, руйнування підшипника ступиці та ризик пожежі в дорозі на тягачах і змінних напівпричепах — без батарейок у колесах і без ручної переприв’язки причепа. Як розвиваються ці поломки, читайте у статтях про{' '}
+            <Link href="/statti/iak-vchasno-pomityty-perehriv-stupytci/" className="font-semibold text-accent-text underline">
+              перегрів ступиці
+            </Link>{' '}
+            та{' '}
+            <Link href="/statti/pidklynyv-suport-na-furi-symptomy-i-dii-vodiia/" className="font-semibold text-accent-text underline">
+              підклинений супорт
+            </Link>
+            .
           </p>
         </article>
 

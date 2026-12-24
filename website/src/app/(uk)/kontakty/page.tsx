@@ -8,7 +8,7 @@ import { ContactActions } from '@/components/ContactActions';
 export const metadata = buildPageMetadata({
   locale: 'uk',
   path: '/kontakty/',
-  title: 'Контакти TechBIT — розрахунок WheelGuard',
+  title: 'Контакти та прорахунок для автопарків',
   description:
     'Прямі контакти команди TechBIT (Львів) для прорахунку WheelGuard: +380 (96) 923-04-68, Viber, Telegram @Techbitcorp, techbit.corp@gmail.com.',
 });
