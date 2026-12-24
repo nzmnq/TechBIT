@@ -16,6 +16,7 @@ import hmac
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import tempfile
 import threading
@@ -36,6 +37,17 @@ from .validator import (
 
 
 ALERT_TYPES = frozenset({"alarm", "moving_with_red", "module_lost", "trailer_changed"})
+
+# ECDSA P-256 r||s from firmware/scripts/ota_sign.py. The server checks only the format: it has no keys.
+OTA_SIG_RE = re.compile(r"[0-9a-f]{128}")
+
+# Columns that databases created before 2026-12-24 do not have
+ADDED_COLUMNS = (
+    ("devices", "muted", "INTEGER NOT NULL DEFAULT 0"),
+    ("telemetry_records", "muted", "INTEGER NOT NULL DEFAULT 0"),
+    ("alerts", "muted", "INTEGER NOT NULL DEFAULT 0"),
+    ("ota_releases", "sig", "TEXT NOT NULL DEFAULT ''"),
+)
 
 
 def _utc_now_iso() -> str:
@@ -104,6 +116,7 @@ class FleetStorage:
                     max_delta_c     REAL NOT NULL DEFAULT 0.0,
                     hottest_wheel   TEXT NOT NULL DEFAULT '',
                     alarm_reason    TEXT NOT NULL DEFAULT 'NORMAL',
+                    muted           INTEGER NOT NULL DEFAULT 0,
                     wheels_json     TEXT NOT NULL DEFAULT '[]',
                     total_records   INTEGER NOT NULL DEFAULT 0
                 );
@@ -122,6 +135,7 @@ class FleetStorage:
                     tractor_id      TEXT NOT NULL,
                     trailer_id      TEXT NOT NULL,
                     unbound         INTEGER NOT NULL DEFAULT 0,
+                    muted           INTEGER NOT NULL DEFAULT 0,
                     alarm_id        INTEGER NOT NULL DEFAULT 0,
                     wheel_code      TEXT NOT NULL DEFAULT '',
                     reason          TEXT NOT NULL DEFAULT 'NORMAL',
@@ -161,6 +175,7 @@ class FleetStorage:
                     tractor_id      TEXT NOT NULL,
                     trailer_id      TEXT NOT NULL,
                     unbound         INTEGER NOT NULL DEFAULT 0,
+                    muted           INTEGER NOT NULL DEFAULT 0,
                     alert_type      TEXT NOT NULL,
                     alarm_id        INTEGER NOT NULL DEFAULT 0,
                     severity        INTEGER NOT NULL DEFAULT 2,
@@ -202,6 +217,7 @@ class FleetStorage:
                     filename       TEXT NOT NULL,
                     size_bytes     INTEGER NOT NULL,
                     sha256         TEXT NOT NULL,
+                    sig            TEXT NOT NULL DEFAULT '',
                     notes          TEXT NOT NULL DEFAULT '',
                     is_active      INTEGER NOT NULL DEFAULT 0,
                     uploaded_utc   TEXT NOT NULL,
@@ -209,6 +225,9 @@ class FleetStorage:
                 );
                 """
             )
+            for table, column, definition in ADDED_COLUMNS:
+                if column not in {r["name"] for r in cur.execute(f"PRAGMA table_info({table})")}:
+                    cur.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
             self._conn.commit()
 
     def sync_configured_devices(self, devices: Dict[str, DeviceRecord]) -> List[str]:
@@ -480,6 +499,7 @@ class FleetStorage:
         data: bytes,
         ota_dir: Path,
         notes: str = "",
+        sig: str = "",
         activate: bool = False,
         max_bytes: int = 4 * 1024 * 1024,
     ) -> Dict[str, Any]:
@@ -490,6 +510,9 @@ class FleetStorage:
             raise ValueError("Firmware binary cannot be empty")
         if len(data) > max_bytes:
             raise ValueError(f"Firmware binary exceeds maximum size ({max_bytes} bytes)")
+        clean_sig = sig.strip().lower()
+        if clean_sig and not OTA_SIG_RE.fullmatch(clean_sig):
+            raise ValueError("Signature must be exactly 128 hex characters (the sig line from ota_sign.py)")
 
         sha256 = hashlib.sha256(data).hexdigest()
         now = _utc_now_iso()
@@ -520,17 +543,18 @@ class FleetStorage:
             cur.execute(
                 """
                 INSERT INTO ota_releases (
-                    version, filename, size_bytes, sha256, notes, is_active, uploaded_utc, download_count
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+                    version, filename, size_bytes, sha256, sig, notes, is_active, uploaded_utc, download_count
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
                 ON CONFLICT(version) DO UPDATE SET
                     filename = excluded.filename,
                     size_bytes = excluded.size_bytes,
                     sha256 = excluded.sha256,
+                    sig = excluded.sig,
                     notes = excluded.notes,
                     is_active = CASE WHEN excluded.is_active = 1 THEN 1 ELSE ota_releases.is_active END,
                     uploaded_utc = excluded.uploaded_utc
                 """,
-                (clean_ver, filename, len(data), sha256, clean_notes, 1 if activate else 0, now),
+                (clean_ver, filename, len(data), sha256, clean_sig, clean_notes, 1 if activate else 0, now),
             )
             row = cur.execute(
                 "SELECT * FROM ota_releases WHERE version = ?", (clean_ver,)
@@ -543,6 +567,7 @@ class FleetStorage:
             "filename": row["filename"],
             "size_bytes": int(row["size_bytes"]),
             "sha256": row["sha256"],
+            "sig": row["sig"],
             "notes": row["notes"],
             "is_active": bool(row["is_active"]),
             "uploaded_utc": row["uploaded_utc"],
@@ -723,9 +748,9 @@ class FleetStorage:
                     INSERT OR IGNORE INTO telemetry_records (
                         dev_id, rec_id, ts_utc, received_utc, rec_type,
                         lat, lon, kmh, vbus, tractor_id, trailer_id,
-                        unbound, alarm_id, wheel_code, reason,
+                        unbound, muted, alarm_id, wheel_code, reason,
                         severity, max_temp_c, max_delta_c, hottest_wheel, wheels_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         batch.dev_id,
@@ -740,6 +765,7 @@ class FleetStorage:
                         rec.tractor,
                         rec.trailer,
                         1 if rec.unbound else 0,
+                        1 if rec.muted else 0,
                         rec.alarm_id,
                         rec.wheel,
                         rec.reason,
@@ -812,6 +838,7 @@ class FleetStorage:
                             max_delta_c     = CASE WHEN ? != '[]' THEN ? ELSE max_delta_c END,
                             hottest_wheel   = CASE WHEN ? != '' THEN ? ELSE hottest_wheel END,
                             alarm_reason    = CASE WHEN ? = 'boot' THEN alarm_reason ELSE ? END,
+                            muted           = CASE WHEN ? = 'boot' THEN muted ELSE ? END,
                             wheels_json     = CASE WHEN ? != '[]' THEN ? ELSE wheels_json END,
                             total_records   = total_records + 1
                         WHERE dev_id = ?
@@ -836,6 +863,8 @@ class FleetStorage:
                             rec.hottest_wheel,
                             rec.rec_type,
                             rec.reason,
+                            rec.rec_type,
+                            1 if rec.muted else 0,
                             wheels_json,
                             wheels_json,
                             batch.dev_id,
@@ -865,10 +894,10 @@ class FleetStorage:
                         """
                         INSERT OR IGNORE INTO alerts (
                             dev_id, rec_id, ts_utc, received_utc, fleet_name,
-                            tractor_id, trailer_id, unbound, alert_type, alarm_id,
+                            tractor_id, trailer_id, unbound, muted, alert_type, alarm_id,
                             severity, wheel_code, reason, max_temp_c, max_delta_c,
                             kmh, lat, lon
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             batch.dev_id,
@@ -879,6 +908,7 @@ class FleetStorage:
                             rec.tractor or cur_tractor,
                             rec.trailer,
                             1 if rec.unbound else 0,
+                            1 if rec.muted else 0,
                             rec.rec_type,
                             rec.alarm_id,
                             alert_sev,
@@ -933,6 +963,7 @@ class FleetStorage:
             "tractor": row["tractor_id"],
             "trailer": row["trailer_id"],
             "unbound": bool(row["unbound"]),
+            "muted": bool(row["muted"]),
             "type": alert_type,
             "type_uk": EVENT_TYPE_UK.get(alert_type, alert_type),
             "alarm_id": row["alarm_id"],
@@ -1005,6 +1036,7 @@ class FleetStorage:
             "hottest_wheel_uk": format_wheel_uk(row["hottest_wheel"]),
             "reason": row["alarm_reason"],
             "reason_uk": translate_reason_uk(row["alarm_reason"]),
+            "muted": bool(row["muted"]),
             "wheels": wheels,
             "total_records": row["total_records"],
         }

@@ -64,6 +64,10 @@ def format_telegram_alert(alert: Dict[str, Any], public_base_url: str = "") -> T
         if metrics:
             lines.append("Показники: " + " · ".join(metrics))
 
+    # The flag is about the modules of this truck, so it says nothing about another truck's trailer
+    if alert.get("muted") and not unbound and alert_type != "trailer_changed":
+        lines.append("Тривоги вимкнено (пробний режим): прилад міг не попередити водія")
+
     if lat is not None and lon is not None:
         lines.append(f"Карта: https://maps.google.com/?q={lat:.5f},{lon:.5f}")
     if public_base_url:

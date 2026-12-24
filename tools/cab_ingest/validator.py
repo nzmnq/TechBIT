@@ -112,6 +112,7 @@ class IngestRecord:
     max_delta_c: float
     hottest_wheel: str
     severity: int  # 0=green, 2=yellow, 3=red
+    muted: bool = False  # A module of this truck only records its alarms (silent pilot)
 
 
 @dataclass(frozen=True)
@@ -397,6 +398,7 @@ def validate_ingest_batch(payload: Any) -> IngestBatch:
                 max_delta_c=max_delta,
                 hottest_wheel=hottest,
                 severity=sev,
+                muted=item.get("muted") is True,
             )
         )
 

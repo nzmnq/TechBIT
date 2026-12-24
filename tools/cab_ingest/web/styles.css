@@ -728,6 +728,10 @@ html[data-theme="night"] #icon-moon {
   color: var(--text);
 }
 
+.ti-muted {
+  align-self: flex-start;
+}
+
 .ti-vbus-warn {
   color: var(--warn);
   font-weight: 600;
@@ -858,6 +862,13 @@ html[data-theme="night"] #icon-moon {
 .status-badge.st-yellow { background: var(--warn-tint); color: var(--warn); }
 .status-badge.st-red { background: var(--danger-tint); color: var(--danger); }
 .status-badge.st-offline { background: var(--offline-tint); color: var(--offline); }
+
+.vh-muted-note {
+  margin: 4px 0 0;
+  max-width: 48ch;
+  font-size: 12px;
+  color: var(--warn);
+}
 
 .vh-metrics {
   margin: 0;
@@ -1540,6 +1551,18 @@ html[data-theme="night"] .map-tiles {
   min-width: 0;
 }
 
+.ota-sig-field {
+  flex: 0 0 auto;
+}
+
+.ota-sig-field input[type="text"] {
+  font-family: var(--font-mono);
+}
+
+.ota-sig-field .ota-meta {
+  margin: 0;
+}
+
 .ota-form input[type="file"] {
   font-size: 12px;
   color: var(--text);
@@ -1560,6 +1583,10 @@ html[data-theme="night"] .map-tiles {
   display: flex;
   gap: 5px;
   flex-wrap: wrap;
+}
+
+.ops-status .ti-badge {
+  margin-right: 6px;
 }
 
 .ota-list {

@@ -193,8 +193,10 @@
               <div class="vh-title-row">
                 <h1 class="vh-title tabular-nums" id="vh-pair">TR_001 · TL_042</h1>
                 <span class="status-badge" id="vh-status-badge">В нормі</span>
+                <span class="status-badge st-yellow" id="vh-muted-badge" hidden>Тривоги вимкнено</span>
               </div>
               <p class="vh-meta" id="vh-sub">—</p>
+              <p class="vh-muted-note" id="vh-muted-note" hidden>Пробний режим: модуль записує тривоги лише у свою пам'ять. Ні водій, ні диспетчер їх не отримують, тож стежте за температурами самі.</p>
             </div>
 
             <dl class="vh-metrics">
@@ -406,6 +408,11 @@
                       <label for="ota-notes">Коментар релізу</label>
                       <input type="text" id="ota-notes" placeholder="Пороги підшипника">
                     </div>
+                  </div>
+                  <div class="form-grid-field ota-sig-field">
+                    <label for="ota-sig">Підпис (рядок sig з ota_sign.py)</label>
+                    <input type="text" id="ota-sig" placeholder="128 шістнадцяткових символів" pattern="\s*[0-9a-fA-F]{128}\s*" title="Рівно 128 шістнадцяткових символів, без «sig=»" autocomplete="off" spellcheck="false" aria-describedby="ota-sig-hint">
+                    <p class="ota-meta" id="ota-sig-hint">Без підпису реліз збережеться, але кабіни його не встановлять.</p>
                   </div>
                   <div class="ota-form-row">
                     <div class="form-grid-field">

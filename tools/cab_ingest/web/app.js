@@ -4,6 +4,8 @@
 
   const SVG_NS = "http://www.w3.org/2000/svg";
   const MAX_OTA_BYTES = 4 * 1024 * 1024;
+  const UNSIGNED_TEXT = "Без підпису: кабіни відмовлять";
+  const MUTED_TEXT = "Тривоги вимкнено";
 
   const ML_LABELS = [
     { key: "brake_caliper", text: "Супорт / гальмо" },
@@ -452,6 +454,7 @@
       bot.appendChild(leftInfo);
       bot.appendChild(el("span", "tabular-nums", formatAgeUk(v.age_sec)));
       btn.appendChild(bot);
+      if (v.muted) btn.appendChild(el("span", "ti-badge ti-muted st-yellow", MUTED_TEXT));
 
       itemWrap.appendChild(btn);
       listEl.appendChild(itemWrap);
@@ -470,6 +473,8 @@
     const badge = $("vh-status-badge");
     badge.textContent = meta.label;
     badge.className = "status-badge " + meta.cls;
+    $("vh-muted-badge").hidden = !v.muted;
+    $("vh-muted-note").hidden = !v.muted;
 
     $("vh-sub").textContent =
       (v.label ? v.label + " · " : "") +
@@ -1079,6 +1084,8 @@
       title.appendChild(el("span", "ti-badge " + badgeCls, a.type_uk));
       if (a.unbound) {
         title.appendChild(el("span", "ti-badge st-yellow", "Чужий причіп"));
+      } else if (a.muted) {
+        title.appendChild(el("span", "ti-badge st-yellow", MUTED_TEXT));
       }
       head.appendChild(title);
       head.appendChild(el("span", "ar-time tabular-nums", formatShortTime(a.ts_utc) + " UTC"));
@@ -1272,6 +1279,7 @@
           `Активна роздача: v${state.activeOta.version} (${formatBytes(state.activeOta.size_bytes)}, завантажень: ${state.activeOta.download_count}) `
         )
       );
+      if (!state.activeOta.sig) statusEl.appendChild(el("span", "ti-badge st-yellow", UNSIGNED_TEXT));
       const pauseBtn = el("button", "btn btn-sm btn-secondary", "Призупинити OTA");
       pauseBtn.type = "button";
       pauseBtn.addEventListener("click", async () => {
@@ -1304,9 +1312,14 @@
       if (rel.is_active) {
         top.appendChild(el("span", "ti-badge st-ok", "Активна"));
       }
+      if (!rel.sig) {
+        top.appendChild(el("span", "ti-badge st-yellow", UNSIGNED_TEXT));
+      }
       info.appendChild(top);
       const meta =
-        `${formatBytes(rel.size_bytes)} · SHA256 ${rel.sha256.slice(0, 12)}… · Завантажень: ${rel.download_count}` +
+        `${formatBytes(rel.size_bytes)} · SHA256 ${rel.sha256.slice(0, 12)}…` +
+        (rel.sig ? ` · Підпис ${rel.sig.slice(0, 12)}…` : "") +
+        ` · Завантажень: ${rel.download_count}` +
         (rel.notes ? " · " + rel.notes : "");
       info.appendChild(el("div", "ota-meta tabular-nums", meta));
       box.appendChild(info);
@@ -1317,7 +1330,7 @@
         actBtn.addEventListener("click", async () => {
           try {
             await apiPost("/api/ota/releases/" + encodeURIComponent(rel.version) + "/activate", {});
-            showToast("Активовано OTA v" + rel.version);
+            showToast("Активовано OTA v" + rel.version + (rel.sig ? "" : ". " + UNSIGNED_TEXT));
             await refreshAll();
           } catch (err) {
             showToast("Помилка активації: " + err.message);
@@ -1624,13 +1637,15 @@
         const res = await apiPost("/api/ota/releases", {
           version: $("ota-version").value.trim(),
           notes: $("ota-notes").value.trim(),
+          sig: $("ota-sig").value.trim(),
           activate: $("ota-activate").checked,
           data_b64,
         });
         $("ota-version").value = "";
         $("ota-notes").value = "";
+        $("ota-sig").value = "";
         fileInput.value = "";
-        showToast("Завантажено OTA v" + res.release.version);
+        showToast("Завантажено OTA v" + res.release.version + (res.release.sig ? "" : ". " + UNSIGNED_TEXT));
         await refreshAll();
       } catch (err) {
         showToast("Помилка OTA: " + err.message);

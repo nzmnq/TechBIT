@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS devices (
     max_delta_c     REAL NOT NULL DEFAULT 0.0,
     hottest_wheel   TEXT NOT NULL DEFAULT '',
     alarm_reason    TEXT NOT NULL DEFAULT 'NORMAL',
+    muted           BOOLEAN NOT NULL DEFAULT FALSE,
     wheels_json     JSONB NOT NULL DEFAULT '[]'::jsonb,
     total_records   BIGINT NOT NULL DEFAULT 0
 );
@@ -41,6 +42,7 @@ CREATE TABLE IF NOT EXISTS telemetry_records (
     tractor_id      TEXT NOT NULL,
     trailer_id      TEXT NOT NULL,
     unbound         BOOLEAN NOT NULL DEFAULT FALSE,
+    muted           BOOLEAN NOT NULL DEFAULT FALSE,
     alarm_id        INTEGER NOT NULL DEFAULT 0,
     wheel_code      TEXT NOT NULL DEFAULT '',
     reason          TEXT NOT NULL DEFAULT 'NORMAL',
@@ -88,6 +90,7 @@ CREATE TABLE IF NOT EXISTS alerts (
     tractor_id      TEXT NOT NULL,
     trailer_id      TEXT NOT NULL,
     unbound         BOOLEAN NOT NULL DEFAULT FALSE,
+    muted           BOOLEAN NOT NULL DEFAULT FALSE,
     alert_type      TEXT NOT NULL,
     alarm_id        INTEGER NOT NULL DEFAULT 0,
     severity        SMALLINT NOT NULL DEFAULT 2,
@@ -129,6 +132,7 @@ CREATE TABLE IF NOT EXISTS ota_releases (
     filename       TEXT NOT NULL,
     size_bytes     INTEGER NOT NULL,
     sha256         TEXT NOT NULL,
+    sig            TEXT NOT NULL DEFAULT '',
     notes          TEXT NOT NULL DEFAULT '',
     is_active      BOOLEAN NOT NULL DEFAULT FALSE,
     uploaded_utc   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
