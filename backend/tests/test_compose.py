@@ -7,7 +7,7 @@ import pytest
 import yaml
 from aiogram.types import MessageEntity
 
-from app.articles.compose import compose, plain_text, render_file
+from app.articles.compose import PictureRef, compose, cut_at_pictures, plain_text, render_file
 from app.articles.models import BlockKind
 from app.articles.types import Article, BlockView, Byline, MediaInfo
 from app.telegram.markdown import to_markdown
@@ -445,3 +445,35 @@ def test_file_without_a_body_ends_with_one_newline():
     file = render(article(text("Гальма\n\nВступ.")))
     assert file.endswith("keywords: []\n---\n")
     assert json.loads(file.split("title: ")[1].split("\n")[0]) == "Гальма"
+
+
+@pytest.mark.parametrize(
+    ("markdown", "parts", "inside"),
+    [
+        ("А\n\n![x](f/1.jpg)\n\nБ", ["А", [("f/1.jpg", "x")], "Б"], []),
+        (
+            "А\n![](1.jpg) ![](2.jpg)\n![](3.jpg)\nБ",
+            ["А", [("1.jpg", ""), ("2.jpg", ""), ("3.jpg", "")], "Б"],
+            [],
+        ),
+        ("![](1.jpg)\n\n![](2.jpg)", [[("1.jpg", "")], [("2.jpg", "")]], []),
+        (r"![*а* \*](<C:/мої фото/1.jpg> 'т')", [[("C:/мої фото/1.jpg", "а *")]], []),
+        ("![](file:///a/1.jpg)", [[("file:///a/1.jpg", "")]], []),
+        ("![](https://x.ua/1.jpg)", ["![](https://x.ua/1.jpg)"], []),
+        ("![](data:image/png;base64,AA)", ["![](data:image/png;base64,AA)"], []),
+        ("```\n![](1.jpg)\n```\n`![](2.jpg)`", ["```\n![](1.jpg)\n```\n`![](2.jpg)`"], []),
+        ("- а ![](1.jpg)\n\n> ![](2.jpg)", ["- а ![](1.jpg)\n\n> ![](2.jpg)"], ["1.jpg", "2.jpg"]),
+    ],
+)
+def test_text_is_cut_at_local_pictures(markdown, parts, inside):
+    expected = [part if isinstance(part, str) else [PictureRef(*ref) for ref in part] for part in parts]
+    assert cut_at_pictures(markdown) == (expected, inside)
+
+
+@pytest.mark.parametrize(
+    "piece", ["![", "![](", "![](a)", "![](a) x", "![a](b ", "!", "\\", "- ![](a)\n", "![](a)\n"]
+)
+def test_cutting_is_fast_on_hostile_text(piece):
+    started = time.perf_counter()
+    cut_at_pictures(piece * (200_000 // len(piece)))
+    assert time.perf_counter() - started < 2

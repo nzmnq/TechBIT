@@ -50,6 +50,14 @@ class Piece:
     text: str
 
 
+@dataclass(frozen=True, slots=True)
+class PictureRef:
+    """A place for a picture: ![label](path)."""
+
+    path: str
+    label: str
+
+
 # The text may come from anyone who knows a webhook address, so no pattern may be slow on hostile
 # input: possessive quantifiers ("++", "*+") and "not the next mark" conditions keep them linear.
 _FENCE = re.compile(r" {0,3}(?P<mark>`{3,}+(?=[^`]*$)|~{3,}+)")
@@ -71,6 +79,7 @@ _TARGET = (
 _ESCAPED = re.compile(rf"\\(?P<char>[{re.escape(string.punctuation)}])|{CODE_SPAN}")
 _LINK = re.compile(rf"!?{_LABEL}{_TARGET}")
 _IMAGE = re.compile(rf"(?P<skip>\\.|{CODE_SPAN})|(?P<bangs>!++)(?:{_LABEL}{_TARGET}|(?P<open>(?=\[)))?")
+_PICTURE = re.compile(rf"\s*+!{_LABEL}{_TARGET}")
 _TOP_HEADING = re.compile(rf"^({_NESTED}*+ {{0,3}})#(?=\s|$)", re.MULTILINE)
 _LINE_MARKS = re.compile(r"^[^\S\n]*+(?:(?:>|(?:[-*+]|#{1,6})[^\S\n])[^\S\n]*+)++", re.MULTILINE)
 _HEADING_END = re.compile(r"^([^\S\n]*+#{1,6}[^\S\n].*?)[^\S\n]#++[^\S\n]*+$", re.MULTILINE)
@@ -184,6 +193,58 @@ def subheading(line: str) -> str | None:
     if not re.search(r"\w", plain) or len(plain) > MAX_TITLE or plain[-1] in ".!;,":
         return None
     return "## " + _BOLD.sub(r"\1", line.strip())
+
+
+def _local(url: str) -> bool:
+    """A path to a file on the author's computer, not an address. "C:" is a disk, not a scheme."""
+    return bool(url) and not re.match(r"(?!file:|attachment:)[a-z][a-z0-9+.-]+:|//|#", url, re.IGNORECASE)
+
+
+def _pictures_in(line: str) -> list[PictureRef]:
+    """The pictures of a line that holds nothing else."""
+    refs = []
+    end = 0
+    while match := _PICTURE.match(line, end):
+        path = match["url"].strip("<>")
+        if not _local(path):
+            return []
+        refs.append(PictureRef(path, plain_text(match["label"])))
+        end = match.end()
+    return [] if line[end:].strip() else refs
+
+
+def cut_at_pictures(markdown: str) -> tuple[list[str | list[PictureRef]], list[str]]:
+    """Cuts a text at the lines of pictures that lie in files next to it.
+
+    Pictures of one paragraph come together. The second result is the paths of the pictures that
+    stand inside a sentence, a list, a quote or a table and so cannot be cut out.
+    """
+    parts: list[str | list[PictureRef]] = []
+    inside: list[str] = []
+    text: list[str] = []
+    joined = False  # the previous line was a line of pictures too
+
+    def close() -> None:
+        if any(line.strip() for line in text):
+            parts.append("\n".join(text).strip("\n"))
+        text.clear()
+
+    for kind, lines in split(markdown):
+        if kind is Kind.TEXT and (refs := _pictures_in(lines[0])):
+            close()
+            if joined:
+                parts[-1].extend(refs)
+            else:
+                parts.append(refs)
+            joined = True
+            continue
+        joined = False
+        text += lines
+        if kind is not Kind.CODE:
+            found = (match["url"] for match in _IMAGE.finditer("\n".join(lines)) if not match["skip"])
+            inside += [url.strip("<>") for url in found if url and _local(url.strip("<>"))]
+    close()
+    return parts, inside
 
 
 def shorten(text: str, limit: int) -> str:
@@ -358,7 +419,7 @@ def compose(blocks: list[BlockView], *, title: str | None, byline: Byline, categ
     if not title and len(first_line) > MAX_TITLE:
         warnings.append(
             f"Перший рядок довший за {MAX_TITLE} символів, тому він лишився в тексті, а заголовок "
-            "скорочено. Щоб написати свій, натисніть кнопку «Заголовок»."
+            "скорочено. Свій можна написати кнопкою під карткою («Заголовок» або «Ще», «Змінити заголовок»)."
         )
         first_line = shorten(first_line, SHORT_TITLE)
     title = title or first_line
