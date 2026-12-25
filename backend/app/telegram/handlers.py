@@ -12,11 +12,13 @@ from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramFor
 from aiogram.filters import Command, CommandObject, ExceptionTypeFilter
 from aiogram.filters.callback_data import CallbackData
 from aiogram.types import (
+    BufferedInputFile,
     CallbackQuery,
     CopyTextButton,
     ErrorEvent,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    InputMediaPhoto,
     Message,
 )
 from sqlalchemy import func, select
@@ -32,7 +34,7 @@ from app.db import Sessions
 from app.hooks import service as hooks
 from app.hooks.models import Webhook
 from app.hooks.service import HookError
-from app.telegram import access, alarms, intake, preview, profile
+from app.telegram import access, alarms, intake, picture, preview, profile
 from app.telegram.access import Access, AccessButton, answer_press, later
 from app.telegram.cards import (
     CONFIRMATIONS,
@@ -41,18 +43,24 @@ from app.telegram.cards import (
     Action,
     DraftButton,
     SendButton,
+    SwapButton,
     bold,
     button,
+    counted,
     cut,
     fit,
     menu,
     moment,
+    moved_to,
+    name_of,
     offers,
     plural,
     question,
     render,
+    swap_view,
     title_of,
     version_of,
+    version_of_media,
 )
 from app.telegram.worker import remove_card
 from app.users.models import User
@@ -62,6 +70,7 @@ logger = logging.getLogger(__name__)
 ONLY_ADMIN = "Це може лише адміністратор."
 REMOVED_ALREADY = "Чернетка вже змінилася, тому більше нічого не прибрано. Перегляньте оновлену картку."
 CHANGED = "Чернетка змінилася. Перегляньте оновлену картку й натисніть кнопку ще раз."
+NUMBERS_CHANGED = "Чернетка змінилася. Перегляньте оновлену картинку й виберіть ще раз."
 SERVICE_MESSAGES = F.pinned_message | F.message_auto_delete_timer_changed | F.chat_background_set
 
 START = """Надішліть статтю звичайними повідомленнями.
@@ -106,12 +115,36 @@ def _starts_with_command(message: Message) -> bool:
     return any(entity.type == "bot_command" and entity.offset == 0 for entity in message.entities or [])
 
 
-async def greet(message: Message, command: CommandObject, bot: Bot, sessions: Sessions, user: User) -> None:
+async def greet(
+    message: Message, command: CommandObject, bot: Bot, sessions: Sessions, settings: Settings, user: User
+) -> None:
     text = START + (START_ADMIN if user.is_admin else START_AUTHOR)
     await message.answer(text + HELP if command.command == "help" else text)
     if user.is_admin:
         await profile.show_admin_commands(bot, message.chat.id)
         await access.send_waiting(bot, sessions, message.chat.id)
+    if command.command == "start":
+        await _remind(message, sessions, settings, user)
+
+
+async def _remind(message: Message, sessions: Sessions, settings: Settings, user: User) -> None:
+    """In a cleared chat nothing else shows that a draft is still open."""
+    async with sessions() as session:
+        draft = await intake.started(session, user)
+        if draft is None:
+            return
+        intake.write_into(await intake.state_of(session, user), draft.id)
+        await session.commit()
+    name = name_of(draft, assemble(draft, settings.media_dir))
+    since = moment(draft.created_at, settings)
+    rows = [
+        [button("Продовжити", Action.OPEN, draft.id)],
+        [button("Нова стаття", Action.NEW, draft.id)],
+    ]
+    await message.answer(
+        f"Відкрита чернетка {name}, почата {since}. Нові повідомлення йдуть у неї.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
 
 
 async def unknown_command(message: Message) -> None:
@@ -182,7 +215,7 @@ async def _open(
     if not user.is_admin and draft.author_id != user.id:
         raise DraftError("Це чернетка іншої людини.")
     if draft.status is Status.DELETED:
-        raise DraftError("Цю чернетку видалено.")
+        raise DraftError(moved_to(draft) if draft.asks_draft_id else "Цю чернетку видалено.")
     answer = ""
     if draft.status is Status.COLLECTING and draft.author_id == user.id:
         (await intake.state_of(session, user)).open_draft_id = draft.id
@@ -207,6 +240,11 @@ def _move_card(draft: Draft, chat_id: int) -> DraftCard | None:
 # Buttons under a draft
 
 
+def _require_author(draft: Draft, actor: User) -> None:
+    if draft.author_id != actor.id:
+        raise DraftError("Це не ваша чернетка.")
+
+
 async def _apply(session: AsyncSession, draft: Draft, actor: User, action: Action) -> str:
     """Change the draft and return a short answer for the person."""
     match action:
@@ -227,7 +265,71 @@ async def _apply(session: AsyncSession, draft: Draft, actor: User, action: Actio
             if not offers(draft, actor, Action.PREVIEW):
                 raise DraftError("Зараз цю чернетку переглянути не можна.")
             return "Показую статтю тут, у чаті."
+        case Action.NEW | Action.APART | Action.JOIN:
+            return await _sort_out(session, draft, actor, action)
     raise DraftError("Ця кнопка вже не діє.")
+
+
+def _answered(draft: Draft) -> str:
+    """What to say when the author has already chosen: a double tap is not a mistake."""
+    if draft.asks_draft_id and draft.status is Status.DELETED:
+        return f"Ви вже відповіли: усе додано до чернетки №{draft.asks_draft_id}."
+    if not draft.asks_draft_id and draft.status is Status.COLLECTING:
+        return f"Ви вже відповіли: це окрема чернетка №{draft.id}."
+    return ""
+
+
+async def _sort_out(session: AsyncSession, draft: Draft, actor: User, action: Action) -> str:
+    """What belongs to which article. Every answer also says where the next messages go."""
+    _require_author(draft, actor)
+    state = await intake.state_of(session, actor)
+    if action is Action.NEW:
+        current = await intake.started(session, actor)
+        if current and current.id != draft.id:
+            raise DraftError(
+                f"Ця кнопка вже не діє: зараз відкрита чернетка №{current.id}. Надішліть /start ще раз."
+            )
+        intake.write_into(state, None)
+        return "Наступне повідомлення почне нову статтю."
+    if answer := _answered(draft):
+        return answer
+    if action is Action.APART:
+        await service.keep_apart(session, draft, actor)
+        intake.write_into(state, draft.id)
+        return f"Гаразд, це окрема чернетка №{draft.id}. Нові повідомлення йдуть у неї."
+    older = draft.asks_draft_id
+    await service.join(session, draft, actor)
+    intake.write_into(state, older)
+    return f"Додано до чернетки №{older}. Нові повідомлення йдуть у неї."
+
+
+async def _take_along(
+    callback: CallbackQuery, pressed: SendButton, sessions: Sessions, settings: Settings, user: User
+) -> None:
+    """An article of its own, together with the photos that came right before the file."""
+    files, older = [], None
+    async with sessions() as session:
+        draft = await service.get(session, pressed.draft_id, lock=True)
+        actor = await session.get(User, user.id)
+        _require_author(draft, actor)
+        answer = _answered(draft)
+        if not answer:
+            service.require_open(draft, actor)
+            older = await service.get(session, draft.asks_draft_id, lock=True)
+            loose = service.loose_media(older)
+            if pressed.seen != version_of_media(loose):
+                service.touch(draft)
+                await session.commit()
+                raise DraftError(CHANGED)
+            files = await service.take_along(session, draft, older, actor)
+            intake.write_into(await intake.state_of(session, actor), draft.id)
+            await session.commit()
+            answer = f"Гаразд, {counted(loose)} тепер у чернетці №{draft.id}. "
+            answer += "Нові повідомлення йдуть у неї."
+    media.remove_file(settings.media_dir, *files)
+    if older and older.status is Status.DELETED:
+        media.remove_files(settings.media_dir, older.id)
+    await answer_press(callback, answer)
 
 
 async def _withdraw(sessions: Sessions, publisher: Publisher | None, draft_id: int, actor: User) -> str:
@@ -258,6 +360,13 @@ async def press_draft_button(
     if action is Action.WITHDRAW:
         await answer_press(callback, await _withdraw(sessions, publisher, draft_id, user))
         return
+    if action is Action.SWAP:
+        await _show_numbered(callback, draft_id, sessions, settings, user)
+        return
+    if action is Action.DONE:
+        await answer_press(callback)
+        await _put_away(callback)
+        return
     chat_id, old_card = callback.from_user.id, None
     async with sessions() as session:
         draft = await service.get(session, draft_id, lock=True)
@@ -280,6 +389,13 @@ async def press_draft_button(
         assembled = assemble(draft, settings.media_dir)
         # Uploading a video must not hold up other messages.
         later(_show_all(bot, sessions, chat_id, draft_id, assembled, service.media_pending(draft)))
+    elif action is Action.NEW:
+        if draft.status is Status.COLLECTING and (draft.blocks or draft.title):
+            name = name_of(draft, assemble(draft, settings.media_dir))
+            answer += f" Чернетка {escape(name, quote=False)} лишилася в /drafts."
+        await _replace(callback, answer)
+    elif action is Action.JOIN and draft.status is Status.DELETED:
+        media.remove_files(settings.media_dir, draft_id)
 
 
 async def _show_all(
@@ -297,20 +413,30 @@ async def _show_all(
         await remove_card(bot, old)
 
 
-async def _remove_last(
+async def _remove(
     callback: CallbackQuery, pressed: SendButton, sessions: Sessions, settings: Settings, user: User
 ) -> None:
+    """The last part, or the ordinary photos for which files with names have left no place."""
     async with sessions() as session:
         draft = await service.get(session, pressed.draft_id, lock=True)
         if pressed.seen != version_of(draft):  # the second tap of a double one must not remove one more part
             service.touch(draft)
             await session.commit()
             raise DraftError(REMOVED_ALREADY)
-        block = await service.remove_last(session, draft, await session.get(User, user.id))
+        actor = await session.get(User, user.id)
+        if pressed.action is Action.REMOVE_NAMELESS:
+            spare = assemble(draft, settings.media_dir).spare
+            blocks = [block for block in draft.blocks if block.id in spare]
+            await service.remove(session, draft, actor, blocks)
+            what = f"{counted(blocks)} без {'назви' if len(blocks) == 1 else 'назв'}"
+        else:
+            last = await service.remove_last(session, draft, actor)
+            blocks = [last]
+            what = f"текст «{cut(last.text, 60)}»" if last.kind is BlockKind.TEXT else MEDIA_NAMES[last.kind]
         await session.commit()
     # Otherwise the removed files would still count towards the limit of the author.
-    media.remove_file(settings.media_dir, block.file_path, block.poster_path)
-    what = f"текст «{cut(block.text, 60)}»" if block.kind is BlockKind.TEXT else MEDIA_NAMES[block.kind]
+    for block in blocks:
+        media.remove_file(settings.media_dir, block.file_path, block.poster_path)
     await answer_press(callback, f"Прибрано {what}.")
 
 
@@ -320,9 +446,10 @@ async def _turn(
     """Only the buttons change. The next change of the draft brings the first ones back by itself."""
     async with sessions() as session:
         draft = await service.get(session, pressed.draft_id, lock=True)
-        keyboard = menu(draft, user)
+        assembled = assemble(draft, settings.media_dir)
+        keyboard = menu(draft, user, assembled)
         if pressed.action is Action.BACK:
-            keyboard = render(draft, assemble(draft, settings.media_dir), user, settings).keyboard
+            keyboard = render(draft, assembled, user, settings).keyboard
         elif keyboard is None:
             raise DraftError("Ця кнопка вже не діє.")
         if pressed.seen != version_of(draft):
@@ -356,6 +483,80 @@ async def _replace(callback: CallbackQuery, text: str, keyboard: InlineKeyboardM
         logger.info("Message under a button was not updated: %s", error)
 
 
+# Photos that change places
+
+
+def _require_photos(draft: Draft, actor: User, settings: Settings) -> Assembled:
+    service.require_open(draft, actor)
+    assembled = assemble(draft, settings.media_dir)
+    if len(assembled.movable) < 2:
+        raise DraftError("Зараз тут немає двох фото, які можна поміняти місцями.")
+    return assembled
+
+
+async def _numbered(assembled: Assembled) -> BufferedInputFile:
+    photos = [photo.source for photo in assembled.movable]
+    return BufferedInputFile(await asyncio.to_thread(picture.draw_numbered, photos), "photos.jpg")
+
+
+async def _show_numbered(
+    callback: CallbackQuery, draft_id: int, sessions: Sessions, settings: Settings, user: User
+) -> None:
+    async with sessions() as session:
+        draft = await service.get(session, draft_id, lock=True)
+        assembled = _require_photos(draft, user, settings)
+        service.touch(draft)  # the menu under the card closes
+        await session.commit()
+    await answer_press(callback)
+    text, keyboard = swap_view(draft, assembled)
+    photos = await _numbered(assembled)
+    await callback.bot.send_photo(callback.from_user.id, photos, caption=text, reply_markup=keyboard)
+
+
+async def press_swap_button(
+    callback: CallbackQuery, callback_data: SwapButton, sessions: Sessions, settings: Settings, user: User
+) -> None:
+    """The first number is only marked, the second one changes the article."""
+    first, second, refusal = callback_data.first, callback_data.second, None
+    async with sessions() as session:
+        draft = await service.get(session, callback_data.draft_id, lock=True)
+        assembled = _require_photos(draft, user, settings)
+        if callback_data.seen != version_of(draft):
+            refusal = NUMBERS_CHANGED
+            text, keyboard = swap_view(draft, assembled)
+        elif second:
+            ids = [photo.block_id for photo in assembled.movable]
+            lower, upper = sorted((ids.index(first) + 1, ids.index(second) + 1))
+            await service.swap_photos(session, draft, user, first, second)
+            await session.commit()
+            assembled = assemble(draft, settings.media_dir)
+            remark = f"Фото {lower} і {upper} поміняно місцями."
+            text, keyboard = swap_view(draft, assembled, remark=remark)
+        else:
+            text, keyboard = swap_view(draft, assembled, first)
+    await answer_press(callback, refusal, alert=refusal is not None)
+    look = {
+        "chat_id": callback.from_user.id,
+        "message_id": callback.message.message_id,
+        "reply_markup": keyboard,
+    }
+    try:
+        if refusal or second:
+            photos = InputMediaPhoto(media=await _numbered(assembled), caption=text)
+            await callback.bot.edit_message_media(photos, **look)
+        else:
+            await callback.bot.edit_message_caption(caption=text, **look)
+    except TelegramBadRequest as error:
+        logger.info("Numbered photos were not updated: %s", error)
+
+
+async def _put_away(callback: CallbackQuery) -> None:
+    try:
+        await callback.bot.delete_message(callback.from_user.id, callback.message.message_id)
+    except TelegramBadRequest:  # older than 48 hours
+        await _change_buttons(callback, None)
+
+
 # Steps that cannot be taken back: the first press asks, the second one does it
 
 
@@ -385,6 +586,8 @@ async def _send(
             rejected = draft.status is Status.REVIEW
             await service.delete(session, draft, actor)
             answer = "Чернетку відхилено." if rejected else "Чернетку видалено."
+            if not rejected and (await intake.state_of(session, actor)).open_draft_id == draft_id:
+                answer += " Наступне повідомлення почне нову."
         case _:
             raise DraftError("Ця кнопка вже не діє.")
     if outdated:
@@ -478,8 +681,10 @@ async def press_send_button(
     step = _ask if callback_data.action in CONFIRMATIONS else _confirm
     if callback_data.action in (Action.MORE, Action.BACK):
         step = _turn
-    elif callback_data.action is Action.REMOVE_LAST:
-        step = _remove_last
+    elif callback_data.action in (Action.REMOVE_LAST, Action.REMOVE_NAMELESS):
+        step = _remove
+    elif callback_data.action is Action.TAKE:
+        step = _take_along
     await step(callback, callback_data, sessions, settings, user)
 
 
@@ -663,6 +868,7 @@ def create_dispatcher() -> Dispatcher:
     dispatcher.callback_query.register(access.decide, AccessButton.filter())
     dispatcher.callback_query.register(press_draft_button, DraftButton.filter())
     dispatcher.callback_query.register(press_send_button, SendButton.filter())
+    dispatcher.callback_query.register(press_swap_button, SwapButton.filter())
     dispatcher.callback_query.register(press_hook_button, HookButton.filter())
     dispatcher.callback_query.register(old_button)
     dispatcher.error.register(refuse, ExceptionTypeFilter(DraftError, HookError))

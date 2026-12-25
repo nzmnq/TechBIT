@@ -247,6 +247,12 @@ def cut_at_pictures(markdown: str) -> tuple[list[str | list[PictureRef]], list[s
     return parts, inside
 
 
+def has_own_title(markdown: str) -> bool:
+    """Whether "# Title" stands in a Markdown file before any other text."""
+    first = next((part for part in cut_at_pictures(markdown)[0] if isinstance(part, str)), "")
+    return re.match(r"\s*#[^\S\n]+\S", first) is not None
+
+
 def shorten(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text

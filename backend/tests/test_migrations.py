@@ -106,3 +106,28 @@ def test_old_alarm_gets_the_trailer_of_its_record(empty_database):
     alembic("upgrade", "head")
     with psycopg.connect(empty_database) as connection:
         assert connection.execute("SELECT trailer FROM cab_alerts").fetchall() == [("TL_042",)]
+
+
+def test_question_about_a_file_is_forgotten_by_an_older_bot(empty_database):
+    def alembic(*arguments: str) -> None:
+        environment = os.environ | {"POSTGRES_DB": empty_database.rpartition("/")[2]}
+        subprocess.run([sys.executable, "-m", "alembic", *arguments], cwd=ROOT, check=True, env=environment)
+
+    add = "INSERT INTO drafts (id, status, category, card_resend) VALUES (%s, %s, 'Новини', false)"
+    alembic("upgrade", "f2a90c4b7e13")
+    with psycopg.connect(empty_database) as connection:
+        connection.execute(add, (1, "collecting"))
+    alembic("upgrade", "b7d04e9a3c16")
+    with psycopg.connect(empty_database) as connection:
+        assert connection.execute("SELECT asks_draft_id FROM drafts").fetchall() == [(None,)]
+        for number, status, older in ((2, "collecting", 1), (3, "deleted", 1), (4, "deleted", None)):
+            connection.execute(add, (number, status))
+            connection.execute("UPDATE drafts SET asks_draft_id = %s WHERE id = %s", (older, number))
+        connection.execute("UPDATE drafts SET asks_draft_id = 4 WHERE id = 1")
+        connection.execute("DELETE FROM drafts WHERE id = 4")
+        assert connection.execute("SELECT asks_draft_id FROM drafts WHERE id = 1").fetchone() == (None,)
+    alembic("downgrade", "f2a90c4b7e13")
+    with psycopg.connect(empty_database) as connection:
+        # Its card still shows the question, and the older bot does not know these buttons.
+        due = "SELECT id FROM drafts WHERE card_due_at IS NOT NULL"
+        assert connection.execute(due).fetchall() == [(2,)]

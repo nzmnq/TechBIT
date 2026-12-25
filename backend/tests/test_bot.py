@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import math
 import os
 import re
 import subprocess
@@ -21,7 +22,7 @@ from app.articles.models import Draft, DraftEvent, MediaState, Status
 from app.hooks import service as hooks
 from app.telegram import access, handlers, intake, picture, worker
 from app.telegram.__main__ import connect, make_bot, serve
-from app.telegram.cards import Action, DraftButton
+from app.telegram.cards import Action, DraftButton, SendButton, version_of
 from app.telegram.handlers import create_dispatcher
 from app.telegram.models import ChatState
 from app.telegram.preview import split_text
@@ -43,6 +44,9 @@ PUBLISH_QUESTION = ["Ні, назад", "Так, опублікувати на �
 SUBMIT_QUESTION = ["Ні, назад", "Так, надіслати на перевірку"]
 DELETE_QUESTION = ["Так, видалити", "Ні, назад"]
 REJECT_QUESTION = ["Так, відхилити", "Ні, назад"]
+FILE_QUESTION = ["Нова стаття", "Додати до №1"]
+PHOTOS_QUESTION = ["Нова стаття з ними", "Нова стаття без них", "Додати до №1"]
+PHOTO_QUESTION = ["Нова стаття з ним", "Нова стаття без нього", "Додати до №1"]
 
 
 async def eventually[T](check: Callable[[], T]) -> T:
@@ -208,12 +212,12 @@ async def drafts(sessions) -> list[Draft]:
         return list(await session.scalars(select(Draft).order_by(Draft.id)))
 
 
-async def draft_when(sessions, check: Callable[[Draft], bool]) -> Draft:
-    """The first draft, as soon as the check accepts it."""
+async def draft_when(sessions, check: Callable[[Draft], bool], number: int = 1) -> Draft:
+    """The draft with this number, as soon as the check accepts it."""
     async with asyncio.timeout(15):
-        while not (found := await drafts(sessions)) or not check(found[0]):  # noqa: ASYNC110
+        while len(found := await drafts(sessions)) < number or not check(found[number - 1]):  # noqa: ASYNC110
             await asyncio.sleep(0.02)
-        return found[0]
+        return found[number - 1]
 
 
 async def cards_are_drawn(sessions) -> None:
@@ -847,11 +851,30 @@ async def test_remove_last_and_delete(telegram, people, sessions, settings, phot
     assert not (settings.media_dir / "1/2.webp").exists()
     assert "Прибрано текст «Як ми перевірили" in (await admin.choose("Прибрати останнє"))["text"]
     await admin.sees("порожньо", buttons=["Змінити заголовок", "Видалити"])
-    await admin.delete()
+    assert (await admin.delete())["text"] == "Чернетку видалено. Наступне повідомлення почне нову."
     await admin.sees("Чернетку №1 видалено.", buttons=[])
     assert not (settings.media_dir / "1").exists()
     admin.say("Нова стаття")
     await admin.sees("Чернетка №2")
+
+
+async def test_folder_in_use_does_not_spoil_the_answer(telegram, people, settings, photo, monkeypatch):
+    """The converter writes one more file while the folder is being removed."""
+    admin, _ = people
+    admin.say(ARTICLE)
+    admin.say(attachment={"type": "photo", "file_id": telegram.add_file(photo)})
+    await admin.sees(TITLE, "1 фото")
+    remove = os.rmdir
+
+    def late(path, **options):
+        (settings.media_dir / "1/3.webp").touch()
+        remove(path, **options)
+
+    monkeypatch.setattr(os, "rmdir", late)
+    await admin.press("Ще")
+    await admin.sees(buttons=MENU)
+    answer = await admin.delete()
+    assert "Чернетку видалено." in answer["text"] and not answer["show_alert"]
 
 
 async def test_double_tap_removes_one_part(telegram, people, sessions):
@@ -975,9 +998,9 @@ def document(telegram, data: bytes, name: str) -> dict:
     return {"type": "document", "file_id": telegram.add_file(data, name)}
 
 
-async def body_of(sessions, settings) -> tuple[str, list[str]]:
+async def body_of(sessions, settings, number: int = 1) -> tuple[str, list[str]]:
     async with sessions() as session:
-        article = assemble(await service.get(session, 1), settings.media_dir).article
+        article = assemble(await service.get(session, number), settings.media_dir).article
     return re.sub(r"/media/articles/[^/\s]+/(\w+-\d+)\.\w+", r"\1", article.body), article.warnings
 
 
@@ -1011,16 +1034,671 @@ async def test_photos_without_names_fill_a_markdown_file_in_order(
     ordinary = {"type": "photo", "file_id": telegram.add_file(photo)}
     admin.say(attachment=ordinary)  # a cover
     admin.say(attachment=document(telegram, MARKDOWN.encode(), "article.md"))
-    await admin.sees("Бракує файлів", "two b.jpg, Три й.JPG")
+    await admin.sees(TITLE, "надійшло 1 фото, зараз воно в чернетці №1.", buttons=PHOTO_QUESTION[:2])
+    await admin.press("Нова стаття з ним")
+    await admin.sees("Чернетка №2", "Бракує файлів, згаданих у тексті: two b.jpg, Три й.JPG")
     admin.say(attachment=ordinary)
     admin.say(attachment=document(telegram, photo, "two b.jpg"))
     admin.say(attachment=ordinary)
-    await draft_when(
-        sessions, lambda d: len(d.blocks) == 5 and all(b.media_state != MediaState.PENDING for b in d.blocks)
-    )
-    body, warnings = await body_of(sessions, settings)
+    await draft_when(sessions, lambda draft: is_ready(draft, 5), number=2)
+    body, warnings = await body_of(sessions, settings, 2)
     assert re.findall(r"photo-\d", body) == ["photo-1", "photo-3", "photo-4", "photo-5"]
     assert len(warnings) == 1 and "за порядком" in warnings[0]
+
+
+def article_file(telegram, title: str = TITLE) -> dict:
+    return document(telegram, f"# {title}\n\n{TEXT}".encode(), "stattia.md")
+
+
+COLORS = {"navy": (0, 0, 128), "orange": (255, 165, 0), "green": (0, 128, 0), "crimson": (220, 20, 60)}
+PLACES = {"Кабіна": "navy", "Маточина": "orange", "Датчик": "green", "Екран": "crimson"}
+
+
+def illustrated_file(telegram) -> dict:
+    """An article with a place for the photo of every colour."""
+    places = [f"![{name}](foto/{color}.jpg)\n\nПро це: {name}." for name, color in PLACES.items()]
+    return document(telegram, "\n\n".join([f"# {TITLE}", TEXT, *places]).encode(), "stattia.md")
+
+
+def colored(telegram, color: str, kind: str = "photo") -> dict:
+    """Telegram takes the name away from an ordinary photo, a "document" keeps it."""
+    buffer = io.BytesIO()
+    Image.new("RGB", (900, 600), color).save(buffer, "JPEG")
+    return {"type": kind, "file_id": telegram.add_file(buffer.getvalue(), f"{color}.jpg")}
+
+
+def is_ready(draft: Draft, blocks: int) -> bool:
+    return len(draft.blocks) == blocks and not service.media_pending(draft)
+
+
+async def test_new_article_does_not_swallow_an_old_draft(telegram, people, sessions):
+    admin, _ = people
+    admin.say("k")
+    await admin.sees("Чернетка №1")
+    telegram.chats[ADMIN].clear()
+    admin.say(attachment=article_file(telegram))
+    card = await admin.sees(TITLE, "Чернетка №2", "до чернетки №1 «k»?", buttons=FILE_QUESTION)
+    assert "Можна публікувати" not in card.text
+    answer = await admin.press("Нова стаття")
+    assert "окрема чернетка №2" in answer["text"] and not answer["show_alert"]
+    await admin.sees(TITLE, "Можна публікувати", buttons=["Опублікувати", "Переглянути", "Ще"])
+    admin.say("Ще один абзац.")
+    new = await draft_when(sessions, lambda draft: len(draft.blocks) == 2, number=2)
+    assert [block.text for block in new.blocks] == [f"# {TITLE}\n\n{TEXT}", "Ще один абзац."]
+    assert [block.text for block in (await drafts(sessions))[0].blocks] == ["k"]
+    admin.say("/drafts")
+    await admin.sees("№1, пишеться: k", f"№2, пишеться: {TITLE}")
+
+
+async def test_file_is_added_to_the_open_draft(telegram, people, sessions, settings, photo):
+    admin, _ = people
+    admin.say(ARTICLE)
+    await admin.sees("Чернетка №1")
+    admin.say(attachment=article_file(telegram, "Друга частина"))
+    await admin.sees("Друга частина", buttons=FILE_QUESTION)
+    admin.say("Абзац після файлу.")
+    admin.say(attachment={"type": "photo", "file_id": telegram.add_file(photo)})
+    await draft_when(sessions, lambda draft: is_ready(draft, 3), number=2)
+    await cards_are_drawn(sessions)
+    card = await admin.sees("Друга частина", "1 фото", buttons=FILE_QUESTION)
+    assert len((await drafts(sessions))[0].blocks) == 1
+
+    answer = await admin.press("Додати до №1", card.id)
+    assert "Додано до чернетки №1" in answer["text"] and not answer["show_alert"]
+    await admin.sees("Усе з чернетки №2 тепер у чернетці №1.", buttons=[])
+    draft = await draft_when(sessions, lambda draft: is_ready(draft, 4))
+    texts = [ARTICLE, f"# Друга частина\n\n{TEXT}", "Абзац після файлу.", ""]
+    assert [block.text for block in draft.blocks] == texts
+    # Its file does not depend on the folder of the draft that is gone.
+    assert draft.blocks[3].file_path == "1/4.webp" and (settings.media_dir / "1/4.webp").exists()
+    await eventually(lambda: not (settings.media_dir / "2").exists())
+
+    answer = await admin.press_old(card.id, "draft:apart:2")
+    assert answer["text"] == "Ви вже відповіли: усе додано до чернетки №1." and not answer["show_alert"]
+    admin.say("Останній абзац.")
+    await draft_when(sessions, lambda draft: len(draft.blocks) == 5)
+
+
+async def test_album_with_an_article_leaves_the_old_draft(telegram, people, sessions, settings, photo):
+    """Telegram delivers an album as separate messages in any order."""
+    admin, _ = people
+    admin.say("k")
+    admin.say(attachment=document(telegram, photo, "one.jpg"), album="a")
+    await draft_when(sessions, lambda draft: is_ready(draft, 2))
+    admin.say(attachment=document(telegram, MARKDOWN.encode(), "stattia.md"), album="a")
+    admin.say(attachment=document(telegram, photo, "two b.jpg"), album="a")
+    await admin.sees(TITLE, "2 фото", "до чернетки №1 «k»?", buttons=FILE_QUESTION)
+    await cards_are_drawn(sessions)
+    old, new = await drafts(sessions)
+    assert [block.text for block in old.blocks] == ["k"]
+    assert [block.file_path for block in new.blocks] == ["2/2.webp", None, "2/4.webp"]
+    assert not list((settings.media_dir / "1").iterdir())
+    await admin.press("Нова стаття")
+
+    admin.say("/drafts")
+    await admin.sees("Незавершені чернетки")
+    await admin.press("№1 k")
+    await eventually(lambda: "Чернетка №1" in telegram.chat(ADMIN)[-1].text)
+    await cards_are_drawn(sessions)
+    await admin.press("Ще")
+    await admin.sees(buttons=MENU)
+    await admin.delete()
+    await admin.sees("Чернетку №1 видалено.", buttons=[])
+    assert not (settings.media_dir / "1").exists()
+    assert all((settings.media_dir / path).exists() for path in ("2/2.webp", "2/4.webp"))
+
+
+async def test_photo_in_work_follows_its_article(telegram, people, sessions, settings, photo, monkeypatch):
+    """The worker is busy with a photo each time when it goes to another draft."""
+    admin, _ = people
+    started, go_on = asyncio.Event(), asyncio.Event()
+    convert, targets = media.convert, []
+
+    async def slow(kind, source, media_dir, stem):
+        targets.append(stem)
+        started.set()
+        await go_on.wait()
+        go_on.clear()
+        return await convert(kind, source, media_dir, stem)
+
+    async def next_photo() -> None:
+        started.clear()
+        go_on.set()
+        await started.wait()
+
+    monkeypatch.setattr(media, "convert", slow)
+    admin.say("k")
+    admin.say(attachment=document(telegram, photo, "one.jpg"), album="a")
+    await started.wait()
+    admin.say(attachment=article_file(telegram), album="a")
+    await admin.sees(TITLE, buttons=FILE_QUESTION)
+    await next_photo()  # what was made for №1 is not needed there any more
+    assert not list((settings.media_dir / "1").glob("*"))
+
+    await admin.press("Додати до №1")
+    await next_photo()
+    go_on.set()
+    draft = await draft_when(sessions, lambda draft: is_ready(draft, 3))
+    assert targets == ["1/2", "2/2", "1/2"]
+    assert draft.blocks[1].file_path == "1/2.webp" and (settings.media_dir / "1/2.webp").exists()
+    assert not (settings.media_dir / "2").exists()
+
+
+async def test_photos_sent_before_the_file_go_along(telegram, people, sessions, settings):
+    admin, _ = people
+    admin.say("k")
+    for color in PLACES.values():
+        admin.say(attachment=colored(telegram, color))
+    admin.say(attachment=illustrated_file(telegram))
+    asked = "Перед файлом надійшли 4 фото, зараз вони в чернетці №1 «k»."
+    card = await admin.sees(TITLE, asked, "Вони для цієї статті?", buttons=PHOTOS_QUESTION)
+    presses = [telegram.press(ADMIN, "Нова стаття з ними", card.id) for _ in range(2)]
+    first, second = [await eventually(lambda p=press: telegram.answers.get(p)) for press in presses]
+    assert first["text"] == "Гаразд, 4 фото тепер у чернетці №2. Нові повідомлення йдуть у неї."
+    assert second["text"] == "Ви вже відповіли: це окрема чернетка №2."
+    assert not first["show_alert"] and not second["show_alert"]
+
+    admin.say("Останній абзац.")
+    new = await draft_when(sessions, lambda draft: is_ready(draft, 6), number=2)
+    assert [block.text for block in (await drafts(sessions))[0].blocks] == ["k"]
+    # Everything stands in the order in which it came.
+    assert [block.kind for block in new.blocks] == ["photo"] * 4 + ["text"] * 2
+    body, _ = await body_of(sessions, settings, 2)
+    photos = re.findall(r"!\[(\w+)\]\((photo-\d)", body)
+    assert photos == list(zip(PLACES, ("photo-2", "photo-3", "photo-4", "photo-5"), strict=True))
+    await eventually(lambda: not list((settings.media_dir / "1").iterdir()))
+
+
+async def test_draft_of_photos_only_goes_away(telegram, people, sessions, settings, photo):
+    """Telegram makes two albums of more than ten files, and the text may be in the second one."""
+    admin, _ = people
+    telegram.send_album(ADMIN, [document(telegram, photo, name) for name in ("one.jpg", "Три й.JPG")])
+    telegram.send_album(
+        ADMIN, [document(telegram, photo, "two b.jpg"), document(telegram, MARKDOWN.encode(), "stattia.md")]
+    )
+    asked = "Перед файлом надійшли 2 фото, зараз вони в чернетці №1."
+    card = await admin.sees(TITLE, asked, buttons=PHOTOS_QUESTION[:2])
+    await draft_when(sessions, lambda draft: is_ready(draft, 2))
+    admin.say("/drafts")
+    listed = await admin.sees("№1, пишеться: Без заголовка", f"№2, пишеться: {TITLE}")
+
+    await admin.press("Нова стаття з ними", card.id)
+    await admin.sees("Усе з чернетки №1 тепер у чернетці №2.", buttons=[])
+    whole = await admin.sees(TITLE, "3 фото", "Можна публікувати")
+    assert "Варто перевірити" not in whole.text
+    assert not (settings.media_dir / "1").exists()
+    answer = await admin.press("№1 Без заголовка", listed.id)
+    assert "тепер у чернетці №2" in answer["text"] and answer["show_alert"]
+    admin.say("/drafts")
+    await eventually(lambda: telegram.chat(ADMIN)[-1].labels == [f"№2 {TITLE}"])
+    admin.say("/start")
+    await admin.sees(f"Відкрита чернетка №2 «{TITLE}»")
+
+
+async def test_photo_in_work_goes_along(telegram, people, sessions, settings, photo, monkeypatch):
+    """The worker still writes into the folder of the draft that is gone."""
+    admin, _ = people
+    started, go_on = asyncio.Event(), asyncio.Event()
+    convert, targets = media.convert, []
+
+    async def slow(kind, source, media_dir, stem):
+        targets.append(stem)
+        started.set()
+        await go_on.wait()
+        go_on.clear()
+        return await convert(kind, source, media_dir, stem)
+
+    monkeypatch.setattr(media, "convert", slow)
+    admin.say(attachment={"type": "photo", "file_id": telegram.add_file(photo)})
+    await started.wait()
+    admin.say(attachment=article_file(telegram))
+    await admin.sees(TITLE, buttons=PHOTO_QUESTION[:2])
+    await admin.press("Нова стаття з ним")
+    started.clear()
+    go_on.set()
+    await started.wait()
+    assert not (settings.media_dir / "1").exists()
+    go_on.set()
+    draft = await draft_when(sessions, lambda draft: is_ready(draft, 2), number=2)
+    assert targets == ["1/1", "2/1"]
+    assert draft.blocks[0].file_path == "2/1.webp" and (settings.media_dir / "2/1.webp").exists()
+
+
+async def test_only_the_photos_named_on_the_card_go_along(telegram, people, sessions):
+    admin, _ = people
+    admin.say(attachment=colored(telegram, "green"))
+    admin.say("k")
+    admin.say(attachment=colored(telegram, "navy"))
+    admin.say(attachment=article_file(telegram))
+    asked = "Перед файлом надійшло 1 фото, зараз воно в чернетці №1 «k»."
+    card = await admin.sees(TITLE, asked, "Воно для цієї статті?", buttons=PHOTO_QUESTION)
+    await admin.press_old(1, "draft:open:1")
+    admin.say(attachment=colored(telegram, "orange"))
+    await draft_when(sessions, lambda draft: is_ready(draft, 4))
+    answer = await admin.press("Нова стаття з ним", card.id)
+    assert "Чернетка змінилася" in answer["text"] and answer["show_alert"]
+    await admin.sees(TITLE, "надійшли 2 фото", buttons=PHOTOS_QUESTION)
+    assert [len(draft.blocks) for draft in await drafts(sessions)] == [4, 1]
+    await admin.press("Нова стаття з ними")
+    admin.say("Далі.")
+    await draft_when(sessions, lambda draft: is_ready(draft, 4), number=2)
+    assert [block.kind for block in (await drafts(sessions))[0].blocks] == ["photo", "text"]
+
+
+async def test_older_draft_with_a_title_stays(telegram, people):
+    """It has no text yet, but its author has already named it."""
+    admin, _ = people
+    admin.say(attachment=colored(telegram, "navy"))
+    await admin.choose("Змінити заголовок")
+    await admin.sees("Надішліть новий заголовок")
+    admin.say("Інша стаття")
+    await admin.sees("Інша стаття", "1 фото")
+    admin.say(attachment=article_file(telegram))
+    await admin.sees(TITLE, "зараз воно в чернетці №1 «Інша стаття».", buttons=PHOTO_QUESTION)
+    await admin.press("Нова стаття з ним")
+    await admin.sees("Чернетка №1", "Заголовок: Інша стаття", buttons=["Змінити заголовок", "Видалити"])
+
+
+async def test_two_articles_of_one_album_stay_apart(telegram, people, sessions, photo):
+    admin, _ = people
+    files = [article_file(telegram, "Перша стаття"), document(telegram, photo, "one.jpg")]
+    files += [article_file(telegram, "Друга стаття"), document(telegram, photo, "two.jpg")]
+    telegram.send_album(ADMIN, files)
+    await admin.sees(
+        "Друга стаття", "1 фото", "зараз воно в чернетці №1 «Перша стаття».", buttons=PHOTO_QUESTION
+    )
+    await admin.press("Нова стаття без нього")
+    await admin.sees("Друга стаття", "1 фото", buttons=["Опублікувати", "Переглянути", "Ще"])
+    first, second = await drafts(sessions)
+    for draft, name in ((first, "one.jpg"), (second, "two.jpg")):
+        assert [block.file_name for block in draft.blocks] == [None, name]
+
+
+async def test_second_file_before_the_answer(telegram, people, sessions):
+    admin, _ = people
+    admin.say("k")
+    await admin.sees("Чернетка №1")
+    admin.say(attachment=article_file(telegram, "Перший файл"))
+    first = await admin.sees("Перший файл", "до чернетки №1 «k»?", buttons=FILE_QUESTION)
+    admin.say(attachment=article_file(telegram, "Другий файл"))
+    await admin.sees("до чернетки №2 «Перший файл»?", buttons=["Нова стаття", "Додати до №2"])
+    await admin.press("Додати до №1", first.id)
+    # №2 is gone, so the second question is about №1 now.
+    second = await admin.sees("Другий файл", "до чернетки №1", buttons=FILE_QUESTION)
+    answer = await admin.press("Додати до №1", second.id)
+    assert "Додано до чернетки №1" in answer["text"]
+    draft = await draft_when(sessions, lambda draft: len(draft.blocks) == 3)
+    titles = [block.text.partition("\n")[0] for block in draft.blocks]
+    assert titles == ["k", "# Перший файл", "# Другий файл"]
+    for number in (2, 3):
+        await admin.sees(f"Усе з чернетки №{number} тепер у чернетці №1.", buttons=[])
+
+
+async def test_question_about_a_file_waits_for_the_answer(telegram, people, running, sessions):
+    admin, _ = people
+    admin.say("k")
+    await admin.sees("Чернетка №1")
+    admin.say(attachment=article_file(telegram))
+    card = await admin.sees(TITLE, buttons=FILE_QUESTION)
+    await cards_are_drawn(sessions)
+    await running.stop()
+    telegram.delete(ADMIN, card.id)
+    last = admin.say("Абзац.")
+    await running.start()
+    await draft_when(sessions, lambda draft: len(draft.blocks) == 2, number=2)
+    await cards_are_drawn(sessions)
+    card = await admin.sees(TITLE, "до чернетки №1 «k»?", buttons=FILE_QUESTION)
+    telegram.edit(ADMIN, last, "Виправлений абзац.")
+    await draft_when(sessions, lambda draft: draft.blocks[1].text == "Виправлений абзац.", number=2)
+
+    presses = [telegram.press(ADMIN, "Нова стаття", card.id) for _ in range(2)]
+    first, second = [await eventually(lambda p=press: telegram.answers.get(p)) for press in presses]
+    assert "Гаразд, це окрема чернетка №2" in first["text"] and not first["show_alert"]
+    assert second["text"] == "Ви вже відповіли: це окрема чернетка №2." and not second["show_alert"]
+    assert (await admin.press_old(card.id, "draft:join:2"))["text"] == second["text"]
+    assert [len(draft.blocks) for draft in await drafts(sessions)] == [1, 2]
+
+
+async def test_nothing_is_sent_before_the_answer(telegram, people, sessions):
+    admin, author = people
+    author.say("k")
+    await author.sees("Чернетка №1")
+    author.say(attachment=article_file(telegram))
+    asked = await author.sees(TITLE, buttons=FILE_QUESTION)
+    # An administrator may look into any draft, but the answer belongs to the author.
+    await admin.press_old(1, "draft:open:2")
+    card = await admin.sees(TITLE, "ще не вибрав, чи додати це до чернетки №1", buttons=["Переглянути", "Ще"])
+    draft = (await drafts(sessions))[1]
+    submit = SendButton(action=Action.SUBMIT, draft_id=2, seen=version_of(draft), event=0).pack()
+    for person, message in ((author, asked), (admin, card)):
+        answer = await person.press_old(message.id, submit)
+        assert "Спершу треба вибрати" in answer["text"] and answer["show_alert"]
+    answer = await admin.press_old(card.id, "draft:apart:2")
+    assert "не ваша чернетка" in answer["text"] and answer["show_alert"]
+    draft = (await drafts(sessions))[1]
+    assert (draft.status, draft.asks_draft_id) == (Status.COLLECTING, 1)
+
+    await admin.press("Ще", card.id)
+    await admin.sees(buttons=["Змінити заголовок", "Назад", "Видалити"])
+    assert (await admin.delete())["text"] == "Чернетку видалено."
+    await author.sees("Чернетку №2 видалено.", buttons=[])
+
+
+async def test_nothing_is_added_to_an_article_in_review(telegram, people, sessions):
+    admin, author = people
+    author.say(ARTICLE)
+    author.say(attachment=colored(telegram, "navy"))
+    await author.sees("1 фото", buttons=OWN_BUTTONS)
+    author.say(attachment=article_file(telegram, "Друга стаття"))
+    card = await author.sees("Друга стаття", buttons=PHOTO_QUESTION)
+    await cards_are_drawn(sessions)
+    await author.send("Надіслати на перевірку")
+    await admin.sees("Пропонує: Автор")
+    answer = await author.press("Додати до №1", card.id)
+    assert "вже не пишеться" in answer["text"] and answer["show_alert"]
+    answer = await author.press("Нова стаття з ним", card.id)
+    assert "Чернетка змінилася" in answer["text"] and answer["show_alert"]
+    await author.sees("Друга стаття", buttons=FILE_QUESTION)
+    assert [len(draft.blocks) for draft in await drafts(sessions)] == [2, 1]
+    await author.press("Нова стаття")
+    await author.sees("Друга стаття", buttons=OWN_BUTTONS)
+
+
+async def test_start_reminds_of_the_open_draft(telegram, people, sessions):
+    admin, _ = people
+    admin.say("k")
+    await admin.sees("Чернетка №1")
+    await cards_are_drawn(sessions)
+    assert not any("Відкрита чернетка" in message.text for message in telegram.from_bot(ADMIN))
+    telegram.chats[ADMIN].clear()
+    admin.say("/start")
+    await admin.sees("Надішліть статтю звичайними повідомленнями", buttons=[])
+    buttons = ["Продовжити", "Нова стаття"]
+    reminder = await admin.sees("Відкрита чернетка №1 «k», почата сьогодні", "йдуть у неї", buttons=buttons)
+    answer = await admin.press("Продовжити")
+    assert "у цю чернетку" in answer["text"] and not answer["show_alert"]
+    await eventually(lambda: "Чернетка №1" in telegram.chat(ADMIN)[-1].text)
+
+    presses = [telegram.press(ADMIN, "Нова стаття", reminder.id) for _ in range(2)]
+    answers = [await eventually(lambda p=press: telegram.answers.get(p)) for press in presses]
+    assert [answer["text"] for answer in answers] == ["Наступне повідомлення почне нову статтю."] * 2
+    await admin.sees("почне нову статтю", "Чернетка №1 «k» лишилася в /drafts.", buttons=[])
+    admin.say("Друга стаття")
+    await admin.sees("Друга стаття", "Чернетка №2")
+    # The same button of an old message must not close the new article.
+    answer = await admin.press_old(reminder.id, "draft:new:1")
+    assert "зараз відкрита чернетка №2" in answer["text"] and answer["show_alert"]
+    admin.say("Другий абзац")
+    await draft_when(sessions, lambda draft: len(draft.blocks) == 2, number=2)
+    assert len((await drafts(sessions))[0].blocks) == 1
+
+
+async def test_start_says_nothing_about_an_empty_draft(telegram, people, sessions):
+    admin, _ = people
+    admin.say("k")
+    await admin.sees("Чернетка №1")
+    await cards_are_drawn(sessions)
+    await admin.choose("Прибрати останнє")
+    await admin.sees("Тут ще порожньо")
+    admin.say("/start")
+    admin.say("/drafts")
+    await admin.sees("Незавершених чернеток немає")
+    assert not any("Відкрита чернетка" in message.text for message in telegram.from_bot(ADMIN))
+
+
+async def test_start_before_the_answer(telegram, people, sessions):
+    admin, _ = people
+    admin.say("k")
+    await admin.sees("Чернетка №1")
+    admin.say(attachment=article_file(telegram))
+    card = await admin.sees(TITLE, buttons=FILE_QUESTION)
+    admin.say("/start")
+    reminder = await admin.sees(f"Відкрита чернетка №2 «{TITLE}»", buttons=["Продовжити", "Нова стаття"])
+    await admin.press("Нова стаття", reminder.id)
+    admin.say("Третя стаття")
+    await admin.sees("Третя стаття", "Чернетка №3")
+    # The question is still there, and the answer opens the draft where the text has gone.
+    await admin.press("Додати до №1", card.id)
+    admin.say("Кінець першої")
+    draft = await draft_when(sessions, lambda draft: len(draft.blocks) == 3)
+    assert [block.text for block in draft.blocks] == ["k", f"# {TITLE}\n\n{TEXT}", "Кінець першої"]
+    assert len((await drafts(sessions))[2].blocks) == 1
+
+
+async def test_title_that_was_asked_for_earlier_is_not_taken_from_an_article(telegram, people, sessions):
+    admin, _ = people
+    admin.say(ARTICLE)
+    await admin.sees(TITLE)
+    await cards_are_drawn(sessions)
+    await admin.choose("Змінити заголовок")
+    await admin.sees("новий заголовок")
+    admin.say(attachment=article_file(telegram, "Друга стаття"))
+    await admin.sees("Друга стаття", buttons=FILE_QUESTION)
+    admin.say("Абзац після файлу.")
+    await draft_when(sessions, lambda draft: len(draft.blocks) == 2, number=2)
+    assert (await drafts(sessions))[0].title is None
+
+
+async def test_title_typed_by_hand_is_not_given_to_another_article(telegram, people, sessions):
+    admin, _ = people
+    admin.say("Чорновий текст")
+    await admin.sees("Чернетка №1")
+    await rename(sessions, "k")
+    await cards_are_drawn(sessions)
+    await admin.choose("Прибрати останнє")
+    await admin.sees("Тут ще порожньо", "Заголовок: k")
+    admin.say(attachment=article_file(telegram))
+    await admin.sees(TITLE, "до чернетки №1 «k»?", buttons=FILE_QUESTION)
+    admin.say("/drafts")
+    await admin.sees("№1, пишеться: k", f"№2, пишеться: {TITLE}")
+
+
+def seen_on(sheet: ShownMessage) -> list[str]:
+    """The colour of the photo under each number."""
+    step = picture.CELL + picture.GAP
+    with Image.open(io.BytesIO(sheet.file)) as image:
+
+        def color(index: int) -> str:
+            row, column = divmod(index, image.width // step)
+            pixel = image.getpixel((column * step + step // 2, row * step + step // 2))
+            return min(COLORS, key=lambda name: math.dist(COLORS[name], pixel))
+
+        return [color(index) for index, label in enumerate(sheet.labels) if label.isdigit()]
+
+
+async def open_photos(chat: Chat, sessions, count: int) -> ShownMessage:
+    """The message with the numbered photos."""
+    await cards_are_drawn(sessions)
+    await chat.choose("Поміняти фото місцями")
+    numbers = [str(number) for number in range(1, count + 1)]
+    return await chat.sees("Так фото стоять у статті", buttons=[*numbers, "Готово"])
+
+
+async def swap(chat: Chat, sheet: ShownMessage, first: str, second: str) -> None:
+    await chat.press(first, sheet.id)
+    await eventually(lambda: f"Вибрано фото {first}." in sheet.text)
+    assert sheet.labels[-1] == "Назад"
+    answer = await chat.press(second, sheet.id)
+    assert not answer["show_alert"], answer
+    lower, upper = sorted((first, second))
+    await eventually(lambda: f"Фото {lower} і {upper} поміняно місцями." in sheet.text)
+
+
+async def test_photos_sent_in_another_order_are_put_right(telegram, people, sessions, settings):
+    admin, _ = people
+    admin.say(attachment=illustrated_file(telegram))
+    for color in ("orange", "navy", "crimson", "green"):
+        admin.say(attachment=colored(telegram, color))
+    await admin.sees("4 фото", "Telegram прибирає назви", "«Поміняти фото місцями»", "зберігають назви")
+
+    sheet = await open_photos(admin, sessions, 4)
+    assert "1. Кабіна\n2. Маточина\n3. Датчик\n4. Екран" in sheet.text
+    assert seen_on(sheet) == ["orange", "navy", "crimson", "green"]
+    await swap(admin, sheet, "1", "2")
+    await swap(admin, sheet, "4", "3")
+    assert "1. Кабіна\n2. Маточина\n3. Датчик\n4. Екран" in sheet.text  # these belong to the places
+    assert seen_on(sheet) == list(PLACES.values())
+    body, _ = await body_of(sessions, settings)
+    photos = re.findall(r"!\[(\w+)\]\((photo-\d)", body)
+    assert photos == list(zip(PLACES, ("photo-3", "photo-2", "photo-5", "photo-4"), strict=True))
+
+    await admin.press("Готово", sheet.id)
+    await eventually(lambda: sheet.id not in telegram.chats[ADMIN])
+    await admin.sees(TITLE, "4 фото", buttons=["Опублікувати", "Переглянути", "Ще"])
+
+
+@pytest.mark.parametrize("again", [("navy", "orange", "green", "crimson"), ("navy", "orange")])
+async def test_photos_sent_again_as_files_leave_no_doubles(telegram, people, sessions, settings, again):
+    """The other way to put the photos right. Those that stand right need not be sent again."""
+    admin, _ = people
+    admin.say(attachment=illustrated_file(telegram))
+    sent = ["orange", "navy", "green", "crimson", *again]
+    for color in sent[:4]:
+        admin.say(attachment=colored(telegram, color))
+    await admin.sees("4 фото", "Фото, надіслані файлами, зберігають назви")
+    for color in again:
+        admin.say(attachment=colored(telegram, color, "document"))
+    extra = f"{len(again)} фото без назв стоять у кінці статті: у тексті для них немає місця. "
+    advice = "Якщо вони зайві, натисніть «Ще», а тоді «Прибрати фото без назв»."
+    await admin.sees(f"{len(sent)} фото", extra + advice)
+    await draft_when(sessions, lambda draft: is_ready(draft, len(sent) + 1))
+    await cards_are_drawn(sessions)
+    await admin.press("Ще")
+    more = ["Поміняти фото місцями", "Прибрати фото без назв"]
+    card = await admin.sees(buttons=[*MENU[:2], *more, *MENU[2:]])
+    presses = [telegram.press(ADMIN, "Прибрати фото без назв", card.id) for _ in range(2)]
+    first, second = [await eventually(lambda p=press: telegram.answers.get(p)) for press in presses]
+    assert first["text"] == f"Прибрано {len(again)} фото без назв." and not first["show_alert"]
+    assert "більше нічого не прибрано" in second["text"] and second["show_alert"]
+
+    card = await admin.sees(TITLE, "4 фото", buttons=["Опублікувати", "Переглянути", "Ще"])
+    assert "без назв" not in card.text
+    body, _ = await body_of(sessions, settings)
+    photos = re.findall(r"!\[(\w+)\]\(photo-(\d)", body)
+    assert [(name, sent[int(number) - 2]) for name, number in photos] == list(PLACES.items())
+    left = {f"{number}.webp" for _, number in photos}
+    assert {path.name for path in (settings.media_dir / "1").iterdir()} == left
+
+
+@pytest.mark.parametrize("kind", ["photo", "document"])
+async def test_failed_photo_that_is_sent_again_gets_its_place(telegram, people, sessions, settings, kind):
+    admin, _ = people
+    admin.say(attachment=illustrated_file(telegram))
+    for number, color in enumerate(PLACES.values(), 2):
+        for _ in range(3 if color == "orange" else 0):
+            telegram.fail_next("download", ApiError("", 502))
+        admin.say(attachment=colored(telegram, color, kind))
+        await draft_when(sessions, lambda d, n=number: len(d.blocks) == n and not service.media_pending(d))
+    await admin.sees("3 фото", "надішліть його ще раз")
+    admin.say(attachment=colored(telegram, "orange", kind))
+    card = await admin.sees("4 фото", "Можна публікувати")
+    assert "Не вдалося" not in card.text
+    body, _ = await body_of(sessions, settings)
+    assert re.findall(r"!\[(\w+)\]\(photo-(\d)", body) == list(zip(PLACES, "2645", strict=True))
+
+
+async def test_advice_about_photos_is_only_for_a_draft(telegram, people, sessions):
+    """In review nobody can follow it, and under a picture there is no room for it."""
+    admin, author = people
+    author.say(attachment=illustrated_file(telegram))
+    for color in PLACES.values():
+        author.say(attachment=colored(telegram, color))
+    await author.sees("4 фото", "Фото, надіслані файлами", buttons=OWN_BUTTONS)
+    await cards_are_drawn(sessions)
+    await author.send("Надіслати на перевірку")
+    remark = "стали на місця за порядком. Перевірте, чи кожне на своєму."
+    for person, words in ((admin, "Пропонує: Автор"), (author, "Рішення за адміністратором")):
+        card = await person.sees(words)
+        assert card.text.endswith(remark)
+
+
+async def test_photos_of_an_ordinary_draft_change_places(telegram, people, sessions, settings):
+    admin, _ = people
+    admin.say(ARTICLE)
+    telegram.send_album(ADMIN, [colored(telegram, "navy"), colored(telegram, "orange")], "Кабіна")
+    admin.say(caption="Екран", attachment=colored(telegram, "green"))
+    await admin.sees("3 фото")
+    sheet = await open_photos(admin, sessions, 3)
+    assert "1. Кабіна\n3. Екран" in sheet.text and seen_on(sheet) == ["navy", "orange", "green"]
+    await swap(admin, sheet, "1", "3")
+    assert "1. Екран\n3. Кабіна" in sheet.text and seen_on(sheet) == ["green", "orange", "navy"]
+    body, _ = await body_of(sessions, settings)
+    # The first two places are still one album.
+    assert body.endswith(
+        f'![Екран](photo-4 "Екран")\n![{TITLE}: фото 2](photo-3)\n\n![Кабіна](photo-2 "Кабіна")'
+    )
+
+
+async def test_photo_found_by_its_name_is_not_offered(telegram, people, sessions, photo):
+    """It stays in its place whatever the order is."""
+    admin, _ = people
+    text = f"# {TITLE}\n\n{TEXT}\n\n![Перше](one.jpg)\n\n![Друге](two.jpg)"
+    named = [document(telegram, photo, name) for name in ("one.jpg", "two.jpg")]
+    telegram.send_album(ADMIN, [document(telegram, text.encode(), "stattia.md"), *named])
+    admin.say(attachment=colored(telegram, "navy"))
+    await admin.sees("3 фото")
+    await cards_are_drawn(sessions)
+    await admin.press("Ще")
+    card = await admin.sees(buttons=[*MENU[:2], "Прибрати фото без назв", *MENU[2:]])
+    answer = await admin.press_old(card.id, "draft:swap:1")
+    assert "немає двох фото" in answer["text"] and answer["show_alert"]
+    admin.say(attachment=colored(telegram, "green"))
+    await admin.sees("4 фото")
+    assert seen_on(await open_photos(admin, sessions, 2)) == ["navy", "green"]
+
+
+async def test_old_number_does_not_move_other_photos(telegram, people, sessions):
+    admin, _ = people
+    admin.say(ARTICLE)
+    for color in ("navy", "orange", "green"):
+        admin.say(attachment=colored(telegram, color))
+    await admin.sees("3 фото")
+    sheet = await open_photos(admin, sessions, 3)
+    first = sheet.buttons[0][0]["callback_data"]
+    presses = [telegram.press(ADMIN, "1", sheet.id) for _ in range(2)]  # a double tap only marks the photo
+    for press in presses:
+        await eventually(lambda p=press: telegram.answers.get(p))
+    await eventually(lambda: "Вибрано фото 1." in sheet.text)
+    second = sheet.buttons[0][1]["callback_data"]
+    await admin.press("2", sheet.id)
+    await eventually(lambda: "Фото 1 і 2 поміняно місцями." in sheet.text)
+    assert seen_on(sheet) == ["orange", "navy", "green"]
+
+    for data in (second, first):  # the phone still shows the numbers from before
+        answer = await admin.press_old(sheet.id, data)
+        assert "Чернетка змінилася" in answer["text"] and answer["show_alert"]
+    await eventually(lambda: "Так фото стоять у статті." in sheet.text)
+    admin.say(attachment=colored(telegram, "crimson"))
+    await admin.sees("4 фото")
+    assert "Чернетка змінилася" in (await admin.press("1", sheet.id))["text"]
+    await eventually(lambda: sheet.labels == ["1", "2", "3", "4", "Готово"])
+    assert seen_on(sheet) == ["orange", "navy", "green", "crimson"]
+
+
+async def test_photos_in_review_do_not_move(telegram, people, sessions):
+    admin, author = people
+    author.say(ARTICLE)
+    for color in ("navy", "orange"):
+        author.say(attachment=colored(telegram, color))
+    await author.sees("2 фото", buttons=OWN_BUTTONS)
+    sheet = await open_photos(author, sessions, 2)
+    async with sessions() as session:
+        session.add(User(name="Інший", role=Role.AUTHOR, telegram_id=STRANGER))
+        await session.commit()
+    stranger = Chat(telegram, STRANGER)
+    stranger.say("/start", name="Інший")
+    answer = await stranger.press_old(1, "draft:swap:1")
+    assert "не ваша чернетка" in answer["text"] and answer["show_alert"]
+
+    await cards_are_drawn(sessions)
+    await author.send("Надіслати на перевірку")
+    await admin.sees("Пропонує: Автор")
+    answer = await author.press("1", sheet.id)
+    assert "вже на перевірці" in answer["text"] and answer["show_alert"]
+    # Telegram does not let a bot delete an old message.
+    telegram.fail_next("deleteMessage", ApiError("message can't be deleted"), AUTHOR)
+    await author.press("Готово", sheet.id)
+    await eventually(lambda: not sheet.buttons)
 
 
 async def test_broken_photo_is_left_out(telegram, people, photo):

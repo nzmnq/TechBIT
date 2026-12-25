@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import io
 import logging
+import math
 import re
 from functools import cache
 from pathlib import Path
@@ -21,6 +22,7 @@ VERSION = 1
 FONTS = Path(__file__).parent / "fonts"
 WIDTH, MARGIN = 1080, 56
 PHOTO_HEIGHTS = (420, 720)
+CELL, GAP = 320, 16
 # The colours of the site, see website/DESIGN.md.
 PAPER, INK, SECONDARY, HAIRLINE, ORANGE = "#ffffff", "#121212", "#3d3d3a", "#c9c9c2", "#c2410c"
 
@@ -125,6 +127,24 @@ def draw(assembled: Assembled) -> bytes:
         page.paste(photo, (0, height))
     result = io.BytesIO()
     page.save(result, "JPEG", quality=88)
+    return result.getvalue()
+
+
+def draw_numbered(photos: list[Path]) -> bytes:
+    """Small photos with numbers, to choose the two that change places."""
+    columns = math.ceil(math.sqrt(len(photos)))
+    rows, step = math.ceil(len(photos) / columns), CELL + GAP
+    sheet = Image.new("RGB", (columns * step + GAP, rows * step + GAP), PAPER)
+    canvas, font = ImageDraw.Draw(sheet), _font("latin", 48, 800, 100)
+    for index, path in enumerate(photos):
+        x, y, number = GAP + index % columns * step, GAP + index // columns * step, str(index + 1)
+        with Image.open(path) as image:
+            sheet.paste(ImageOps.pad(image.convert("RGB"), (CELL, CELL), color=HAIRLINE), (x, y))
+        width = font.getlength(number) + 40
+        canvas.rectangle((x, y, x + width, y + 68), INK)
+        canvas.text((x + width / 2, y + 34), number, PAPER, font, anchor="mm")
+    result = io.BytesIO()
+    sheet.save(result, "JPEG", quality=88)
     return result.getvalue()
 
 

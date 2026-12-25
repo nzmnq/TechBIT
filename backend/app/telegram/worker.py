@@ -230,13 +230,15 @@ class Worker:
         async with self.sessions() as session:
             draft = await service.get(session, draft_id)
             viewers = await self._viewers(session, draft)
+            asked = await service.get(session, draft.asks_draft_id) if draft.asks_draft_id else None
         seen, resend, pause = draft.card_due_at, draft.card_resend, 0
         shown = {card.chat_id: card for card in draft.cards}
         try:
             assembled = assemble(draft, self.settings.media_dir)
+            older = cards.older_of(asked, assemble(asked, self.settings.media_dir)) if asked else None
             page = Page(assembled)
             for viewer in viewers:
-                card = cards.render(draft, assembled, viewer, self.settings)
+                card = cards.render(draft, assembled, viewer, self.settings, older)
                 picture = page if cards.shows_page(draft, viewer) else None
                 move = resend and viewer.id == draft.author_id
                 old = shown.get(viewer.telegram_id)

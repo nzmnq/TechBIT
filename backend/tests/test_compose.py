@@ -2,13 +2,22 @@ import json
 import re
 import time
 from datetime import date
+from pathlib import Path
 
 import pytest
 import yaml
 from aiogram.types import MessageEntity
 
-from app.articles.compose import PictureRef, compose, cut_at_pictures, plain_text, render_file
-from app.articles.models import BlockKind
+from app.articles.assemble import Assembled, assemble
+from app.articles.compose import (
+    PictureRef,
+    compose,
+    cut_at_pictures,
+    has_own_title,
+    plain_text,
+    render_file,
+)
+from app.articles.models import Block, BlockKind, Draft, MediaState, Status
 from app.articles.types import Article, BlockView, Byline, MediaInfo
 from app.telegram.markdown import to_markdown
 
@@ -471,9 +480,136 @@ def test_text_is_cut_at_local_pictures(markdown, parts, inside):
 
 
 @pytest.mark.parametrize(
+    ("markdown", "own"),
+    [
+        ("# Назва\n\nТекст", True),
+        ("\n\n#\tНазва", True),
+        ("![Обкладинка](foto/a.jpg)\n\n# Назва", True),
+        ("Текст\n\n# Назва", False),
+        ("## Підзаголовок", False),
+        ("#теґ і текст", False),
+        ("#\n\nТекст", False),
+        ("```\n# код\n```", False),
+        ("![Обкладинка](foto/a.jpg)", False),
+    ],
+)
+def test_title_of_a_file(markdown, own):
+    assert has_own_title(markdown) is own
+
+
+@pytest.mark.parametrize(
     "piece", ["![", "![](", "![](a)", "![](a) x", "![a](b ", "!", "\\", "- ![](a)\n", "![](a)\n"]
 )
 def test_cutting_is_fast_on_hostile_text(piece):
     started = time.perf_counter()
     cut_at_pictures(piece * (200_000 // len(piece)))
     assert time.perf_counter() - started < 2
+
+
+def assembled(sent: str) -> Assembled:
+    """TEXT is a file with places for a.jpg, b.jpg and c.jpg. A letter is a photo with this name, a digit
+    is an ordinary photo, which has none. With "!" the photo has failed.
+    """
+    draft = Draft(id=1, status=Status.COLLECTING, category="Новини", blocks=[], cards=[])
+    for number, name in enumerate(sent.split(), 1):
+        block = Block(id=number, position=number * 10, kind=BlockKind.PHOTO, text="", continues=False)
+        block.telegram_chat_id = block.width = block.height = 1
+        block.media_state, block.file_path = MediaState.READY, f"1/{number}.webp"
+        if name == "TEXT":
+            block.kind, block.media_state = BlockKind.TEXT, None
+            block.text = "# Назва\n\n" + "\n\n".join(f"![{n}]({n}.jpg)\n\nАбзац {n}." for n in "abc")
+        elif name.endswith("!"):
+            block.media_state, block.file_path = MediaState.FAILED, None
+        if name[0].islower():
+            block.file_name = f"{name[0]}.jpg"
+        draft.blocks.append(block)
+    return assemble(draft, Path("/media"))
+
+
+@pytest.mark.parametrize(
+    ("sent", "places", "spare"),
+    [
+        ("TEXT 1 2 3 4", "1 2 3", ""),
+        # The same photos once more, now as files: all of them or only some. The others stay in their places.
+        ("TEXT 1 2 3 a b c", "a b c", "1 2 3"),
+        ("TEXT 1 2 3 b", "1 b 3", "2"),
+        ("TEXT 1 2 3 4 c a", "a 2 c", "1 3 4"),
+        ("1 2 3 TEXT a b c", "a b c", "1 2 3"),
+        # Nothing was sent twice.
+        ("TEXT 1 2 b", "1 b 2", ""),
+        ("TEXT a 1 2 3", "a 1 2", "3"),
+        # The first ordinary photo was removed after its file came.
+        ("TEXT 2 3 a b", "a b 3", "2"),
+        # What is left of several photos before the text is not a cover.
+        ("1 2 3 TEXT a", "a 2 3", "1"),
+        # One photo before the text is a cover.
+        ("1 TEXT a b c", "a b c", ""),
+        ("1 TEXT 2 3 4 b", "2 b 4", "3"),
+        ("1 TEXT 2 3 b", "2 b 3", ""),
+        # A failed photo gives its place to the one that was sent instead of it.
+        ("TEXT 1 2! 3 4", "1 4 3", ""),
+        ("TEXT 1! 2 3 4 b", "4 b 3", "2"),
+        ("TEXT a b! c b", "a b c", ""),
+        ("TEXT a b! c 1", "a 1 c", ""),
+        ("TEXT 1 2! 3 b", "1 b 3", ""),
+        ("1 TEXT a b! c", "a - c", ""),
+    ],
+)
+def test_places_of_photos(sent, places, spare):
+    made, names = assembled(sent), [name[0] for name in sent.split()]
+    shown = dict(re.findall(r"!\[(\w)\]\(\S+/photo-(\d+)", made.article.body))
+    assert " ".join(names[int(shown[n]) - 1] if n in shown else "-" for n in "abc") == places
+    assert " ".join(names[number - 1] for number in made.spare) == spare
+
+
+@pytest.mark.parametrize(
+    ("sent", "offered"),
+    [
+        ("TEXT 1 2 3 4 b", "1 3 2 4"),
+        # A second photo with the same name would take the place of the first one.
+        ("TEXT a b c x a y", "x y"),
+        # It stands in two places of the article.
+        ("TEXT TEXT a! b c 1 2", "1 2"),
+        # After the exchange the ordinary photo would take the place of the one that has failed.
+        ("1 TEXT a b! c x y", "x y"),
+    ],
+)
+def test_photos_that_can_change_places(sent, offered):
+    assert " ".join(sent.split()[photo.block_id - 1] for photo in assembled(sent).movable) == offered
+
+
+@pytest.mark.parametrize(
+    ("sent", "is_guess"),
+    [
+        ("TEXT a b c", False),
+        ("TEXT a b 1", False),
+        ("TEXT a 1", True),
+        ("TEXT a 1 2", True),
+        ("TEXT 1 2 3 a b", True),
+        ("TEXT a b! c 1", True),
+        ("TEXT a! b! c 1 2", True),
+    ],
+)
+def test_order_is_named_when_it_was_a_guess(sent, is_guess):
+    warnings = assembled(sent).article.warnings
+    assert any("стали на місця за порядком" in warning for warning in warnings) is is_guess
+
+
+@pytest.mark.parametrize(
+    ("sent", "remark"),
+    [
+        (
+            "1 2 3 TEXT a b c",
+            "3 фото без назв стоять на початку статті: у тексті для них немає місця. "
+            "Якщо вони зайві, натисніть «Ще», а тоді «Прибрати фото без назв».",
+        ),
+        (
+            "TEXT 1 2 3 b",
+            "1 фото без назви стоїть у кінці статті: у тексті для нього немає місця. "
+            "Якщо воно зайве, натисніть «Ще», а тоді «Прибрати фото без назв».",
+        ),
+        ("TEXT 1 2 3 TEXT a b c", "3 фото без назв стоять окремо: у тексті для них немає місця. "),
+    ],
+)
+def test_remark_about_photos_without_a_place(sent, remark):
+    assert any(warning.startswith(remark) for warning in assembled(sent).article.warnings)

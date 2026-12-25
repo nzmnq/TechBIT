@@ -13,9 +13,9 @@ from aiogram.filters.callback_data import CallbackData
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from app.articles.assemble import Assembled, byline_of
-from app.articles.models import BlockKind, Draft, MediaState, Status
+from app.articles.models import Block, BlockKind, Draft, MediaState, Status
 from app.articles.publishing import page_url
-from app.articles.service import media_pending, now
+from app.articles.service import loose_media, media_pending, now
 from app.articles.types import Article
 from app.config import Settings
 from app.users.models import User
@@ -24,6 +24,7 @@ from app.users.models import User
 MAX_CARD = 3900
 # Under a picture Telegram allows 1024.
 MAX_CAPTION = 1000
+NUMBERS_IN_ROW = 5
 MEDIA_NAMES = {BlockKind.PHOTO: "фото", BlockKind.VIDEO: "відео"}
 
 
@@ -38,14 +39,26 @@ class Action(StrEnum):
     TITLE = "title"
     KEEP_TITLE = "keep_title"
     REMOVE_LAST = "remove_last"
+    REMOVE_NAMELESS = "remove_nameless"
     PREVIEW = "preview"
     WITHDRAW = "withdraw"
     MORE = "more"
     BACK = "back"
     OPEN = "open"
+    # The next message begins another draft.
+    NEW = "new"
+    # Whether a file is an article of its own or belongs to an older draft. With the second one the
+    # photos that came right before the file go along.
+    APART = "apart"
+    TAKE = "take"
+    JOIN = "join"
+    # The numbered photos: to see them and to put them away.
+    SWAP = "swap"
+    DONE = "done"
 
 
 STYLES = {
+    Action.DONE: ButtonStyle.SUCCESS,
     Action.PUBLISH: ButtonStyle.SUCCESS,
     Action.SUBMIT: ButtonStyle.SUCCESS,
     Action.CONFIRM_PUBLISH: ButtonStyle.SUCCESS,
@@ -59,7 +72,7 @@ CONFIRMATIONS = {
     Action.DELETE: ("Так, видалити", Action.CONFIRM_DELETE),
 }
 # These say which version the card shows. New buttons under old words would hide a change.
-VERSIONED = {*CONFIRMATIONS, Action.REMOVE_LAST, Action.MORE, Action.BACK}
+VERSIONED = {*CONFIRMATIONS, Action.REMOVE_LAST, Action.REMOVE_NAMELESS, Action.MORE, Action.BACK}
 
 
 class DraftButton(CallbackData, prefix="draft"):
@@ -79,6 +92,27 @@ class SendButton(CallbackData, prefix="send"):
     seen: str
     # The last event of the draft when the question was asked: one answer sends only once.
     event: int
+
+
+class SwapButton(CallbackData, prefix="swap"):
+    """A number under the numbered photos. The photos are blocks of the draft, 0: not chosen yet."""
+
+    draft_id: int
+    # What the picture shows, see version_of: after a change the numbers mean other photos.
+    seen: str
+    first: int
+    second: int
+
+
+@dataclass(frozen=True, slots=True)
+class Older:
+    """The draft that another one asks about, see Draft.asks_draft_id."""
+
+    name: str
+    # Photos and videos that came right before the file.
+    loose: list[Block]
+    # It has something besides them.
+    has_more: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,8 +135,16 @@ def version_of(draft: Draft) -> str:
         (b.id, b.position, b.kind, b.text, b.continues, b.album, b.telegram_file_id, b.media_state)
         for b in draft.blocks
     ]
-    content = json.dumps([draft.status, draft.title, draft.category, astuple(byline_of(draft)), blocks])
-    return hashlib.sha256(content.encode()).hexdigest()[:10]
+    return _digest([draft.status, draft.title, draft.category, astuple(byline_of(draft)), blocks])
+
+
+def version_of_media(blocks: list[Block]) -> str:
+    """Which photos and videos a card offers to take along."""
+    return _digest([block.id for block in blocks])
+
+
+def _digest(content: list) -> str:
+    return hashlib.sha256(json.dumps(content).encode()).hexdigest()[:10]
 
 
 def button(label: str, action: Action, draft_id: int, seen: str = "", event: int = 0) -> InlineKeyboardButton:
@@ -112,10 +154,12 @@ def button(label: str, action: Action, draft_id: int, seen: str = "", event: int
     return InlineKeyboardButton(text=label, callback_data=data.pack(), style=STYLES.get(action))
 
 
-def _keyboard(rows: list[Row], draft: Draft) -> InlineKeyboardMarkup | None:
-    seen = version_of(draft)
+def _keyboard(rows: list[Row], draft: Draft, older: Older | None = None) -> InlineKeyboardMarkup | None:
+    seen = dict.fromkeys(VERSIONED, version_of(draft))
+    if older:
+        seen[Action.TAKE] = version_of_media(older.loose)
     buttons = [
-        [button(label, action, draft.id, seen if action in VERSIONED else "") for label, action in row]
+        [button(label, action, draft.id, seen.get(action, "")) for label, action in row]
         for row in rows
         if row
     ]
@@ -134,8 +178,23 @@ def question(draft: Draft, action: Action, event: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def _rows(draft: Draft, viewer: User, ready: bool) -> list[Row]:
+def _answers(draft: Draft, older: Older | None) -> list[Row]:
+    join: Row = [(f"Додати до №{draft.asks_draft_id}", Action.JOIN)]
+    if not older or not older.loose:
+        return [[("Нова стаття", Action.APART)], join]
+    along, without = ("з ним", "без нього") if len(older.loose) == 1 else ("з ними", "без них")
+    # In a draft with nothing but these photos the last answer would do the same as the first one.
+    return [
+        [(f"Нова стаття {along}", Action.TAKE)],
+        [(f"Нова стаття {without}", Action.APART)],
+        join if older.has_more else [],
+    ]
+
+
+def _rows(draft: Draft, viewer: User, ready: bool, older: Older | None = None) -> list[Row]:
     if draft.status is Status.COLLECTING:
+        if draft.asks_draft_id and draft.author_id == viewer.id:
+            return _answers(draft, older)
         menu = _menu(draft, viewer)
         if not menu or not draft.blocks:
             return menu
@@ -167,10 +226,39 @@ def _menu(draft: Draft, viewer: User) -> list[Row]:
     return [[("Змінити заголовок", Action.TITLE)], remove, [("Видалити", Action.DELETE)]]
 
 
-def menu(draft: Draft, viewer: User) -> InlineKeyboardMarkup | None:
-    rows = _menu(draft, viewer)
+def menu(draft: Draft, viewer: User, assembled: Assembled) -> InlineKeyboardMarkup | None:
+    rows, own = _menu(draft, viewer), draft.author_id == viewer.id
+    swap: Row = [("Поміняти фото місцями", Action.SWAP)] if len(assembled.movable) > 1 else []
+    spare: Row = [("Прибрати фото без назв", Action.REMOVE_NAMELESS)] if own and assembled.spare else []
     # "Back" stands where "Ще" was: a double tap must not remove anything.
-    return _keyboard([rows[0], [("Назад", Action.BACK)], *rows[1:]], draft) if rows else None
+    return _keyboard([rows[0], [("Назад", Action.BACK)], swap, spare, *rows[1:]], draft) if rows else None
+
+
+def swap_view(
+    draft: Draft, assembled: Assembled, chosen: int = 0, remark: str = "Так фото стоять у статті."
+) -> tuple[str, InlineKeyboardMarkup]:
+    """The words and the buttons under the numbered photos, see picture.draw_numbered."""
+    seen = version_of(draft)
+    numbers = {photo.block_id: str(number) for number, photo in enumerate(assembled.movable, 1)}
+
+    def key(label: str, first: int, second: int = 0) -> InlineKeyboardButton:
+        data = SwapButton(draft_id=draft.id, seen=seen, first=first, second=second)
+        style = ButtonStyle.PRIMARY if chosen and first == chosen and not second else None
+        return InlineKeyboardButton(text=label, callback_data=data.pack(), style=style)
+
+    if chosen:
+        lines = [f"Вибрано фото {numbers[chosen]}. З яким його поміняти?"]
+        # The chosen number stays in its place and does nothing: a double tap must not pick two photos.
+        keys = [key(number, chosen, 0 if photo == chosen else photo) for photo, number in numbers.items()]
+        last = key("Назад", 0)
+    else:
+        lines = [remark, "Виберіть перше з двох фото, які треба поміняти місцями."]
+        keys = [key(number, photo) for photo, number in numbers.items()]
+        last = button("Готово", Action.DONE, draft.id)
+    if captions := [f"{numbers[p.block_id]}. {cut(p.caption, 60)}" for p in assembled.movable if p.caption]:
+        lines += ["", *captions]
+    rows = [keys[start : start + NUMBERS_IN_ROW] for start in range(0, len(keys), NUMBERS_IN_ROW)]
+    return fit(lines, MAX_CAPTION), InlineKeyboardMarkup(inline_keyboard=[*rows, [last]])
 
 
 def offers(draft: Draft, viewer: User, action: Action) -> bool:
@@ -214,6 +302,32 @@ def title_of(assembled: Assembled, limit: int = 200) -> str:
     return cut(assembled.article.title, limit) or "Без заголовка"
 
 
+def counted(blocks: list[Block]) -> str:
+    """Such as "4 фото, 1 відео"."""
+    kinds = [block.kind for block in blocks]
+    return ", ".join(f"{kinds.count(kind)} {name}" for kind, name in MEDIA_NAMES.items() if kind in kinds)
+
+
+def name_of(draft: Draft, assembled: Assembled) -> str:
+    """How the author recognises a draft: by its title or by what is in it."""
+    if title := cut(assembled.article.title, 100):
+        return f"№{draft.id} «{title}»"
+    inside = counted(draft.blocks)
+    return f"№{draft.id} без заголовка" + (f" ({inside})" if inside else "")
+
+
+def older_of(draft: Draft, assembled: Assembled) -> Older:
+    loose = loose_media(draft)
+    # The question itself says how many photos there are.
+    name = name_of(draft, assembled) if assembled.article.title or not loose else f"№{draft.id}"
+    return Older(name, loose, has_more=bool(draft.title) or len(loose) < len(draft.blocks))
+
+
+def moved_to(draft: Draft) -> str:
+    """Instead of a draft that has nothing left."""
+    return f"Усе з чернетки №{draft.id} тепер у чернетці №{draft.asks_draft_id}."
+
+
 def _listed(header: str, items: list[str], short: bool) -> list[str]:
     if not items:
         return []
@@ -230,9 +344,9 @@ def _inside(article: Article) -> str:
     return ", ".join(parts)
 
 
-def _remarks(draft: Draft, article: Article, short: bool = False) -> list[str]:
+def _remarks(draft: Draft, assembled: Assembled, short: bool = False) -> list[str]:
     """What is not finished or not right."""
-    lines = []
+    article, lines = assembled.article, []
     pending = sum(block.media_state is MediaState.PENDING for block in draft.blocks)
     if pending:
         lines.append(f"Ще обробляю {plural(pending, 'файл', 'файли', 'файлів')}, це займе трохи часу.")
@@ -241,7 +355,7 @@ def _remarks(draft: Draft, article: Article, short: bool = False) -> list[str]:
     failed = [
         f"{block.file_name or MEDIA_NAMES[block.kind]}: {block.media_error}"
         for block in draft.blocks
-        if block.media_state is MediaState.FAILED
+        if block.media_state is MediaState.FAILED and block.id not in assembled.replaced
     ]
     lines += _listed("Не вдалося обробити, стаття вийде без цього:", failed, short)
     return lines + _listed("Варто перевірити:", article.warnings, short)
@@ -256,7 +370,21 @@ def _escaped_source(draft: Draft) -> str:
     return escape(cut(source, 200), quote=False)
 
 
-def _collecting(draft: Draft, assembled: Assembled, viewer: User) -> list[str]:
+def _asks(draft: Draft, older: Older) -> list[str]:
+    name, count = escape(older.name, quote=False), len(older.loose)
+    if not count:
+        return [
+            f"Це нова стаття чи її треба додати до чернетки {name}?",
+            f"Якщо нова, чернетка №{draft.asks_draft_id} лишиться без змін.",
+        ]
+    came, they = "надійшли" if count in (2, 3, 4) else "надійшло", "воно" if count == 1 else "вони"
+    return [
+        f"Перед файлом {came} {counted(older.loose)}, зараз {they} в чернетці {name}.",
+        f"{they.capitalize()} для цієї статті?",
+    ]
+
+
+def _collecting(draft: Draft, assembled: Assembled, viewer: User, older: Older | None) -> list[str]:
     if not draft.blocks:
         lines = [f"<b>Чернетка №{draft.id}</b>", "Тут ще порожньо. Надішліть текст, фото чи відео."]
         return [*lines, f"Заголовок: {escape(draft.title, quote=False)}"] if draft.title else lines
@@ -264,16 +392,20 @@ def _collecting(draft: Draft, assembled: Assembled, viewer: User) -> list[str]:
     lines = [bold(title_of(assembled)), f"Чернетка №{draft.id} · {_inside(article)}"]
     if not own:
         lines.append(f"Автор: {_escaped_source(draft)}")
-    if own and not article.problems and not media_pending(draft):
+    if older and own:
+        lines += ["", *_asks(draft, older)]
+    elif older:
+        lines.append(f"Автор ще не вибрав, чи додати це до чернетки {escape(older.name, quote=False)}.")
+    elif own and not article.problems and not media_pending(draft):
         lines.append("Можна публікувати." if viewer.is_admin else "Можна надсилати на перевірку.")
-    return lines + _remarks(draft, article)
+    return lines + _remarks(draft, assembled)
 
 
 def _in_review(draft: Draft, assembled: Assembled, viewer: User, short: bool) -> list[str]:
     article = assembled.article
     if not viewer.is_admin:
         lines = [bold(title_of(assembled)), f"Чернетка №{draft.id} на перевірці. Рішення за адміністратором."]
-        return lines + _remarks(draft, article)
+        return lines + _remarks(draft, assembled)
     lines = [f"<b>Чернетка №{draft.id} на перевірці</b>"]
     if not short:
         # The picture already shows both.
@@ -282,18 +414,25 @@ def _in_review(draft: Draft, assembled: Assembled, viewer: User, short: bool) ->
     lines += [_inside(article), f"Пропонує: {_escaped_source(draft)}"]
     lines.append(f"Рубрика: {escape(cut(draft.category, 100), quote=False)}")
     lines.append(f"Підпис: {escape(cut(assembled.byline.name, 100), quote=False)}")
-    return lines + _remarks(draft, article, short)
+    return lines + _remarks(draft, assembled, short)
 
 
 def _text(
-    draft: Draft, assembled: Assembled, viewer: User, settings: Settings, short: bool = False
+    draft: Draft,
+    assembled: Assembled,
+    viewer: User,
+    settings: Settings,
+    older: Older | None,
+    short: bool = False,
 ) -> list[str]:
     title = bold(title_of(assembled))
     match draft.status:
+        case Status.DELETED if draft.asks_draft_id:
+            return [moved_to(draft)]
         case Status.DELETED:
             return [f"Чернетку №{draft.id} видалено."]
         case Status.COLLECTING:
-            return _collecting(draft, assembled, viewer)
+            return _collecting(draft, assembled, viewer, older)
         case Status.REVIEW:
             return _in_review(draft, assembled, viewer, short)
         case Status.PUBLISHING:
@@ -315,10 +454,13 @@ def fit(lines: list[str], limit: int = MAX_CARD) -> str:
     return text
 
 
-def render(draft: Draft, assembled: Assembled, viewer: User, settings: Settings) -> Card:
+def render(
+    draft: Draft, assembled: Assembled, viewer: User, settings: Settings, older: Older | None = None
+) -> Card:
     ready = bool(draft.blocks) and not media_pending(draft) and not assembled.article.problems
+    ready = ready and not draft.asks_draft_id
     return Card(
-        fit(_text(draft, assembled, viewer, settings)),
-        fit(_text(draft, assembled, viewer, settings, short=True), MAX_CAPTION),
-        _keyboard(_rows(draft, viewer, ready), draft),
+        fit(_text(draft, assembled, viewer, settings, older)),
+        fit(_text(draft, assembled, viewer, settings, older, short=True), MAX_CAPTION),
+        _keyboard(_rows(draft, viewer, ready, older), draft, older),
     )
