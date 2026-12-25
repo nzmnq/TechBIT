@@ -360,7 +360,8 @@ function holdable(b, what, wait) {
   dial.onpointerup = dial.onpointercancel = () => { from = null; d.release(); };
   dial.addEventListener('keydown', e => { const n = {ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1}[e.key]; if (n) { e.preventDefault(); turnKnob(n); } });
   let roll = 0;
-  for (const n of [dial, $('cab')]) n.addEventListener('wheel', e => {
+  dial.addEventListener('wheel', e => {
+    if (!e.cancelable) return; // the page already scrolls with this roll, it began above the knob
     e.preventDefault();
     if (Math.abs(e.deltaY) >= 50) return turnKnob(Math.sign(e.deltaY)); // one notch of a mouse
     roll += e.deltaY;
@@ -442,8 +443,15 @@ function drawWhy(s) {
       else if (sev < 2 && !l.ready) p += ` Модуль ще вчиться: ${l.n} зі ${c.blMin} с руху.`;
     }
     if (bar) {
-      const [v, warn, crit, from] = lim, max = Math.max(40, crit * 1.15), x = v => Math.max(0, Math.min(288, (v - from) / (max - from) * 288));
-      $('whybar').innerHTML = `<svg viewBox="0 0 288 34" role="img" aria-label="${num(v)} градусів, межі ${num(warn)} і ${num(crit)}"><rect width="288" height="10" fill="#e4eaee"/><rect width="${x(v)}" height="10" fill="${v >= crit ? '#dc2626' : v >= warn ? '#d97706' : '#5b6870'}"/><path d="M${x(warn)} -4V16M${x(crit)} -4V16" stroke="#121212" stroke-width="2"/><text x="${x(warn)}" y="32" text-anchor="middle">Увага ${num(warn)}°</text><text x="${x(crit)}" y="32" text-anchor="middle">Стій ${num(crit)}°</text></svg>`;
+      const box = $('whybar');
+      box.hidden = false; // hidden, it has no width
+      const [v, warn, crit, from] = lim, W = box.clientWidth, max = Math.max(40, crit * 1.15), x = v => Math.max(0, Math.min(W, (v - from) / (max - from) * W));
+      box.innerHTML = `<svg role="img" aria-label="${num(v)} градусів, межі ${num(warn)} і ${num(crit)}"><rect width="${W}" height="10" fill="#e4eaee"/><rect width="${x(v)}" height="10" fill="${v >= crit ? '#dc2626' : v >= warn ? '#d97706' : '#5b6870'}"/><path d="M${x(warn)} -4V16M${x(crit)} -4V16" stroke="#121212" stroke-width="2"/><text y="32">Увага ${num(warn)}°</text><text y="32">Стій ${num(crit)}°</text></svg>`;
+      // Each word stands under its mark. Close marks push the words apart, the ends of the bar hold them inside
+      const [a, b] = box.querySelectorAll('text'), [la, lb] = [a, b].map(t => t.getComputedTextLength());
+      const mid = Math.max(la + 4, Math.min(W - lb - 4, (x(warn) + x(crit)) / 2));
+      a.setAttribute('x', Math.max(0, Math.min(mid - 4 - la, x(warn) - la / 2)));
+      b.setAttribute('x', Math.min(W - lb, Math.max(mid + 4, x(crit) - lb / 2)));
     }
   }
   $('whyp').innerHTML = p;
