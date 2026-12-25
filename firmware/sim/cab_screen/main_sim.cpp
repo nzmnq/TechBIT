@@ -10,6 +10,8 @@
 #include "DemoScript.h"
 #include "QueueCodec.h"
 #include "lvgl.h"
+#include "lvgl_private.h"
+#include "tb_fonts.h"
 
 #if defined(TECHBIT_SIM_SDL2)
 #include <SDL2/SDL.h>
@@ -112,13 +114,136 @@ void pumpUi(techbit::cab::CabState& state, techbit::ui::CabUi& ui, uint32_t nowM
     }
 }
 
+// Prints every visible text that is broken and returns their number: a sign that the font does not have, a line below
+// the edge of its box, "all is well" where it is not.
+int reportBadTexts(const lv_obj_t* obj, const char* scene, bool allWell) {
+    if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) return 0; // lv_obj_is_hidden() is missing in the older LVGL that we allow
+    int bad = 0;
+    if (lv_obj_check_type(obj, &lv_label_class) && lv_label_get_text(obj)[0] != '\0') {
+        const char*      text = lv_label_get_text(obj);
+        const lv_font_t* font = lv_obj_get_style_text_font(obj, LV_PART_MAIN);
+        const char*      what = nullptr;
+        for (uint32_t i = 0U; text[i] != '\0';) {
+            lv_font_glyph_dsc_t glyph{};
+            const uint32_t      sign = lv_text_encoded_next(text, &i);
+            if (sign == '\n') continue;
+            const bool found = lv_font_get_glyph_dsc(font, &glyph, sign, 0U) && !glyph.is_placeholder;
+            if (!found) what = "no such sign in the font";
+        }
+        lv_area_t label, box;
+        lv_obj_get_coords(obj, &label);
+        lv_obj_get_coords(lv_obj_get_parent(obj), &box);
+        // The big "СТІЙ" is higher than its box on purpose
+        if (font != &tb_font_96 && label.y2 > box.y2) what = "cut at the bottom";
+        if (!allWell && std::strcmp(text, "Усе добре") == 0) what = "not true here";
+        if (what) {
+            std::printf("BAD TEXT in %s, %s: %s\n", scene, what, text);
+            bad = 1;
+        }
+    }
+    for (uint32_t i = 0U; i < lv_obj_get_child_count(obj); ++i) {
+        bad += reportBadTexts(lv_obj_get_child(obj, static_cast<int32_t>(i)), scene, allWell);
+    }
+    return bad;
+}
+
+// The trailer of DEMO_NORMAL
+techbit::blelr2::ModulePayloadV3 calmTrailer() {
+    techbit::blelr2::ModulePayloadV3 p{};
+    p.role           = techbit::blelr2::ROLE_TRAILER;
+    p.axleTotalCount = 3U;
+    p.axle1Num       = 2U;
+    p.axle2Num       = 3U;
+    std::snprintf(p.assetId, sizeof(p.assetId), "TL_042");
+    std::snprintf(p.wheelCode, sizeof(p.wheelCode), "OK");
+
+    const int16_t temps[4] = {435, 441, 462, 452};
+    for (int i = 0; i < 4; ++i) {
+        p.wheels[i].tempDeciC  = temps[i];
+        p.wheels[i].vibRmsX100 = 100U;
+        p.wheels[i].wheelFlags = techbit::blelr2::WHL_FLAG_TEMP_OK | techbit::blelr2::WHL_FLAG_BASE_READY |
+                                 techbit::blelr2::WHL_FLAG_MOVING;
+    }
+    return p;
+}
+
+void cutThermocouple(techbit::blelr2::WheelCompactV2& w) {
+    w.tempDeciC = 250; // What a wheel node sends when it cannot measure
+    w.wheelFlags &= static_cast<uint8_t>(~techbit::blelr2::WHL_FLAG_TEMP_OK);
+    w.wheelFlags |= techbit::blelr2::WHL_FLAG_TEMP_OPEN;
+}
+
+void raiseBearingAlarm(techbit::blelr2::ModulePayloadV3& p, uint8_t severity) {
+    p.driverSeverity = severity;
+    p.alarmId        = 31U;
+    p.reasonCode     = techbit::blelr2::REASON_ML_BEARING_IMPULSE;
+    std::snprintf(p.wheelCode, sizeof(p.wheelCode), "P3-R");
+    p.wheels[3].tempDeciC  = 524;
+    p.wheels[3].vibRmsX100 = 710U;
+    p.wheels[3].kurtX10    = 62U;
+    p.wheels[3].hfPct      = 54U;
+    p.wheels[3].wheelFlags |= techbit::blelr2::WHL_FLAG_ALARM_HOT;
+    if (severity == techbit::rules::SEV_RED) p.wheels[3].wheelFlags |= techbit::blelr2::WHL_FLAG_ALARM_RED;
+}
+
+void sendTrailer(techbit::cab::CabState& state, uint32_t seq, const techbit::blelr2::ModulePayloadV3& p, uint32_t nowMs) {
+    techbit::blelr2::PacketHeaderV3 hdr{};
+    hdr.senderId24 = state.pairedTrailerId();
+    hdr.bootCount  = 1U;
+    hdr.seq        = seq;
+    state.onModulePacket(hdr, p, -70, nowMs);
+}
+
+// What happens after the base scene. The wheel is P3-R, it has the longest name.
+enum Story : uint8_t {
+    NO_STORY = 0,
+    CUT_SENSOR,     // The thermocouple of the wheel
+    SILENT_SENSOR,  // Its knock sensor
+    SILENT_QUIET,   // ...and then no module is heard for 20 s
+    SILENT_PILOT,   // ...in pilot mode
+    YELLOW_NO_PAIR, // An alarm, but the thermocouple of the wheel next to it is cut
+    RED_NO_PAIR,
+    RED_WAITS,      // The wheel was red and the module is calm again
+    RED_HEARD,      // ...and the driver has pressed the knob
+    NEW_TRAILER     // The driver has chosen a trailer that is not heard yet
+};
+
+void playStory(Story story, techbit::cab::CabState& state, uint32_t t0) {
+    using namespace techbit;
+    if (story == NO_STORY) return;
+    if (story == NEW_TRAILER) {
+        state.setPairedTrailer(0x200050U, "TL_050");
+        return;
+    }
+    blelr2::ModulePayloadV3 before = calmTrailer();
+    if (story == RED_WAITS || story == RED_HEARD) raiseBearingAlarm(before, rules::SEV_RED);
+    if (story == YELLOW_NO_PAIR || story == RED_NO_PAIR) cutThermocouple(before.wheels[2]);
+    sendTrailer(state, 11U, before, t0 + 20U);
+    state.update(t0 + 30U);
+
+    blelr2::ModulePayloadV3 after = calmTrailer();
+    if (story == CUT_SENSOR) cutThermocouple(after.wheels[3]);
+    if (story == SILENT_SENSOR || story == SILENT_QUIET || story == SILENT_PILOT) {
+        after.wheels[3].wheelFlags |= blelr2::WHL_FLAG_SILENT;
+    }
+    if (story == SILENT_PILOT) after.extFlags = blelr2::MOD_EXT_ALARMS_MUTED;
+    if (story == YELLOW_NO_PAIR || story == RED_NO_PAIR) {
+        cutThermocouple(after.wheels[2]);
+        raiseBearingAlarm(after, story == RED_NO_PAIR ? rules::SEV_RED : rules::SEV_YELLOW);
+    }
+    sendTrailer(state, 12U, after, t0 + 50U);
+    state.update(t0 + 100U);
+    if (story == RED_HEARD) state.onKnobPress(t0 + 105U);
+}
+
 int runDumpAll(const char* outDir, techbit::cab::CabState& state, techbit::ui::CabUi& ui) {
     techbit::cab::DemoScript demo;
 
     struct Shot {
         const char* name;
         techbit::cab::DemoScenarioId base;
-        int action; // 0=none, 1=select wheel, 2=ack+red banner, 3=open menu
+        int action; // 0=none, 1=select wheel, 2=ack+red banner, 3=open menu, 4=select P3-R, 5=red banner, no wheel selected
+        Story story = NO_STORY;
     };
 
     static constexpr Shot kShots[] = {
@@ -133,8 +258,21 @@ int runDumpAll(const char* outDir, techbit::cab::CabState& state, techbit::ui::C
         {"09_rehook",       techbit::cab::DEMO_REHOOK,       0},
         {"10_menu",         techbit::cab::DEMO_NORMAL,       3},
         {"11_unconfigured", techbit::cab::DEMO_UNCONFIGURED, 0},
+        {"12_temp_open",           techbit::cab::DEMO_NORMAL, 0, CUT_SENSOR},
+        {"13_temp_open_wheel",     techbit::cab::DEMO_NORMAL, 4, CUT_SENSOR},
+        {"14_vib_silent_wheel",    techbit::cab::DEMO_NORMAL, 4, SILENT_SENSOR},
+        {"15_red_held",            techbit::cab::DEMO_NORMAL, 0, RED_WAITS},
+        {"16_check_bearing",       techbit::cab::DEMO_NORMAL, 0, RED_HEARD},
+        {"17_check_bearing_wheel", techbit::cab::DEMO_NORMAL, 4, RED_HEARD},
+        {"18_quiet_sensor",        techbit::cab::DEMO_NORMAL, 0, SILENT_QUIET},
+        {"19_pilot_sensor",        techbit::cab::DEMO_NORMAL, 0, SILENT_PILOT},
+        {"20_red_banner_panel",    techbit::cab::DEMO_RED,    5},
+        {"21_waiting",             techbit::cab::DEMO_NORMAL, 0, NEW_TRAILER},
+        {"22_yellow_no_delta",     techbit::cab::DEMO_NORMAL, 0, YELLOW_NO_PAIR},
+        {"23_red_no_delta",        techbit::cab::DEMO_NORMAL, 0, RED_NO_PAIR},
     };
 
+    int badTexts = 0;
     for (int theme = 0; theme < 2; ++theme) {
         const bool isDay = (theme == 0);
         for (const auto& shot : kShots) {
@@ -144,6 +282,7 @@ int runDumpAll(const char* outDir, techbit::cab::CabState& state, techbit::ui::C
             s.themeMode = isDay ? techbit::cab::THEME_DAY : techbit::cab::THEME_NIGHT;
             s.animationsEnabled = false; // Instant final frame for deterministic screenshots
             state.setSettings(s);
+            playStory(shot.story, state, t0);
             state.update(t0 + 100U);
 
             if (shot.action == 1) {
@@ -155,16 +294,24 @@ int runDumpAll(const char* outDir, techbit::cab::CabState& state, techbit::ui::C
                 state.onKnobRotate(1, t0 + 700U);
                 state.onKnobRotate(1, t0 + 800U); // Selects P3-L
                 state.onKnobPress(t0 + 900U);    // Pin 60s
-            } else if (shot.action == 2) {
+            } else if (shot.action == 2 || shot.action == 5) {
                 state.onKnobPress(t0 + 200U);    // Ack red
                 state.onKnobRotate(1, t0 + 300U);// View schematic with red top banner
+                if (shot.action == 5) state.onButtonShort(t0 + 400U);
             } else if (shot.action == 3) {
                 state.onButtonShort(t0 + 200U);  // Open driver menu
                 state.onKnobRotate(1, t0 + 300U);
+            } else if (shot.action == 4) {
+                for (uint32_t i = 0U; i < 8U; ++i) state.onKnobRotate(1, t0 + 110U + i * 100U);
+                state.onKnobPress(t0 + 900U);    // Pinned: everything the page can show at once
             }
-            state.update(t0 + 1000U);
+            const uint32_t tEnd = t0 + (shot.story == SILENT_QUIET ? 20000U : 1000U);
+            state.update(tEnd);
 
-            pumpUi(state, ui, t0 + 1000U);
+            pumpUi(state, ui, tEnd);
+            const bool allWell = shot.story == NO_STORY && (shot.base == techbit::cab::DEMO_NORMAL ||
+                                                            shot.base == techbit::cab::DEMO_NO_GNSS);
+            badTexts += reportBadTexts(lv_screen_active(), shot.name, allWell);
             std::string path = std::string(outDir) + "/" + shot.name + (isDay ? "_day.bmp" : "_night.bmp");
             if (saveBmp(path.c_str())) {
                 std::printf("Saved %s\n", path.c_str());
@@ -181,7 +328,7 @@ int runDumpAll(const char* outDir, techbit::cab::CabState& state, techbit::ui::C
                 static_cast<unsigned long>(mon.total_size - mon.free_size),
                 static_cast<unsigned long>(mon.max_used),
                 static_cast<unsigned>(mon.frag_pct));
-    return 0;
+    return badTexts == 0 ? 0 : 1;
 }
 
 // Headless smoke export: runs realistic CabState scenarios through the exact production

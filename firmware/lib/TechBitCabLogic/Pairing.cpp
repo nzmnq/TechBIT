@@ -6,6 +6,16 @@
 namespace techbit {
 namespace cab {
 
+void formatPlaceholderAssetId(bool isTrailer, uint32_t moduleId24, char out[8]) {
+    std::snprintf(out, 8, "%s_%03X", isTrailer ? "TL" : "TR", static_cast<unsigned>(moduleId24 & 0xFFFU));
+}
+
+bool isPlaceholderAssetId(bool isTrailer, uint32_t moduleId24, const char* assetId) {
+    char placeholder[8];
+    formatPlaceholderAssetId(isTrailer, moduleId24, placeholder);
+    return assetId && std::strcmp(assetId, placeholder) == 0;
+}
+
 PairingManager::PairingManager() {
     reset();
 }
@@ -36,8 +46,7 @@ void PairingManager::setPairedTractor(uint32_t moduleId24, const char* assetId) 
                 return;
             }
         }
-        std::snprintf(pairedTractorAsset_, sizeof(pairedTractorAsset_), "TR_%03X",
-                      static_cast<unsigned>(pairedTractorId_ & 0xFFFU));
+        pairedTractorAsset_[0] = '\0';
     }
 }
 
@@ -60,8 +69,7 @@ void PairingManager::setPairedTrailer(uint32_t moduleId24, const char* assetId) 
                 return;
             }
         }
-        std::snprintf(pairedTrailerAsset_, sizeof(pairedTrailerAsset_), "TL_%03X",
-                      static_cast<unsigned>(pairedTrailerId_ & 0xFFFU));
+        pairedTrailerAsset_[0] = '\0';
     }
 }
 

@@ -62,6 +62,12 @@ bool decodeIngestRecord(const uint8_t* raw, size_t len, IngestRecordBin& out) {
     return out.crc16 == expected;
 }
 
+bool isUploadDue(uint32_t alarmCount, uint32_t stateCount, bool stateUrgent, uint32_t sinceLastTryMs) {
+    if (sinceLastTryMs < kUploadPauseMs) return false;
+    if (alarmCount > 0U || stateCount >= kIngestBatchMaxRecords) return true;
+    return stateCount > 0U && (stateUrgent || sinceLastTryMs >= kStateUploadWaitMs);
+}
+
 size_t formatIngestBatchJson(const char* devId,
                              const char* fwVer,
                              const IngestRecordBin* recs,
@@ -131,21 +137,29 @@ size_t formatIngestBatchJson(const char* devId,
             if (r.wheels[w].slotMeta == 0xFFU) continue;
             char code[8];
             formatSlotMetaCode(r.wheels[w].slotMeta, code);
-            const bool isOpen = (r.wheels[w].flags & blelr2::WHL_FLAG_TEMP_OPEN) != 0U;
+            const bool isOpen   = (r.wheels[w].flags & blelr2::WHL_FLAG_TEMP_OPEN) != 0U;
+            const bool isSilent = (r.wheels[w].flags & blelr2::WHL_FLAG_SILENT) != 0U;
             char wJson[112];
             std::snprintf(
                 wJson, sizeof(wJson),
-                "%s{\"w\":\"%s\",\"c\":%.1f,\"vib\":%u,\"sev\":%u%s}",
+                "%s{\"w\":\"%s\",\"c\":%.1f,\"vib\":%u,\"sev\":%u%s%s}",
                 firstW ? "" : ",",
                 code,
                 static_cast<double>(r.wheels[w].tempDeciC) * 0.1,
                 static_cast<unsigned>(r.wheels[w].vibLevel),
                 static_cast<unsigned>(r.wheels[w].sev),
-                isOpen ? ",\"open\":true" : "");
+                isOpen ? ",\"open\":true" : "",
+                isSilent ? ",\"silent\":true" : "");
             if (!append(wJson)) return 0U;
             firstW = false;
         }
-        if (!append((r.flags & REC_FLAG_ALARMS_MUTED) != 0U ? "],\"muted\":true}" : "]}")) return 0U;
+        if (!append((r.flags & REC_FLAG_ALARMS_MUTED) != 0U ? "],\"muted\":true" : "]")) return 0U;
+        if (r.alarmSev != 0U) {
+            char sevJson[20];
+            std::snprintf(sevJson, sizeof(sevJson), ",\"alarmSev\":%u", static_cast<unsigned>(r.alarmSev));
+            if (!append(sevJson)) return 0U;
+        }
+        if (!append("}")) return 0U;
     }
 
     if (!append("]}")) return 0U;

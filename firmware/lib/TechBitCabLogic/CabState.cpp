@@ -13,6 +13,8 @@ namespace {
 static constexpr uint8_t kMainMenuCount    = 7U; // Причіп, Тема, Яскр.дня, Яскр.ночі, Анімації, Про прилад, Сервіс
 static constexpr uint8_t kServiceMenuCount = 6U; // Тягач, Осі причепа, Сигнал, Модем і GNSS, Вібрація, Самоперевірка
 static constexpr uint32_t kSelftestDurMs   = 4000U;
+static constexpr float    kDeltaUnknown    = -1.0f;
+static constexpr uint8_t  kNothingReported = 0xFFU;
 
 void initDefaultUnit(UnitTelemetryState& u, bool isTrailer) {
     std::memset(&u, 0, sizeof(u));
@@ -21,6 +23,7 @@ void initDefaultUnit(UnitTelemetryState& u, bool isTrailer) {
     u.axle1Num       = isTrailer ? 2U : 1U; // Trailer axle 1 is the lift axle: no sensors there
     u.axle2Num       = isTrailer ? 3U : 2U;
     std::snprintf(u.alarmWheelCode, sizeof(u.alarmWheelCode), "OK");
+    u.reportedFaults = kNothingReported;
 }
 
 bool parseWheelCodeParts(const char* code, bool& isTrailer, uint8_t& axleNum, bool& isRight) {
@@ -45,6 +48,10 @@ int8_t wheelCodeToIndex(const char* code) {
     if (ax < 1U || ax > kMaxAxlesPerUnit) return -1;
     return static_cast<int8_t>((isTrailer ? kMaxWheelsPerUnit : 0) +
                                static_cast<int>(ax - 1U) * 2 + (isRight ? 1 : 0));
+}
+
+uint16_t wheelBit(int idx) {
+    return static_cast<uint16_t>(1U << idx);
 }
 
 void indexToWheelParts(int8_t idx, bool& isTrailer, uint8_t& ax, bool& isRight, char out[8]) {
@@ -72,6 +79,28 @@ uint8_t toCanonicalWheelSev(const WheelUiInfo& w) {
         case WHL_OK:
         default:              return 0U; // Green
     }
+}
+
+bool isVibrationReason(uint8_t reasonCode) {
+    return reasonCode == blelr2::REASON_ML_BEARING_IMPULSE || reasonCode == blelr2::REASON_BASELINE_ZSCORE ||
+           reasonCode == blelr2::REASON_VIB_SPIKE;
+}
+
+// What the module checks before it says ML_BEARING_IMPULSE
+bool hasBearingImpulse(const WheelUiInfo& w, const WheelUiInfo& partner) {
+    return w.moving && !w.silentSensor && !partner.silentSensor && w.kurtosis >= kDefaultKurtosisWarn &&
+           static_cast<float>(w.hfPct) >= kDefaultHfEnergyWarn * 100.0f &&
+           w.vibRmsMmS >= kVibRatioBearingMin * std::max(kTruckSideVibFloorMmS, partner.vibRmsMmS);
+}
+
+// One bit per wheel of the module: bits 0..3 cut thermocouples, bits 4..7 knock sensors that are not heard
+uint8_t sensorFaults(const blelr2::WheelCompactV2 raw[4]) {
+    unsigned bits = 0U;
+    for (unsigned i = 0U; i < 4U; ++i) {
+        if ((raw[i].wheelFlags & blelr2::WHL_FLAG_TEMP_OPEN) != 0U) bits |= 0x01U << i;
+        if ((raw[i].wheelFlags & blelr2::WHL_FLAG_SILENT) != 0U) bits |= 0x10U << i;
+    }
+    return static_cast<uint8_t>(bits);
 }
 
 void parseFwVersionBytes(const char* fwStr, uint8_t& maj, uint8_t& min, uint8_t& pat) {
@@ -138,6 +167,9 @@ void CabState::init(uint32_t cabId24, uint32_t bootCount, const char* fwVersion)
     parkedScreenOff_    = false;
     lowSpeedSinceMs_    = 0U;
     lowSpeedTracking_   = false;
+    standing_           = false;
+    standingSinceMs_    = 0U;
+    drivesSinceMs_      = 0U;
     selectedWheelIdx_   = -1;
     selectionPinned_    = false;
     selectionLastTouchMs_ = 0U;
@@ -159,6 +191,7 @@ void CabState::init(uint32_t cabId24, uint32_t bootCount, const char* fwVersion)
     alarmDeltaC_        = 0.0f;
     alarmVibRmsMmS_     = 0.0f;
     alarmTempValid_     = false;
+    alarmHeld_          = false;
 
     redActive_            = false;
     redAcked_             = false;
@@ -166,6 +199,13 @@ void CabState::init(uint32_t cabId24, uint32_t bootCount, const char* fwVersion)
     ackedRedAlarmId_      = 0U;
     ackedRedMask_         = 0U;
     dismissedLostRedMask_ = 0U;
+    heldRedMask_          = 0U;
+    calmingMask_          = 0U;
+    checkBearingMask_     = 0U;
+    restMask_             = 0U;
+    ignitionOffMask_      = 0U;
+    ignitionOffMs_        = 0U;
+    alarmsCheckedMs_      = 0U;
     activeRedWheelIdx_    = -1;
     lastAlertedRedIdx_  = -1;
     heldTractor_        = HeldAlarmInfo{};
@@ -180,6 +220,7 @@ void CabState::init(uint32_t cabId24, uint32_t bootCount, const char* fwVersion)
     buzzerTriggerSeq_   = 0U;
 
     immediateCabTx_     = false;
+    immediateUpload_    = false;
     settingsDirty_      = false;
     pairingDirty_       = false;
     selftestRequested_  = false;
@@ -192,7 +233,9 @@ void CabState::init(uint32_t cabId24, uint32_t bootCount, const char* fwVersion)
     std::memset(unboundDedupe_, 0, sizeof(unboundDedupe_));
     unboundDedupeNext_  = 0U;
     unboundTokens_      = kUnboundRecordBurst;
+    sensorTokens_       = kSensorRecordBurst;
     unboundRefillMs_    = 0U;
+    sensorRefillMs_     = 0U;
 
     rebuildWheelGrid();
 }
@@ -254,6 +297,7 @@ void CabState::setDemoMode(bool enabled) {
     alarmReasonCode_    = blelr2::REASON_NORMAL;
     alarmId_            = 0U;
     alarmTempValid_     = false;
+    alarmHeld_          = false;
     std::snprintf(alarmWheelCode_, sizeof(alarmWheelCode_), "OK");
     redActive_            = false;
     redAcked_             = false;
@@ -261,6 +305,7 @@ void CabState::setDemoMode(bool enabled) {
     ackedRedAlarmId_      = 0U;
     ackedRedMask_         = 0U;
     dismissedLostRedMask_ = 0U;
+    dropHeldAlarms(0xFFFFU);
     activeRedWheelIdx_    = -1;
     lastAlertedRedIdx_    = -1;
     heldTractor_          = HeldAlarmInfo{};
@@ -292,11 +337,13 @@ void CabState::setPairedTractor(uint32_t moduleId24, const char* assetId) {
     initDefaultUnit(tractor_, false);
     tractor_.watchSinceMs = lastUpdateMs_;
     tractor_.moduleId24 = pairing_.pairedTractorId();
-    std::snprintf(tractor_.assetId, sizeof(tractor_.assetId), "%.7s", pairing_.pairedTractorAsset());
+    refreshAssetName(tractor_, false);
     std::memset(tractorRawWheels_, 0, sizeof(tractorRawWheels_));
     heldTractor_          = HeldAlarmInfo{};
     ackedRedMask_        &= 0xFF00U;
     dismissedLostRedMask_ &= 0xFF00U;
+    dropHeldAlarms(0x00FFU);
+    ignitionOffMask_ = 0U; // The new module says itself when the ignition goes off
     if (pairing_.isTractorBound() && screen_ == SCR_UNCONFIGURED) {
         screen_ = SCR_MAIN;
     } else if (!pairing_.isTractorBound()) {
@@ -311,13 +358,28 @@ void CabState::setPairedTrailer(uint32_t moduleId24, const char* assetId) {
     initDefaultUnit(trailer_, true);
     trailer_.watchSinceMs = lastUpdateMs_;
     trailer_.moduleId24 = pairing_.pairedTrailerId();
-    std::snprintf(trailer_.assetId, sizeof(trailer_.assetId), "%.7s", pairing_.pairedTrailerAsset());
+    refreshAssetName(trailer_, true);
     std::memset(trailerRawWheels_, 0, sizeof(trailerRawWheels_));
     heldTrailer_          = HeldAlarmInfo{};
     ackedRedMask_        &= 0x00FFU;
     dismissedLostRedMask_ &= 0x00FFU;
+    dropHeldAlarms(0xFF00U);
     rebuildWheelGrid();
     evaluateAlarmsAndBuzzer(lastUpdateMs_);
+}
+
+// Returns true if the module told a name that was not known before
+bool CabState::refreshAssetName(UnitTelemetryState& u, bool isTrailer) {
+    const char* name  = isTrailer ? pairing_.pairedTrailerAsset() : pairing_.pairedTractorAsset();
+    const bool  known = name[0] != '\0';
+    const bool  isNew = known && (!u.assetKnown || std::strcmp(u.assetId, name) != 0);
+    u.assetKnown = known;
+    if (known || u.moduleId24 == 0U) {
+        std::snprintf(u.assetId, sizeof(u.assetId), "%.7s", name);
+    } else {
+        formatPlaceholderAssetId(isTrailer, u.moduleId24, u.assetId);
+    }
+    return isNew;
 }
 
 void CabState::setTrailerAxleLayout(uint8_t totalAxles, uint8_t ax1, uint8_t ax2) {
@@ -380,13 +442,13 @@ void CabState::onModulePacket(const blelr2::PacketHeaderV3& hdr,
                 (matchIdx < 0) ||
                 (body.alarmId != unboundDedupe_[matchIdx].alarmId) ||
                 (body.driverSeverity > unboundDedupe_[matchIdx].severity);
-            if (isNewUnbound && takeUnboundRecordToken(nowMs)) {
+            if (isNewUnbound && takeRecordToken(unboundTokens_, unboundRefillMs_, kUnboundRecordBurst, nowMs)) {
                 const size_t slotIdx = (matchIdx >= 0) ? static_cast<size_t>(matchIdx) : unboundDedupeNext_;
                 unboundDedupe_[slotIdx] = {id, body.alarmId, body.driverSeverity};
                 if (matchIdx < 0) {
                     unboundDedupeNext_ = (unboundDedupeNext_ + 1U) % kUnboundDedupeCap;
                 }
-                pushRecord(REC_ALARM, true, nowMs, body.wheelCode, body.reasonCode, body.alarmId);
+                pushRecord(REC_ALARM, true, nowMs, body.wheelCode, body.reasonCode, body.alarmId, body.driverSeverity);
             }
         }
         return;
@@ -400,8 +462,17 @@ void CabState::onModulePacket(const blelr2::PacketHeaderV3& hdr,
     char prevWheelCode[8] = {};
     std::snprintf(prevWheelCode, sizeof(prevWheelCode), "%.7s", u.alarmWheelCode);
 
+    if (isOurTractor) { // A trailer has no ignition wire
+        watchIgnition((u.moduleFlags & blelr2::MOD_FLAG_KL15_ON) != 0U,
+                      (body.moduleFlags & blelr2::MOD_FLAG_KL15_ON) != 0U, nowMs);
+    }
+    if (hdr.bootCount == u.lastBootCount) { // After a restart a module can be without its norm for a while
+        forgetRelearnedWheels(u, !isOurTractor, rawW, body.wheels);
+    }
+
     u.moduleId24     = id;
-    std::snprintf(u.assetId, sizeof(u.assetId), "%.7s", body.assetId);
+    // Flash wears out, so the pairing is saved for a new name only, not with every packet
+    if (refreshAssetName(u, !isOurTractor) && !demoMode_) pairingDirty_ = true;
     u.link           = MOD_LINK_OK;
     u.everHeard      = true;
     u.lastRxMs       = nowMs;
@@ -439,26 +510,29 @@ void CabState::onModulePacket(const blelr2::PacketHeaderV3& hdr,
          std::strcmp(u.alarmWheelCode, prevWheelCode) != 0)) {
         immediateCabTx_ = true;
         if (!demoMode_) {
-            pushRecord(REC_ALARM, false, nowMs, body.wheelCode, body.reasonCode, body.alarmId);
+            pushRecord(REC_ALARM, false, nowMs, body.wheelCode, body.reasonCode, body.alarmId, body.driverSeverity);
         }
     }
 
-    // The server gets it within a minute that this truck stopped warning its driver (or warns again)
-    if (u.alarmsMuted != wasMuted && !demoMode_) {
-        pushRecord(REC_STATE, false, nowMs);
-    }
+    if (lastStateRecordMs_ == 0U || demoMode_) return;
+    // The server learns of a cut or repaired sensor and of a new module at once. We compare with what it was told, not
+    // with the last packet, so a change that found no token is only late, not lost.
+    const bool isNews = sensorFaults(rawW) != u.reportedFaults &&
+                        takeRecordToken(sensorTokens_, sensorRefillMs_, kSensorRecordBurst, nowMs);
+    if (isNews) immediateUpload_ = true;
+    // It gets it within a minute that this truck stopped warning its driver (or warns again)
+    if (isNews || u.alarmsMuted != wasMuted) pushRecord(REC_STATE, false, nowMs);
 }
 
-bool CabState::takeUnboundRecordToken(uint32_t nowMs) {
-    if (unboundTokens_ >= kUnboundRecordBurst) {
-        unboundRefillMs_ = nowMs;
+// Lets `burst` records through at once and then one a minute
+bool CabState::takeRecordToken(uint8_t& tokens, uint32_t& refillMs, uint8_t burst, uint32_t nowMs) {
+    while (tokens < burst && nowMs - refillMs >= kRecordRefillMs) {
+        ++tokens;
+        refillMs += kRecordRefillMs;
     }
-    while (unboundTokens_ < kUnboundRecordBurst && nowMs - unboundRefillMs_ >= kUnboundRecordPeriodMs) {
-        ++unboundTokens_;
-        unboundRefillMs_ += kUnboundRecordPeriodMs;
-    }
-    if (unboundTokens_ == 0U) return false;
-    --unboundTokens_;
+    if (tokens >= burst) refillMs = nowMs; // A full budget saves no quiet time for later
+    if (tokens == 0U) return false;
+    --tokens;
     return true;
 }
 
@@ -664,6 +738,26 @@ void CabState::rebuildWheelGrid() {
 
     fillUnit(tractor_, tractorRawWheels_, false, 0);
     fillUnit(trailer_, trailerRawWheels_, true, kMaxWheelsPerUnit);
+    refreshHeldAlarm(tractor_, false, heldTractor_);
+    refreshHeldAlarm(trailer_, true, heldTrailer_);
+
+    // On top of what the modules say comes what only the cab still holds
+    for (int i = 0; i < kMaxTotalWheels; ++i) {
+        WheelUiInfo& w = wheels_[i];
+        if (!w.hasSensor) continue;
+        const bool waits = (heldRedMask_ & wheelBit(i)) != 0U;
+        if (waits || ((checkBearingMask_ & wheelBit(i)) != 0U && w.severity < rules::SEV_YELLOW)) {
+            w.held     = true;
+            w.severity = waits ? rules::SEV_RED : rules::SEV_YELLOW;
+            if (w.visual == WHL_OK || w.visual == WHL_WARN) w.visual = waits ? WHL_DANGER : WHL_WARN;
+        }
+        // The module also knows a bad bearing by its hits and high frequencies, long before mm/s grow. When the bearing
+        // gets hot, it names only the heat, so the word stays until the alarm of the wheel ends.
+        const HeldAlarmInfo& held = w.isTrailer ? heldTrailer_ : heldTractor_;
+        if (w.vibLevel == 0U && w.severity >= rules::SEV_YELLOW && held.vibReason[i % kMaxWheelsPerUnit] != 0U) {
+            w.vibLevel = 1U;
+        }
+    }
 }
 
 void CabState::updateModuleSilence(UnitTelemetryState& u, bool isTrailer, uint32_t nowMs) {
@@ -673,8 +767,8 @@ void CabState::updateModuleSilence(UnitTelemetryState& u, bool isTrailer, uint32
     }
     // A module that has been silent since power-on is as lost as one that fell silent on the way
     const uint32_t sinceMs = u.everHeard ? u.lastRxMs : u.watchSinceMs;
-    if (nowMs < sinceMs) {
-        return; // Defensive guard against non-monotonic simulation timestamp
+    if (static_cast<int32_t>(nowMs - sinceMs) < 0) {
+        return; // The packet came after this update had read the clock
     }
 
     const uint32_t age = nowMs - sinceMs;
@@ -686,7 +780,7 @@ void CabState::updateModuleSilence(UnitTelemetryState& u, bool isTrailer, uint32
         u.link = MOD_LINK_LOST;
         if (!u.lostReported) {
             u.lostReported = true;
-            if (!parkedScreenOff_ && !(redActive_ && !redAcked_)) {
+            if (!parkedScreenOff_ && buzzerPattern_ != BUZ_RED_CONTINUOUS) {
                 emitBuzzer(BUZ_MODULE_LOST);
             }
             if (!demoMode_) {
@@ -701,24 +795,114 @@ void CabState::updateModuleSilence(UnitTelemetryState& u, bool isTrailer, uint32
     }
 }
 
+// `relearn` on the module drops the norm of its wheels: they are repaired, there is nothing left to check
+void CabState::forgetRelearnedWheels(const UnitTelemetryState& u, bool isTrailer,
+                                     const blelr2::WheelCompactV2 before[4], const blelr2::WheelCompactV2 now[4]) {
+    for (int i = 0; i < 4; ++i) {
+        const uint8_t axle = (i < 2) ? u.axle1Num : u.axle2Num;
+        const bool    lost = (before[i].wheelFlags & ~now[i].wheelFlags & blelr2::WHL_FLAG_BASE_READY) != 0;
+        if (axle == 0U || !lost) continue;
+        const int      k   = (axle - 1) * 2 + (i & 1);
+        const uint16_t bit = wheelBit(k + (isTrailer ? kMaxWheelsPerUnit : 0));
+        (isTrailer ? heldTrailer_ : heldTractor_).vibReason[k] = 0U;
+        checkBearingMask_ &= ~bit;
+    }
+}
+
+// A packet has one reason, and it is about the wheel that the packet names
+void CabState::noteAlarmReasons(const UnitTelemetryState& u, int base, uint16_t redMask, uint16_t alarmMask,
+                                HeldAlarmInfo& held) {
+    const int      named   = (u.driverSeverity >= rules::SEV_YELLOW) ? wheelCodeToIndex(u.alarmWheelCode) - base : -1;
+    const uint16_t inAlarm = alarmMask | held.redWheelMask | heldRedMask_ | calmingMask_ | checkBearingMask_;
+    for (int k = 0; k < kMaxWheelsPerUnit; ++k) {
+        const uint16_t bit = wheelBit(base + k);
+        if (k == named && isVibrationReason(u.reasonCode)) {
+            held.vibReason[k] = u.reasonCode;
+        } else if ((inAlarm & bit) == 0U) {
+            held.vibReason[k] = 0U; // The wheel is green, its next alarm is another one
+        } else if ((alarmMask & bit) != 0U && held.vibReason[k] == 0U &&
+                   hasBearingImpulse(wheels_[base + k], wheels_[base + (k ^ 1)])) {
+            // The module names one wheel, and its heat before its hits. What it leaves out is in the numbers.
+            held.vibReason[k] = blelr2::REASON_ML_BEARING_IMPULSE;
+        }
+        // A hot axle is one alarm about both its wheels. A red wheel that no packet has named takes what there is.
+        const bool isAbout = k == named || (u.reasonCode == blelr2::REASON_AXLE_TEMP_HIGH && k == (named ^ 1));
+        if ((redMask & bit) != 0U && (isAbout || (held.redWheelMask & bit) == 0U)) {
+            held.redReason[k]  = u.reasonCode;
+            held.redAlarmId[k] = u.alarmId;
+        }
+    }
+}
+
+// Every red alarm needs the driver's "heard", also one that the module has stopped reporting. When it has that and the
+// module says nothing more about the wheel, an alarm about vibration leaves "check the bearing": the wheel can be calm
+// only because its sensor has slipped.
+void CabState::holdRedAlarms(uint16_t unitMask, uint16_t redMask, uint16_t alarmMask, HeldAlarmInfo& held) {
+    const uint16_t ended = (heldRedMask_ | held.redWheelMask) & unitMask & ~redMask;
+    const uint16_t heard = ended & ackedRedMask_;
+    heldRedMask_         = (heldRedMask_ & ~unitMask) | (ended & ~heard);
+    held.redWheelMask    = redMask;
+
+    calmingMask_          = (calmingMask_ | heard) & ~redMask;
+    const uint16_t isCalm = calmingMask_ & unitMask & ~alarmMask;
+    calmingMask_         &= ~isCalm;
+    checkBearingMask_    &= ~redMask; // A new red alarm needs a new answer
+    for (int i = 0; i < kMaxTotalWheels; ++i) {
+        const bool aboutVibration = held.vibReason[i % kMaxWheelsPerUnit] != 0U;
+        if ((isCalm & wheelBit(i)) != 0U && aboutVibration) checkBearingMask_ |= wheelBit(i);
+    }
+}
+
+void CabState::dropHeldAlarms(uint16_t wheels) {
+    heldRedMask_      &= ~wheels;
+    calmingMask_      &= ~wheels;
+    checkBearingMask_ &= ~wheels;
+}
+
 void CabState::refreshHeldAlarm(const UnitTelemetryState& u, bool isTrailer, HeldAlarmInfo& held) {
-    const int base = isTrailer ? kMaxWheelsPerUnit : 0;
+    const int      base     = isTrailer ? kMaxWheelsPerUnit : 0;
+    const uint16_t unitMask = isTrailer ? 0xFF00U : 0x00FFU;
 
     if (u.link == MOD_LINK_OK || u.link == MOD_LINK_STALE) {
         // Unit is live again: clear any prior lost-module dismissal bits for this unit
         if (u.link == MOD_LINK_OK) {
-            dismissedLostRedMask_ &= isTrailer ? 0x00FFU : 0xFF00U;
+            dismissedLostRedMask_ &= ~unitMask;
         }
-        // Snapshot the latest valid readings for each wheel while the module is alive so
-        // open thermocouples or subsequent link loss keep meaningful figures on screen.
+
+        uint16_t alarmMask = 0U; // The wheels that the module reports as yellow or red
+        uint16_t redMask   = 0U;
+        for (int i = base; i < base + kMaxWheelsPerUnit; ++i) {
+            if (wheels_[i].severity >= rules::SEV_YELLOW) alarmMask |= wheelBit(i);
+            if (wheels_[i].severity == rules::SEV_RED) redMask |= wheelBit(i);
+        }
+        const int8_t codeIdx = wheelCodeToIndex(u.alarmWheelCode);
+        if (u.driverSeverity >= rules::SEV_YELLOW && codeIdx >= base && codeIdx < base + kMaxWheelsPerUnit) {
+            alarmMask |= wheelBit(codeIdx);
+            if (u.driverSeverity == rules::SEV_RED) redMask |= wheelBit(codeIdx);
+        }
+        if (u.driverSeverity == rules::SEV_RED && redMask == 0U) {
+            redMask = wheelBit(base);
+        }
+        const uint16_t redAgain = heldRedMask_ & redMask; // A new alarm: the module had taken the old one back
+        noteAlarmReasons(u, base, redMask, alarmMask, held);
+        holdRedAlarms(unitMask, redMask, alarmMask, held);
+
+        // Snapshot the latest valid readings of every wheel in alarm while the module is alive, so that a thermocouple
+        // that opens during the alarm or a subsequent link loss keeps meaningful figures on screen. One that was open
+        // before the alarm leaves none. A red alarm that waits for the driver keeps the figures of its last packet.
+        const uint16_t inAlarm = alarmMask | redMask | heldRedMask_ | calmingMask_;
         for (int k = 0; k < kMaxWheelsPerUnit; ++k) {
             const WheelUiInfo& w = wheels_[base + k];
+            if ((redAgain & wheelBit(base + k)) != 0U) held.wheelTempValid[k] = held.partnerSeen[k] = false;
             if (!w.exists || !w.hasSensor || w.visual == WHL_NO_DATA) continue;
+            if ((heldRedMask_ & wheelBit(base + k)) != 0U) continue;
             held.wheelVibRms[k] = w.vibRmsMmS;
-            if (!w.tempOpen) {
-                held.wheelTempC[k]     = w.tempC;
-                held.wheelDeltaC[k]    = w.deltaValid ? std::fabs(w.deltaAxleC) : 0.0f;
-                if (u.reasonCode == blelr2::REASON_AXLE_TEMP_HIGH) {
+            if ((inAlarm & wheelBit(base + k)) == 0U) {
+                held.wheelTempValid[k] = false;
+                held.partnerSeen[k]    = false;
+            } else if (!w.tempOpen) {
+                float delta = w.deltaValid ? std::fabs(w.deltaAxleC) : kDeltaUnknown;
+                if (u.reasonCode == blelr2::REASON_AXLE_TEMP_HIGH && codeIdx >= 0 && codeIdx / 2 == (base + k) / 2) {
                     // Both wheels of the axle are hot, so left-vs-right would show "+1". Compare with the other axles.
                     float sum = 0.0f;
                     int   cnt = 0;
@@ -729,9 +913,12 @@ void CabState::refreshHeldAlarm(const UnitTelemetryState& u, bool isTrailer, Hel
                         sum += other.tempC;
                         ++cnt;
                     }
-                    if (cnt > 0) held.wheelDeltaC[k] = std::fabs(w.tempC - sum / static_cast<float>(cnt));
+                    if (cnt > 0) delta = std::fabs(w.tempC - sum / static_cast<float>(cnt));
                 }
+                held.wheelTempC[k]     = w.tempC;
                 held.wheelTempValid[k] = true;
+                held.partnerSeen[k]    = held.partnerSeen[k] || w.deltaValid;
+                if (delta >= 0.0f || !held.partnerSeen[k]) held.wheelDeltaC[k] = delta;
             }
         }
 
@@ -742,143 +929,128 @@ void CabState::refreshHeldAlarm(const UnitTelemetryState& u, bool isTrailer, Hel
             held.reasonCode = u.reasonCode;
             held.alarmId    = u.alarmId;
             std::snprintf(held.wheelCode, sizeof(held.wheelCode), "%.7s", u.alarmWheelCode);
-
-            if (u.driverSeverity == rules::SEV_RED) {
-                uint16_t mask = 0U;
-                for (int k = 0; k < kMaxWheelsPerUnit; ++k) {
-                    const WheelUiInfo& w = wheels_[base + k];
-                    if (w.exists && w.severity == rules::SEV_RED) {
-                        mask |= static_cast<uint16_t>(1U << (base + k));
-                    }
-                }
-                const int8_t codeIdx = wheelCodeToIndex(u.alarmWheelCode);
-                if (codeIdx >= base && codeIdx < base + kMaxWheelsPerUnit) {
-                    mask |= static_cast<uint16_t>(1U << codeIdx);
-                }
-                if (mask == 0U) {
-                    mask = static_cast<uint16_t>(1U << base);
-                }
-                held.redWheelMask = mask;
-            } else {
-                held.redWheelMask = 0U;
-            }
         } else {
             // Live module confirmed GREEN -> clear alarm latch for this unit
-            held.active       = false;
-            held.severity     = rules::SEV_GREEN;
-            held.redWheelMask = 0U;
+            held.active   = false;
+            held.severity = rules::SEV_GREEN;
         }
     } else if (u.link == MOD_LINK_LOST) {
         // Module went silent: HOLD any active alarm (even if siren was already silenced while live!)
         // until the driver explicitly confirms/dismisses it after link loss.
-        if (held.active && held.severity == rules::SEV_RED) {
-            held.redWheelMask = static_cast<uint16_t>(
-                held.redWheelMask & static_cast<uint16_t>(~dismissedLostRedMask_));
-            if (held.redWheelMask == 0U) {
-                held.active   = false;
-                held.severity = rules::SEV_GREEN;
-            }
+        const uint16_t redMask = held.redWheelMask & ~dismissedLostRedMask_;
+        if (held.active && held.severity == rules::SEV_RED && redMask == 0U) {
+            held.active   = false;
+            held.severity = rules::SEV_GREEN;
         }
         // Held YELLOW stays active until driver presses knob or module returns GREEN
+        const bool yellow = held.active && held.severity == rules::SEV_YELLOW;
+        holdRedAlarms(unitMask, redMask, yellow ? unitMask : redMask, held);
+        const uint16_t still = redMask | heldRedMask_ | calmingMask_ | checkBearingMask_;
+        for (int k = 0; k < kMaxWheelsPerUnit; ++k) {
+            if (!yellow && (still & wheelBit(base + k)) == 0U) held.vibReason[k] = 0U;
+        }
     } else {
         held = HeldAlarmInfo{};
+    }
+
+    // The demo is a story without a driver, and a module in pilot mode warns nobody
+    if (demoMode_ || u.alarmsMuted) dropHeldAlarms(unitMask);
+    restMask_        &= checkBearingMask_;
+    ignitionOffMask_ &= checkBearingMask_;
+}
+
+// Puts an alarm of one wheel on the screen and into the records
+void CabState::showWheelAlarm(int8_t wheelIdx, uint8_t severity) {
+    indexToWheelParts(wheelIdx, alarmIsTrailer_, alarmAxleNum_, alarmIsRight_, alarmWheelCode_);
+    const HeldAlarmInfo& src = alarmIsTrailer_ ? heldTrailer_ : heldTractor_;
+    const int k = wheelIdx % kMaxWheelsPerUnit;
+    highestSev_      = severity;
+    alarmReasonCode_ = (severity == rules::SEV_RED) ? src.redReason[k] : src.vibReason[k];
+    alarmId_         = src.redAlarmId[k];
+    alarmTempValid_  = src.wheelTempValid[k];
+    alarmTempC_      = alarmTempValid_ ? src.wheelTempC[k] : 0.0f;
+    alarmDeltaC_     = alarmTempValid_ ? src.wheelDeltaC[k] : kDeltaUnknown;
+    alarmVibRmsMmS_  = src.wheelVibRms[k];
+}
+
+// No wheel is red any more
+void CabState::closeRedAlarm() {
+    redActive_         = false;
+    redAcked_          = false;
+    activeRedWheelIdx_ = -1;
+    lastAlertedRedIdx_ = -1;
+    redBannerMode_     = false;
+    if (buzzerPattern_ == BUZ_RED_CONTINUOUS || buzzerPattern_ == BUZ_RED_REMINDER) {
+        buzzerPattern_ = BUZ_OFF;
+    }
+    if (screen_ == SCR_RED_FULL) {
+        screen_ = pairing_.isTractorBound() ? SCR_MAIN : SCR_UNCONFIGURED;
     }
 }
 
 void CabState::evaluateAlarmsAndBuzzer(uint32_t nowMs) {
-    refreshHeldAlarm(tractor_, false, heldTractor_);
-    refreshHeldAlarm(trailer_, true, heldTrailer_);
+    // A packet has the time of its arrival, so when its turn comes it can be a few ms older than the last update.
+    // The timers below would take that for 49 days.
+    static constexpr uint32_t kSkewMs = 1000U;
+    if (alarmsCheckedMs_ - nowMs < kSkewMs) nowMs = alarmsCheckedMs_;
+    alarmsCheckedMs_ = nowMs;
 
-    const uint16_t trRedMask  = (heldTractor_.active && heldTractor_.severity == rules::SEV_RED) ? heldTractor_.redWheelMask : 0U;
-    const uint16_t tlRedMask  = (heldTrailer_.active && heldTrailer_.severity == rules::SEV_RED) ? heldTrailer_.redWheelMask : 0U;
-    const uint16_t allRedMask = static_cast<uint16_t>(trRedMask | tlRedMask);
+    const uint16_t moduleRed = moduleRedMask();
+    const uint16_t speedX10  = computeEffectiveSpeedX10(nowMs);
+    // Spec 6.3 rule 4: Drove off (>10 km/h) with active RED -> alarm as NEW + server event!
+    const bool droveOff = redActive_ && stoppedDuringRed_ && speedX10 > kMovingRedSpeedX10;
 
     // Automatically clear acknowledgement bits for wheels that are no longer RED so a
     // recurring overheat on a cooled wheel alerts fresh.
-    ackedRedMask_ &= allRedMask;
-    const uint16_t unackedRedMask = static_cast<uint16_t>(allRedMask & static_cast<uint16_t>(~ackedRedMask_));
+    ackedRedMask_ = droveOff ? 0U : (ackedRedMask_ & moduleRed);
+    const uint16_t sirenMask = moduleRed & ~ackedRedMask_;
 
-    const uint16_t speedX10 = computeEffectiveSpeedX10(nowMs);
-
-    if (allRedMask != 0U) {
-        int8_t chosenIdx = -1;
-        if (unackedRedMask != 0U) {
-            // Keep showing the current unacked wheel if still unacked; otherwise jump to a newly unacked wheel.
-            if (activeRedWheelIdx_ >= 0 && activeRedWheelIdx_ < kMaxTotalWheels &&
-                (unackedRedMask & static_cast<uint16_t>(1U << activeRedWheelIdx_)) != 0U) {
-                chosenIdx = activeRedWheelIdx_;
-            } else {
-                const int8_t tlCodeIdx = wheelCodeToIndex(heldTrailer_.wheelCode);
-                const int8_t trCodeIdx = wheelCodeToIndex(heldTractor_.wheelCode);
-                if (tlCodeIdx >= 0 && (unackedRedMask & static_cast<uint16_t>(1U << tlCodeIdx)) != 0U) {
-                    chosenIdx = tlCodeIdx;
-                } else if (trCodeIdx >= 0 && (unackedRedMask & static_cast<uint16_t>(1U << trCodeIdx)) != 0U) {
-                    chosenIdx = trCodeIdx;
-                } else {
-                    for (int8_t i = 0; i < kMaxTotalWheels; ++i) {
-                        if ((unackedRedMask & static_cast<uint16_t>(1U << i)) != 0U) {
-                            chosenIdx = i;
-                            break;
-                        }
-                    }
-                }
-            }
-        } else {
-            if (activeRedWheelIdx_ >= 0 && activeRedWheelIdx_ < kMaxTotalWheels &&
-                (allRedMask & static_cast<uint16_t>(1U << activeRedWheelIdx_)) != 0U) {
-                chosenIdx = activeRedWheelIdx_;
-            } else {
-                for (int8_t i = 0; i < kMaxTotalWheels; ++i) {
-                    if ((allRedMask & static_cast<uint16_t>(1U << i)) != 0U) {
-                        chosenIdx = i;
-                        break;
-                    }
-                }
-            }
-        }
-
-        activeRedWheelIdx_ = chosenIdx;
-        highestSev_        = rules::SEV_RED;
-        indexToWheelParts(chosenIdx, alarmIsTrailer_, alarmAxleNum_, alarmIsRight_, alarmWheelCode_);
-
-        const HeldAlarmInfo& srcHeld = alarmIsTrailer_ ? heldTrailer_ : heldTractor_;
-        alarmReasonCode_ = srcHeld.reasonCode;
-        alarmId_         = srcHeld.alarmId;
-
-        const int localK = chosenIdx - (alarmIsTrailer_ ? kMaxWheelsPerUnit : 0);
-        if (localK >= 0 && localK < kMaxWheelsPerUnit) {
-            alarmTempValid_ = srcHeld.wheelTempValid[localK];
-            alarmTempC_     = alarmTempValid_ ? srcHeld.wheelTempC[localK] : 0.0f;
-            alarmDeltaC_    = alarmTempValid_ ? srcHeld.wheelDeltaC[localK] : 0.0f;
-            alarmVibRmsMmS_ = srcHeld.wheelVibRms[localK];
-        } else {
-            alarmTempValid_ = false;
-            alarmTempC_     = 0.0f;
-            alarmDeltaC_    = 0.0f;
-            alarmVibRmsMmS_ = 0.0f;
-        }
-
-        // Spec 6.4: Red alarm always wakes parked screen
-        parkedScreenOff_ = false;
+    if (moduleRed != 0U || heldRedMask_ != 0U) {
+        // A danger that the driver has not heard of goes first, then a past one, then what he has heard.
+        // Among equals the wheel on the screen stays, otherwise the one that its module names.
+        const uint16_t candidates  = sirenMask != 0U ? sirenMask : (heldRedMask_ != 0U ? heldRedMask_ : moduleRed);
+        const auto     isCandidate = [candidates](int8_t i) { return i >= 0 && (candidates & wheelBit(i)) != 0U; };
+        int8_t chosenIdx = activeRedWheelIdx_;
+        if (!isCandidate(chosenIdx)) chosenIdx = wheelCodeToIndex(heldTrailer_.wheelCode);
+        if (!isCandidate(chosenIdx)) chosenIdx = wheelCodeToIndex(heldTractor_.wheelCode);
+        for (int8_t i = 0; !isCandidate(chosenIdx); ++i) chosenIdx = i;
 
         // Spec 6.3 rule 2: Every new RED wheel (tractor or trailer, same or different axle) sounds as fresh alarm
-        const bool hasUnacked = (unackedRedMask != 0U);
-        const bool isNewRed   = !redActive_ || (hasUnacked && (redAcked_ || chosenIdx != lastAlertedRedIdx_));
+        const bool siren      = (sirenMask != 0U);
+        const bool hasUnacked = siren || heldRedMask_ != 0U;
+        const bool isNewRed   = !redActive_ || droveOff || (siren && alarmHeld_) ||
+                                (hasUnacked && (redAcked_ || chosenIdx != lastAlertedRedIdx_));
+
+        activeRedWheelIdx_ = chosenIdx;
+        redAcked_          = !hasUnacked;
+        alarmHeld_         = (heldRedMask_ & wheelBit(chosenIdx)) != 0U;
+        showWheelAlarm(chosenIdx, rules::SEV_RED);
+
+        // Spec 6.4: Red alarm always wakes parked screen. One that only waits for the driver does not.
+        if (moduleRed != 0U) parkedScreenOff_ = false;
+
+        if (!siren && buzzerPattern_ == BUZ_RED_CONTINUOUS) {
+            buzzerPattern_ = BUZ_OFF;
+        }
 
         if (isNewRed) {
             redActive_         = true;
-            redAcked_          = !hasUnacked;
             lastAlertedRedIdx_ = chosenIdx;
             stoppedDuringRed_  = false;
             redStopSinceMs_    = 0U;
             lastRedReminderMs_ = nowMs;
             redBannerMode_     = false;
             screen_            = SCR_RED_FULL;
-            if (hasUnacked) {
+            if (siren) {
                 emitBuzzer(BUZ_RED_CONTINUOUS);
+            } else if (droveOff) {
+                emitBuzzer(BUZ_RED_REMINDER);
+            }
+            if (droveOff && !demoMode_) {
+                pushRecord(REC_MOVING_WITH_RED, false, nowMs, alarmWheelCode_, alarmReasonCode_, alarmId_);
             }
         } else {
-            // Track stop (speed < 3 km/h for 30 s) and driving-again (> 10 km/h) per Spec 6.3 rules 3 & 4
+            // Track stop (speed < 3 km/h for 30 s) per Spec 6.3 rule 3
             if (speedX10 < kStoppedSpeedX10) {
                 if (redStopSinceMs_ == 0U) redStopSinceMs_ = nowMs;
                 if (nowMs - redStopSinceMs_ >= kRedStopConfirmMs) {
@@ -886,34 +1058,19 @@ void CabState::evaluateAlarmsAndBuzzer(uint32_t nowMs) {
                 }
             } else {
                 redStopSinceMs_ = 0U;
-                if (stoppedDuringRed_ && speedX10 > kMovingRedSpeedX10) {
-                    // Spec 6.3 rule 4: Drove off (>10 km/h) with active RED -> alarm as NEW + server event!
-                    stoppedDuringRed_ = false;
-                    ackedRedMask_     = 0U;
-                    redAcked_         = false;
-                    redBannerMode_    = false;
-                    screen_           = SCR_RED_FULL;
-                    lastRedReminderMs_ = nowMs;
-                    emitBuzzer(BUZ_RED_CONTINUOUS);
-                    if (!demoMode_) {
-                        pushRecord(REC_MOVING_WITH_RED, false, nowMs,
-                                   alarmWheelCode_, alarmReasonCode_, alarmId_);
-                    }
-                }
             }
 
-            // Spec 6.3: Reminder 3 x 250 ms every 5 min after ack while moving (> 3 km/h)
-            if (redAcked_) {
-                if (!stoppedDuringRed_ && speedX10 > kStoppedSpeedX10) {
-                    if (nowMs - lastRedReminderMs_ >= kRedReminderPeriodMs) {
-                        lastRedReminderMs_ = nowMs;
-                        emitBuzzer(BUZ_RED_REMINDER);
-                    }
-                } else {
+            // Spec 6.3: Reminder 3 x 250 ms every 5 min after the siren while moving (> 3 km/h)
+            if (siren) {
+                buzzerPattern_     = BUZ_RED_CONTINUOUS;
+                lastRedReminderMs_ = nowMs;
+            } else if (!stoppedDuringRed_ && speedX10 > kStoppedSpeedX10) {
+                if (nowMs - lastRedReminderMs_ >= kRedReminderPeriodMs) {
                     lastRedReminderMs_ = nowMs;
+                    emitBuzzer(BUZ_RED_REMINDER);
                 }
             } else {
-                buzzerPattern_ = BUZ_RED_CONTINUOUS;
+                lastRedReminderMs_ = nowMs;
             }
         }
         return;
@@ -931,21 +1088,10 @@ void CabState::evaluateAlarmsAndBuzzer(uint32_t nowMs) {
     }
 
     if (yellowSrc != nullptr) {
-        if (redActive_) {
-            redActive_         = false;
-            redAcked_          = false;
-            activeRedWheelIdx_ = -1;
-            lastAlertedRedIdx_ = -1;
-            redBannerMode_     = false;
-            if (buzzerPattern_ == BUZ_RED_CONTINUOUS || buzzerPattern_ == BUZ_RED_REMINDER) {
-                buzzerPattern_ = BUZ_OFF;
-            }
-            if (screen_ == SCR_RED_FULL) {
-                screen_ = pairing_.isTractorBound() ? SCR_MAIN : SCR_UNCONFIGURED;
-            }
-        }
+        closeRedAlarm();
 
         highestSev_      = rules::SEV_YELLOW;
+        alarmHeld_       = false;
         alarmIsTrailer_  = yellowSrc->isTrailer;
         alarmReasonCode_ = yellowSrc->reasonCode;
         alarmId_         = yellowSrc->alarmId;
@@ -963,12 +1109,12 @@ void CabState::evaluateAlarmsAndBuzzer(uint32_t nowMs) {
         if (localK >= 0 && localK < kMaxWheelsPerUnit) {
             alarmTempValid_ = yellowSrc->wheelTempValid[localK];
             alarmTempC_     = alarmTempValid_ ? yellowSrc->wheelTempC[localK] : 0.0f;
-            alarmDeltaC_    = alarmTempValid_ ? yellowSrc->wheelDeltaC[localK] : 0.0f;
+            alarmDeltaC_    = alarmTempValid_ ? yellowSrc->wheelDeltaC[localK] : kDeltaUnknown;
             alarmVibRmsMmS_ = yellowSrc->wheelVibRms[localK];
         } else {
             alarmTempValid_ = false;
             alarmTempC_     = 0.0f;
-            alarmDeltaC_    = 0.0f;
+            alarmDeltaC_    = kDeltaUnknown;
             alarmVibRmsMmS_ = 0.0f;
         }
 
@@ -983,35 +1129,68 @@ void CabState::evaluateAlarmsAndBuzzer(uint32_t nowMs) {
         return;
     }
 
+    closeRedAlarm();
+    yellowWasActive_ = false;
+
+    // "Check the bearing" has no sound of its own: the driver has heard the red alarm before it
+    for (int8_t i = 0; i < kMaxTotalWheels; ++i) {
+        if (!wheels_[i].held) continue;
+        alarmHeld_ = true;
+        showWheelAlarm(i, rules::SEV_YELLOW);
+        return;
+    }
+
     // Calm GREEN
     highestSev_        = rules::SEV_GREEN;
+    alarmHeld_         = false;
     alarmReasonCode_   = blelr2::REASON_NORMAL;
     alarmId_           = 0U;
     alarmTempValid_    = false;
     std::snprintf(alarmWheelCode_, sizeof(alarmWheelCode_), "OK");
-    redActive_         = false;
-    redAcked_          = false;
     ackedRedWheel_[0]  = '\0';
     ackedRedAlarmId_   = 0U;
-    ackedRedMask_      = 0U;
-    activeRedWheelIdx_ = -1;
-    lastAlertedRedIdx_ = -1;
     stoppedDuringRed_  = false;
     redStopSinceMs_    = 0U;
-    yellowWasActive_   = false;
-    redBannerMode_     = false;
-    if (buzzerPattern_ == BUZ_RED_CONTINUOUS || buzzerPattern_ == BUZ_RED_REMINDER) {
-        buzzerPattern_ = BUZ_OFF;
+}
+
+bool CabState::truckStands(uint32_t nowMs) const {
+    const bool gnssFresh = (gnss_.quality >= 1U) && (gnss_.speedKmhX10 != blelr2::kSpeedUnknown) &&
+                           gnssIsRecent(nowMs, gnss_.lastUpdateMs);
+    return gnssFresh ? (computeEffectiveSpeedX10(nowMs) < kStoppedSpeedX10) : !anyPairedModuleMoving();
+}
+
+// "Check the bearing" lasts until the end of the trip. The ignition says it: the starter takes it away for a moment
+// and silence proves nothing, so a later packet has to confirm it.
+void CabState::watchIgnition(bool wasOn, bool isOn, uint32_t nowMs) {
+    if (isOn) {
+        ignitionOffMask_ = 0U;
+    } else if (wasOn) {
+        ignitionOffMask_ = checkBearingMask_;
+        ignitionOffMs_   = nowMs;
+    } else if (nowMs - ignitionOffMs_ >= kTripEndMs) {
+        checkBearingMask_ &= ~ignitionOffMask_;
+        ignitionOffMask_ = 0U;
     }
-    if (screen_ == SCR_RED_FULL) {
-        screen_ = pairing_.isTractorBound() ? SCR_MAIN : SCR_UNCONFIGURED;
+}
+
+// Or a long rest says it. The trip ended with the stop: what has started on the parking place is for the next one.
+void CabState::watchLongRest(uint32_t nowMs) {
+    const bool stands = truckStands(nowMs);
+    const bool drives = !stands && (computeEffectiveSpeedX10(nowMs) > kWakeSpeedX10 || anyPairedModuleMoving());
+    if (!drives) drivesSinceMs_ = nowMs;
+    if (!standing_) {
+        standing_        = stands;
+        restMask_        = checkBearingMask_;
+        standingSinceMs_ = nowMs;
+    } else if (drives && nowMs - drivesSinceMs_ >= kTripStartMs) {
+        standing_ = false; // No jump of the GPS position and no move across the yard
+    } else if (nowMs - standingSinceMs_ >= kLongRestMs) {
+        checkBearingMask_ &= ~restMask_;
     }
 }
 
 void CabState::evaluateParkingAndBacklight(uint32_t nowMs) {
     const uint16_t speedX10 = computeEffectiveSpeedX10(nowMs);
-    const bool gnssFresh = (gnss_.quality >= 1U) && (gnss_.speedKmhX10 != blelr2::kSpeedUnknown) &&
-                           gnssIsRecent(nowMs, gnss_.lastUpdateMs);
 
     // Spec 6.4: Speed > 5 km/h wakes screen
     if (speedX10 > kWakeSpeedX10) {
@@ -1020,11 +1199,7 @@ void CabState::evaluateParkingAndBacklight(uint32_t nowMs) {
         return;
     }
 
-    const bool consideredStill = gnssFresh
-                                     ? (speedX10 < kStoppedSpeedX10)
-                                     : !anyPairedModuleMoving();
-
-    if (consideredStill && !redActive_) {
+    if (truckStands(nowMs) && moduleRedMask() == 0U) {
         if (!lowSpeedTracking_) {
             lowSpeedTracking_ = true;
             lowSpeedSinceMs_  = nowMs;
@@ -1033,7 +1208,7 @@ void CabState::evaluateParkingAndBacklight(uint32_t nowMs) {
         }
     } else {
         lowSpeedTracking_ = false;
-        if (redActive_) {
+        if (moduleRedMask() != 0U) {
             parkedScreenOff_ = false;
         }
     }
@@ -1048,8 +1223,9 @@ void CabState::evaluateTheme(uint32_t nowMs) {
         isDayTheme_ = false;
         settings_.lastResolvedDay = false;
     } else {
-        // Spec 8.3: Never auto-switch Day/Night theme during active red alarm
-        if (redActive_) return;
+        // Spec 8.3: Never auto-switch Day/Night theme during active red alarm. One that waits for the driver can stay
+        // until the morning, and nobody sees the brightness of the night in the sun.
+        if (moduleRedMask() != 0U) return;
         isDayTheme_ = isDaytimeTheme(gnss_.utcSec, gnss_.latDeg, gnss_.lonDeg, settings_.lastResolvedDay);
         settings_.lastResolvedDay = isDayTheme_;
     }
@@ -1080,6 +1256,13 @@ int8_t CabState::nextTraversableWheel(int8_t currentIdx, int8_t dir) const {
     return -1;
 }
 
+// The question about a new trailer waits for the alarms of the modules, but not for "check the bearing": that can stay
+// for the whole trip, and until the answer nobody sees the alarms of the new trailer
+bool CabState::rehookMayAsk() const {
+    return pairing_.rehookPrompt().active && selectedWheelIdx_ < 0 &&
+           (highestSev_ < rules::SEV_YELLOW || (highestSev_ == rules::SEV_YELLOW && alarmHeld_));
+}
+
 void CabState::onKnobRotate(int8_t steps, uint32_t nowMs) {
     if (steps == 0) return;
     if (wakeFromParkedIfNeeded(nowMs)) return;
@@ -1108,7 +1291,7 @@ void CabState::onKnobRotate(int8_t steps, uint32_t nowMs) {
             if (redBannerMode_) {
                 redBannerTouchMs_ = nowMs;
             }
-            if (pairing_.rehookPrompt().active && selectedWheelIdx_ < 0 && highestSev_ < rules::SEV_YELLOW) {
+            if (rehookMayAsk()) {
                 rehookChoiceYes_ = !rehookChoiceYes_;
                 break;
             }
@@ -1186,6 +1369,7 @@ void CabState::onKnobPress(uint32_t nowMs) {
                 lastRedReminderMs_ = nowMs;
                 buzzerPattern_     = BUZ_OFF;
                 immediateCabTx_    = true;
+                rebuildWheelGrid(); // An alarm that only the cab holds ends with this press
                 evaluateAlarmsAndBuzzer(nowMs);
             }
             break;
@@ -1199,8 +1383,9 @@ void CabState::onKnobPress(uint32_t nowMs) {
                 HeldAlarmInfo& target = alarmIsTrailer_ ? heldTrailer_ : heldTractor_;
                 target.active   = false;
                 target.severity = rules::SEV_GREEN;
+                rebuildWheelGrid();
                 evaluateAlarmsAndBuzzer(nowMs);
-            } else if (pairing_.rehookPrompt().active && selectedWheelIdx_ < 0 && highestSev_ < rules::SEV_YELLOW) {
+            } else if (rehookMayAsk()) {
                 if (rehookChoiceYes_) {
                     if (pairing_.acceptRehookPrompt()) {
                         char acceptedAsset[8];
@@ -1417,6 +1602,7 @@ void CabState::update(uint32_t nowMs) {
         (trailer_.link == MOD_LINK_LOST);
     pairing_.update(nowMs, ownTrailerSilentOver2Min, speedX10);
 
+    watchLongRest(nowMs);
     rebuildWheelGrid();
     evaluateParkingAndBacklight(nowMs);
     evaluateAlarmsAndBuzzer(nowMs);
@@ -1446,10 +1632,21 @@ void CabState::update(uint32_t nowMs) {
     }
 
     // Spec 9.2: 1 periodic state record per minute (outside demo mode)
-    if (!demoMode_ && (lastStateRecordMs_ == 0U || nowMs - lastStateRecordMs_ >= kStateRecordPeriodMs)) {
+    const bool stateDue = (lastStateRecordMs_ == 0U) ? !firstRecordWaits(nowMs)
+                                                     : (nowMs - lastStateRecordMs_ >= kStateRecordPeriodMs);
+    if (!demoMode_ && stateDue) {
         lastStateRecordMs_ = nowMs;
         pushRecord(REC_STATE, false, nowMs);
     }
+}
+
+// Right after power-on nothing is known yet: a record would show the server a truck without wheels, place and time
+bool CabState::firstRecordWaits(uint32_t nowMs) const {
+    const auto awaited = [nowMs](const UnitTelemetryState& u) {
+        return u.moduleId24 != 0U && !u.everHeard && nowMs - u.watchSinceMs < kFirstRecordWaitMs;
+    };
+    const bool noFix = gnss_.quality == 0U || !gnssIsRecent(nowMs, gnss_.lastUpdateMs);
+    return awaited(tractor_) || awaited(trailer_) || (noFix && nowMs < kFirstFixWaitMs);
 }
 
 uint32_t CabState::computeBestUtcSec(uint32_t nowMs, uint16_t* outUtcMs) const {
@@ -1482,7 +1679,8 @@ void CabState::pushRecord(IngestRecType type,
                           uint32_t nowMs,
                           const char* wheelCodeOverride,
                           uint8_t reasonOverride,
-                          uint16_t alarmIdOverride) {
+                          uint16_t alarmIdOverride,
+                          uint8_t severityOverride) {
     const bool gnssFresh = (gnss_.quality >= 1U) && gnssIsRecent(nowMs, gnss_.lastUpdateMs);
     if (pendingCount_ == kPendingRecordCap) {
         if (unbound) return; // The news about another truck must not cost us our own
@@ -1497,7 +1695,8 @@ void CabState::pushRecord(IngestRecType type,
     // Zero coordinates when GNSS is stale/absent so server never plots frozen coordinates from a hung modem
     r.latE6       = gnssFresh ? static_cast<int32_t>(gnss_.latDeg * 1e6) : 0;
     r.lonE6       = gnssFresh ? static_cast<int32_t>(gnss_.lonDeg * 1e6) : 0;
-    r.speedKmhX10 = computeEffectiveSpeedX10(nowMs);
+    // Only a measured speed. What computeEffectiveSpeedX10 puts in place of an unknown one is for the cab itself.
+    r.speedKmhX10 = (gnssFresh && !gnssOverruled_) ? gnss_.speedKmhX10 : blelr2::kSpeedUnknown;
     r.vbusMv      = static_cast<uint16_t>(std::max(0.0f, std::min(65.0f, vbusVolts_)) * 1000.0f);
     r.tractorRssi = tractor_.rssi;
     r.trailerRssi = trailer_.rssi;
@@ -1512,9 +1711,12 @@ void CabState::pushRecord(IngestRecType type,
     r.flags      = fl;
     r.reasonCode = reasonOverride ? reasonOverride : alarmReasonCode_;
     r.alarmId    = alarmIdOverride ? alarmIdOverride : alarmId_;
+    r.alarmSev   = severityOverride ? severityOverride : highestSev_;
 
+    // An empty trailer name means that there is no trailer, so an unknown one needs a sign of its own
+    const bool trailerUnknown = pairing_.pairedTrailerId() != 0U && pairing_.pairedTrailerAsset()[0] == '\0';
     std::snprintf(r.tractorAsset, sizeof(r.tractorAsset), "%.7s", pairing_.pairedTractorAsset());
-    std::snprintf(r.trailerAsset, sizeof(r.trailerAsset), "%.7s", pairing_.pairedTrailerAsset());
+    std::snprintf(r.trailerAsset, sizeof(r.trailerAsset), "%.7s", trailerUnknown ? "?" : pairing_.pairedTrailerAsset());
     std::snprintf(r.alarmWheelCode, sizeof(r.alarmWheelCode), "%.5s",
                   (wheelCodeOverride && wheelCodeOverride[0] != '\0') ? wheelCodeOverride : alarmWheelCode_);
 
@@ -1531,10 +1733,15 @@ void CabState::pushRecord(IngestRecType type,
                             : static_cast<int16_t>(std::max(-550.0f, std::min(6500.0f, w.tempC * 10.0f)));
         bw.vibRmsX100 = static_cast<uint16_t>(std::max(0.0f, std::min(65000.0f, w.vibRmsMmS * 100.0f)));
         bw.vibLevel   = w.vibLevel;
-        bw.sev        = toCanonicalWheelSev(w);
+        bw.sev        = w.held ? w.severity : toCanonicalWheelSev(w); // What only the cab holds is never stale
         bw.slotMeta   = packSlotMeta(w.isTrailer, w.axleNum, w.isRight);
         bw.flags      = (w.tempOpen ? blelr2::WHL_FLAG_TEMP_OPEN : blelr2::WHL_FLAG_TEMP_OK) |
-                        (w.moving ? blelr2::WHL_FLAG_MOVING : 0U);
+                        (w.moving ? blelr2::WHL_FLAG_MOVING : 0U) |
+                        (w.silentSensor ? blelr2::WHL_FLAG_SILENT : 0U);
+    }
+    if (!unbound) { // From the alarm of another truck the server does not take our wheels
+        if (tractor_.everHeard) tractor_.reportedFaults = sensorFaults(tractorRawWheels_);
+        if (trailer_.everHeard) trailer_.reportedFaults = sensorFaults(trailerRawWheels_);
     }
 
     parseFwVersionBytes(fwVersion_, r.fwMajor, r.fwMinor, r.fwPatch);
@@ -1576,6 +1783,12 @@ bool CabState::popPendingRecord(IngestRecordBin& out) {
 bool CabState::consumeImmediateCabTxRequest() {
     const bool v = immediateCabTx_;
     immediateCabTx_ = false;
+    return v;
+}
+
+bool CabState::consumeImmediateUploadRequest() {
+    const bool v = immediateUpload_;
+    immediateUpload_ = false;
     return v;
 }
 
@@ -1666,6 +1879,7 @@ void CabState::fillSnapshot(CabSnapshot& s) const {
     s.alarmVibRmsMmS  = alarmVibRmsMmS_;
     s.alarmTempValid  = alarmTempValid_;
     s.redAcked        = redAcked_;
+    s.alarmHeld       = alarmHeld_;
 
     s.buzzerPattern    = buzzerPattern_;
     s.buzzerTriggerSeq = buzzerTriggerSeq_;
