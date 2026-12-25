@@ -103,7 +103,7 @@ static constexpr float    kMotionMarginCrossMmS        = 0.12f;  // Або пр�
 static constexpr float    kMotionMarginTruckMmS        = 0.30f;  // Або приріст вище idleFloor на +0.30 мм/с (фура)
 static constexpr uint32_t kActivityWindowMs            = 120000U;// Вікно перевірки активності датчика (120 с)
 static constexpr float    kSilentOwnRangeMax           = 1.50f;  // Якщо свій max/min за вікно <= 1.5x (не реагує на дорогу)
-static constexpr float    kSilentPartnerRangeMin       = 3.00f;  // ...поки партнер розгойдується >= 3.0x -> підозра на слабкий датчик
+static constexpr float    kSilentPartnerRangeMin       = 3.00f;  // ...поки сусід по осі або інша вісь розгойдується >= 3.0x -> підозра на слабкий датчик
 static constexpr uint8_t  kSilentWindowsToFlag         = 2U;     // 2 вікна підряд -> ставимо прапор SENSOR_WEAK_SIGNAL
 
 // --- 6. ML-ОЗНАКИ ПІДШИПНИКА (РІЗКІСТЬ УДАРІВ + ВИСОКОЧАСТОТНИЙ ПИСК) ------

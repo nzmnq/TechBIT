@@ -26,12 +26,21 @@ float windowRange(const WheelBaseline& b) {
     return (b.winMin > 0.02f) ? (b.winMax / b.winMin) : 1.0f;
 }
 
-void judgeSilent(WheelBaseline& own, const WheelBaseline& partner) {
+// How strongly the road shook a whole axle. One loud wheel can be a fault of its own, so both must have
+// felt it. A sensor already known to be silent is not asked.
+float axleRoadRange(const WheelBaseline& left, const WheelBaseline& right) {
+    const float l = left.silent ? 0.0f : windowRange(left);
+    const float r = right.silent ? 0.0f : windowRange(right);
+    return (left.silent || right.silent) ? std::max(l, r) : std::min(l, r);
+}
+
+// "roadRange" is what the road did meanwhile, as told by the partner wheel or by another axle
+void judgeSilent(WheelBaseline& own, float roadRange) {
     if (windowRange(own) > kSilentOwnRangeMax) {
         own.silentWindows = 0U;                         // The sensor reacted: it is alive
-    } else if (windowRange(partner) >= kSilentPartnerRangeMin) {
+    } else if (roadRange >= kSilentPartnerRangeMin) {
         if (own.silentWindows < 250U) ++own.silentWindows;
-    }                                                   // Both quiet: no evidence either way
+    }                                                   // Everything is quiet: no evidence either way
     own.silent = (own.silentWindows >= kSilentWindowsToFlag);
     if (!own.silent) own.silentReported = false;
 }
@@ -138,6 +147,7 @@ void RuleEngine::resetBaselines() {
         clearAlarmState(nodes_[i]);
         nodes_[i].shadowTriggered  = false;
         nodes_[i].activityWindowMs = 0U;
+        nodes_[i].lastRoadRange    = 0.0f;
         nodes_[i].evenHotMs        = 0U;
     }
 }
@@ -524,9 +534,59 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
         ++unitCount;
     }
 
-    // 1c. Global peer baseline vibration across all axles
+    // 1c. Does each sensor feel the road? The partner wheel is the first witness. When both sensors of an
+    // axle are cut, neither can speak for the other, so the other axles are asked too. All axles answer
+    // before any window restarts.
+    bool  unitMeasured[kMaxTrackedNodes]  = {}; // Both wheels have a sensor of their own
+    bool  unitSilent[kMaxTrackedNodes]    = {}; // ...and neither of them feels the road
+    float unitRoadRange[kMaxTrackedNodes] = {}; // 0 = cannot tell
+    auto rightBase = [&](uint8_t u) -> WheelBaseline& {
+        return (unitPartner[u] >= 0) ? nodes_[unitPartner[u]].baseLeft : nodes_[unitPrimary[u]].baseRight;
+    };
+    for (uint8_t u = 0; u < unitCount; ++u) {
+        TrackedAxleNode& n = nodes_[unitPrimary[u]];
+        const can2::AxleTelemetry t = axleView(unitPrimary[u], unitPartner[u]);
+        unitMeasured[u] = (unitPartner[u] >= 0) || (n.side == SIDE_BOTH && !rightChannelIsCopy(t.statusFlags));
+        updateWheelActivity(n.baseLeft, t.vibRmsLeft);
+        updateWheelActivity(rightBase(u), t.vibRmsRight);
+        n.activityWindowMs += dtMs;
+        // Modules wake up one by one, so their windows end at different times. A window that has only
+        // begun knows little: until it is half full, the one before it answers.
+        if (unitMeasured[u]) {
+            unitRoadRange[u] = (n.activityWindowMs >= kActivityWindowMs / 2U) ? axleRoadRange(n.baseLeft, rightBase(u))
+                                                                              : n.lastRoadRange;
+        }
+    }
+    uint8_t heardUnits = 0U; // Axles whose vibration can be compared with
+    for (uint8_t u = 0; u < unitCount; ++u) {
+        TrackedAxleNode& n = nodes_[unitPrimary[u]];
+        WheelBaseline& right = rightBase(u);
+        if (n.activityWindowMs >= kActivityWindowMs) {
+            n.activityWindowMs = 0U;
+            n.lastRoadRange    = unitRoadRange[u];
+            if (unitMeasured[u]) {
+                float otherAxles = 0.0f;
+                for (uint8_t v = 0; v < unitCount; ++v) {
+                    if (v != u) otherAxles = std::max(otherAxles, unitRoadRange[v]);
+                }
+                judgeSilent(n.baseLeft, std::max(windowRange(right), otherAxles));
+                judgeSilent(right, std::max(windowRange(n.baseLeft), otherAxles));
+            }
+            restartWindow(n.baseLeft);
+            restartWindow(right);
+        }
+        if (!unitMeasured[u]) {
+            n.baseLeft.silent = right.silent = false;
+            n.baseLeft.silentWindows = right.silentWindows = 0U;
+        }
+        unitSilent[u] = n.baseLeft.silent && right.silent;
+        if (!unitSilent[u]) ++heardUnits;
+    }
+
+    // 1d. Global peer baseline vibration across all axles that are heard
     float vibSum = 0.0f;
     for (uint8_t u = 0; u < unitCount; ++u) {
+        if (unitSilent[u]) continue;
         const can2::AxleTelemetry t = axleView(unitPrimary[u], unitPartner[u]);
         vibSum += 0.5f * (t.vibRmsLeft + t.vibRmsRight);
     }
@@ -534,8 +594,8 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
     const float fleetFloor   = (cfg_.vehicleClass == VEHICLE_CROSSOVER)
                                    ? kCrossoverVibFloorMmS
                                    : kTruckVibFloorMmS;
-    const float fleetMeanVib = (unitCount > 0U)
-                                   ? std::max(fleetFloor, vibSum / static_cast<float>(unitCount))
+    const float fleetMeanVib = (heardUnits > 0U)
+                                   ? std::max(fleetFloor, vibSum / static_cast<float>(heardUnits))
                                    : 1.0f;
 
     // Rough cobblestone detection:
@@ -563,13 +623,13 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
         if (symmetricRough) {
             ++roughAxleCount;
         }
-        if (unitCount == 1U && !rightCopy && symmetricRough) {
+        if (heardUnits == 1U && !rightCopy && symmetricRough) {
             roughAxleCount = 2U;
         }
     }
     const bool roughRoadAllWheels = (roughAxleCount >= 2U);
 
-    // 1d. Mean temperature of every axle, so that each one can be compared with the others
+    // 1e. Mean temperature of every axle, so that each one can be compared with the others
     float unitTempC[kMaxTrackedNodes]  = {};
     bool  unitHasTemp[kMaxTrackedNodes] = {};
     for (uint8_t u = 0; u < unitCount && cfg_.tempRulesEnabled; ++u) {
@@ -608,11 +668,10 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
 
         // The right wheel of a pair keeps its state in the partner's own (left-channel) slot, so
         // what that wheel has learned survives the pair forming or breaking up.
-        WheelBaseline& baseRight = (partner != nullptr) ? partner->baseLeft : n.baseRight;
+        WheelBaseline& baseRight = rightBase(u);
 
-        // Does each sensor feel the road? Two really measured wheels are needed for any L-vs-R rule.
-        const bool rightMeasured = (partner != nullptr) ||
-                                   (n.side == SIDE_BOTH && !rightChannelIsCopy(t.statusFlags));
+        // Two really measured wheels are needed for any L-vs-R rule
+        const bool rightMeasured = unitMeasured[u];
 
         // Protect thermal rules from disconnected SHT40/NTC fallback readings (25.0°C with FLAG_*_OPEN),
         // ignore mirrored single-sensor right channels, and bypass thermal math when tempRulesEnabled is false.
@@ -651,22 +710,6 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
                 heat.otherAxleC   = sum / static_cast<float>(cnt);
                 heat.axleGapC     = unitTempC[u] - heat.otherAxleC;
             }
-        }
-        updateWheelActivity(n.baseLeft, t.vibRmsLeft);
-        updateWheelActivity(baseRight, t.vibRmsRight);
-        n.activityWindowMs += dtMs;
-        if (n.activityWindowMs >= kActivityWindowMs) {
-            n.activityWindowMs = 0U;
-            if (rightMeasured) {
-                judgeSilent(n.baseLeft, baseRight);
-                judgeSilent(baseRight, n.baseLeft);
-            }
-            restartWindow(n.baseLeft);
-            restartWindow(baseRight);
-        }
-        if (!rightMeasured) {
-            n.baseLeft.silent = baseRight.silent = false;
-            n.baseLeft.silentWindows = baseRight.silentWindows = 0U;
         }
         const bool leftSilent  = rightMeasured && n.baseLeft.silent;
         const bool rightSilent = rightMeasured && baseRight.silent;
