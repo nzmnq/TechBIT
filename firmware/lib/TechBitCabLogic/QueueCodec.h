@@ -61,7 +61,8 @@ struct IngestRecordBin {
     uint8_t        fwMajor;
     uint8_t        fwMinor;
     uint8_t        fwPatch;
-    uint8_t        reserved[3];
+    uint8_t        alarmSev;          // Of the alarm named above: 2=yellow, 3=red; 0=none, or from older firmware
+    uint8_t        reserved[2];
     uint16_t       crc16;             // CRC-16/CCITT-FALSE over preceding 126 bytes
 };
 #pragma pack(pop)
@@ -85,7 +86,7 @@ void finalizeIngestRecord(IngestRecordBin& rec);
 // Validates magic, version, and CRC-16. Returns false on corrupt/erased slot.
 bool decodeIngestRecord(const uint8_t* raw, size_t len, IngestRecordBin& out);
 
-// Upload batch (spec 9.1) and the JSON buffer it needs: a record with eight wheels takes up to 858 bytes.
+// Upload batch (spec 9.1) and the JSON buffer it needs: a record with eight wheels takes up to 873 bytes.
 static constexpr size_t   kIngestBatchMaxRecords = 5U;
 static constexpr size_t   kIngestBatchJsonCap    = 4608U;
 static constexpr uint32_t kUploadPauseMs         = 5000U;  // Between two tries

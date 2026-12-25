@@ -153,7 +153,13 @@ size_t formatIngestBatchJson(const char* devId,
             if (!append(wJson)) return 0U;
             firstW = false;
         }
-        if (!append((r.flags & REC_FLAG_ALARMS_MUTED) != 0U ? "],\"muted\":true}" : "]}")) return 0U;
+        if (!append((r.flags & REC_FLAG_ALARMS_MUTED) != 0U ? "],\"muted\":true" : "]")) return 0U;
+        if (r.alarmSev != 0U) {
+            char sevJson[20];
+            std::snprintf(sevJson, sizeof(sevJson), ",\"alarmSev\":%u", static_cast<unsigned>(r.alarmSev));
+            if (!append(sevJson)) return 0U;
+        }
+        if (!append("}")) return 0U;
     }
 
     if (!append("]}")) return 0U;

@@ -77,9 +77,12 @@ enum StrKey : uint8_t {
     STR_TEMP_SENSOR_FAULT,
     STR_TEMP_SENSOR_AND_LOST,
     STR_RED_METRICS_LOST_FMT,
+    STR_RED_TEMP_LOST_FMT,
     STR_RED_METRICS_FMT,
     STR_MUTED_TITLE,
     STR_MUTED_HINT,
+    STR_CHECK_BEARING,
+    STR_WAITING,
     STR_COUNT
 };
 
@@ -149,9 +152,12 @@ inline const char* tr(StrKey key) {
         "Датчик температури!",                    // STR_TEMP_SENSOR_FAULT
         "Датчик! · Немає зв'язку",                // STR_TEMP_SENSOR_AND_LOST
         "%.0f°C  ·  Δ +%.0f°C  ·  Немає зв'язку", // STR_RED_METRICS_LOST_FMT
+        "%.0f°C  ·  Немає зв'язку",               // STR_RED_TEMP_LOST_FMT
         "%.0f°C  ·  різниця +%.0f°C",             // STR_RED_METRICS_FMT
         "Тривоги вимкнено",                       // STR_MUTED_TITLE
-        "Пробний режим: лише запис"               // STR_MUTED_HINT
+        "Пробний режим: лише запис",              // STR_MUTED_HINT
+        "Перевір підшипник",                      // STR_CHECK_BEARING
+        "Очікування даних..."                     // STR_WAITING
     };
     const uint8_t idx = static_cast<uint8_t>(key);
     return (idx < static_cast<uint8_t>(STR_COUNT)) ? kStrings[idx] : "";
@@ -176,6 +182,20 @@ inline const char* trReason(uint8_t reasonCode) {
             return "Уся вісь гарячіша за іншу. Перевір гальма";
         case blelr2::REASON_ALL_WHEELS_HOT:
             return "Усі колеса гарячі. Дай гальмам охолонути";
+        default:
+            return "";
+    }
+}
+
+// The vibration alarm that is over, for the page "check the bearing"
+inline const char* trPastReason(uint8_t reasonCode) {
+    switch (static_cast<blelr2::ReasonCode>(reasonCode)) {
+        case blelr2::REASON_ML_BEARING_IMPULSE:
+            return "Були удари в підшипнику";
+        case blelr2::REASON_BASELINE_ZSCORE:
+            return "Була підвищена вібрація";
+        case blelr2::REASON_VIB_SPIKE:
+            return "Була сильна вібрація";
         default:
             return "";
     }

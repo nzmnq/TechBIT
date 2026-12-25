@@ -114,6 +114,7 @@ private:
     lv_obj_t* lblYellowCode_;
     lv_obj_t* lblYellowLoc_;
     lv_obj_t* lblYellowReason_;
+    lv_obj_t* lblYellowNote_;
     lv_obj_t* lblYellowMetrics_;
     // 4. Prompt / System alert pane
     lv_obj_t* panePrompt_;

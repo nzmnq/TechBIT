@@ -4,7 +4,7 @@ Compiles the exact same `TechBitCabLogic` and `TechBitCabUi` libraries as the ES
 
 - **Windows (MinGW):** native Win32 2× scaled window (zero external GUI dependencies).
 - **macOS / Linux:** SDL2 window when `sdl2` is installed (`brew install sdl2`).
-- **Headless screenshot dump:** `--dump-all <dir>` renders all screens in both Day and Night themes to `.bmp` files.
+- **Headless screenshot dump:** `--dump-all <dir>` renders all screens in both Day and Night themes to `.bmp` files. It also checks the texts: a sign that the font does not have, a line below the edge of its box or «Усе добре» in a scene with a fault is printed as `BAD TEXT`, and the exit code is 1.
 
 ## Build & Run
 
