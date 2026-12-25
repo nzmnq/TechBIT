@@ -29,7 +29,7 @@ from app.articles.publishing import Publisher
 from app.articles.service import DraftError
 from app.config import Settings
 from app.db import Sessions
-from app.telegram import cards
+from app.telegram import alarms, cards
 from app.telegram.cards import Card
 from app.telegram.picture import Page
 from app.users.models import Role, User
@@ -65,7 +65,7 @@ class Worker:
 
     async def run(self) -> None:
         async with asyncio.TaskGroup() as group:
-            for step in (self.convert_next, self.publish_waiting, self.draw_due_cards):
+            for step in (self.convert_next, self.publish_waiting, self.draw_due_cards, self.send_alarm):
                 group.create_task(self._repeat(step))
 
     async def _repeat(self, step: Callable[[], Awaitable[bool]]) -> None:
@@ -78,6 +78,9 @@ class Worker:
                 more = False
             if not more:
                 await asyncio.sleep(TICK)
+
+    async def send_alarm(self) -> bool:
+        return await alarms.send_next(self.bot, self.sessions, self.settings)
 
     # Media
 

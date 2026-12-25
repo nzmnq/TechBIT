@@ -32,7 +32,7 @@ from app.db import Sessions
 from app.hooks import service as hooks
 from app.hooks.models import Webhook
 from app.hooks.service import HookError
-from app.telegram import access, intake, preview, profile
+from app.telegram import access, alarms, intake, preview, profile
 from app.telegram.access import Access, AccessButton, answer_press, later
 from app.telegram.cards import (
     CONFIRMATIONS,
@@ -645,6 +645,7 @@ def create_dispatcher() -> Dispatcher:
     dispatcher = Dispatcher(disable_fsm=True)
     gate = Access()
     dispatcher.update.outer_middleware(access.WaitForDatabase())
+    dispatcher.callback_query.outer_middleware(alarms.Answers())
     dispatcher.message.filter(F.chat.type == ChatType.PRIVATE)
     dispatcher.edited_message.filter(F.chat.type == ChatType.PRIVATE)
     dispatcher.callback_query.filter(F.message.chat.type == ChatType.PRIVATE)
