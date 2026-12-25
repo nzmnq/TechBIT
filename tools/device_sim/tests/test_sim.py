@@ -28,6 +28,9 @@ def flapping(start: int) -> str:
     return "".join(f"{t} wheel 1 tccut {t % 2}\n" for t in range(start, start + 240))
 
 
+HUM = "180 wheel 1 bearing 0.95\n200 wheel 1 pos 0.05\n200 cruise 50\n"  # red from 186, the module is calm from 267
+
+
 SCENARIOS = {  # name: (seconds, script)
     "loose_later": (3980, RUN + "0 hitch none\n" + flapping(3660)),  # after a quiet hour. The longest one starts first
     "normal": (1500, RUN),
@@ -52,6 +55,8 @@ SCENARIOS = {  # name: (seconds, script)
     "power_cut": (240, RUN + "100 bat cut 1\n110 bat cut 0\n"),
     "bearing_bad": (500, RUN + "0 watch 3\n300 wheel 3 bearing 0.9\n380 wheel 3 bearing 0\n455 cab press 120\n480 cli tractor relearn\n"),
     "held_red": (500, RUN + "180 wheel 1 bearing 0.95\n200 wheel 1 pos 0.05\n200 cruise 50\n340 cab press 120\n400 ign off\n"),
+    "dark_held": (420, RUN + HUM + "300 cab plug 0\n310 cab plug 1\n390 cab press 120\n"),
+    "dark_red": (420, RUN + HUM + "230 cab plug 0\n290 cab plug 1\n"),
     "bearing_early": (560, RUN + "0 watch 3\n300 wheel 3 bearing 0.3\n"),
     "cobble": (560, RUN + "150 road cobble\n"),
     "screen": (580, RUN + "100 cab button 120\n101 cab knob -1\n102 cab hold knob\n105.5 cab release knob\n130 cab button 120\n145 cab button 120\n"
@@ -342,6 +347,28 @@ class HeldAlarm(unittest.TestCase):
         self.assertEqual([sev for sev, _ in groupby(w["sev"] for _, w in recs)][:3], [0, 3, 2])
         alarm = {(r["wheel"], r["alarmId"], r["reason"] in VIBRATION, w["vib"] > 0) for r, w in recs if w["sev"]}
         self.assertEqual(alarm, {("T1-R", 1, True, True)})
+
+
+class DarkScreen(unittest.TestCase):
+    """The cab lives on a USB charger. When that goes off with the engine, an unanswered red alarm has to come back."""
+    def test_red_comes_back_with_the_power(self):
+        for name, on, end in (("dark_held", 310, 388), ("dark_red", 290, 420)):  # it was calm before the cut, or got calm in the dark
+            with self.subTest(name):
+                cabs = [h["cab"] for h in OUT[name].hist if on + 5 <= h["t"] < end]
+                self.assertGreater(len(cabs), 10)
+                self.assertEqual({(c["sev"], c["wheel"], c["screen"], c["held"]) for c in cabs}, {(3, "T1-R", 2, 1)})
+
+    def test_server_never_hears_that_all_is_well(self):
+        for name in ("dark_held", "dark_red"):
+            with self.subTest(name):
+                recs = [r for _, r in OUT[name].recs() if r["id"].startswith("3-")]
+                self.assertIn("moving_with_red", {r["type"] for r in recs})  # the truck did not stop for it
+                self.assertEqual({r["wheel"] for r in recs}, {"T1-R"})
+                self.assertEqual(recs[0]["alarmSev"], 3)
+
+    def test_answer_after_the_restart_leaves_check_the_bearing(self):
+        c = OUT["dark_held"].hist[-1]["cab"]
+        self.assertEqual((c["sev"], c["wheel"], c["screen"], c["held"]), (2, "T1-R", 1, 1))
 
 
 class Countdown(unittest.TestCase):
