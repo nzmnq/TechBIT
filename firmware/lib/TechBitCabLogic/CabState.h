@@ -28,10 +28,12 @@ static constexpr uint16_t kStoppedSpeedX10        = 30U;     // 3.0 km/h
 static constexpr uint16_t kWakeSpeedX10           = 50U;     // 5.0 km/h
 static constexpr uint16_t kMovingRedSpeedX10      = 100U;    // 10.0 km/h
 static constexpr uint32_t kStateRecordPeriodMs    = 60000U;  // Spec 9.2: 1 state record / min
+static constexpr uint32_t kFirstRecordWaitMs      = 15000U;  // The first record waits this long for our modules
 static constexpr uint32_t kGnssOverruleMs         = 30000U;  // GPS says 0 but the wheels roll this long -> GPS is wrong
 static constexpr uint16_t kMaxPlausibleSpeedX10   = 2200U;   // 220 km/h, the same limit as on the server
 static constexpr uint8_t  kUnboundRecordBurst     = 6U;      // Alarms of other trucks: this many at once...
-static constexpr uint32_t kUnboundRecordPeriodMs  = 60000U;  // ...and then one a minute
+static constexpr uint8_t  kSensorRecordBurst      = 4U;      // Cut and repaired sensors: this many at once...
+static constexpr uint32_t kRecordRefillMs         = 60000U;  // ...and then one a minute
 
 enum WheelVisualState : uint8_t {
     WHL_NO_SENSOR   = 0, // Axle without sensors, e.g. the lift axle of a trailer (thin outline, no text)
@@ -104,9 +106,10 @@ struct WheelUiInfo {
 
 struct UnitTelemetryState {
     uint32_t        moduleId24;
-    char            assetId[8];
+    char            assetId[8];   // For the screen: the name that the module told, before that a placeholder
     ModuleLinkState link;
     bool            everHeard;
+    bool            assetKnown;   // assetId is not a placeholder
     bool            alarmsMuted;  // The module records alarms but does not raise them (pilot mode)
     uint32_t        watchSinceMs; // When we started to wait for this module: power-on or pairing
     uint32_t        lastRxMs;
@@ -123,6 +126,7 @@ struct UnitTelemetryState {
     uint8_t         reasonCode;
     char            alarmWheelCode[8];
     bool            lostReported;
+    uint8_t         reportedFaults; // Cut and silent sensors as the last record told them to the server
 };
 
 struct GnssTelemetry {
@@ -274,6 +278,7 @@ public:
     bool isDemoMode() const { return demoMode_; }
     blelr2::CabPayloadV3 buildCabPayload(uint32_t nowMs) const;
     bool consumeImmediateCabTxRequest();
+    bool consumeImmediateUploadRequest(); // A state record is waiting that should not wait for the minute
     bool popPendingRecord(IngestRecordBin& out);
     bool consumeSettingsDirty();
     bool consumePairingDirty();
@@ -303,7 +308,9 @@ private:
     uint32_t computeBestUtcSec(uint32_t nowMs, uint16_t* outUtcMs = nullptr) const;
     bool anyPairedModuleMoving() const;
     void checkGnssAgainstWheels(uint32_t nowMs);
-    bool takeUnboundRecordToken(uint32_t nowMs);
+    static bool takeRecordToken(uint8_t& tokens, uint32_t& refillMs, uint8_t burst, uint32_t nowMs);
+    bool refreshAssetName(UnitTelemetryState& u, bool isTrailer);
+    bool firstRecordWaits(uint32_t nowMs) const;
     void makeRoomForRecord();
     bool wakeFromParkedIfNeeded(uint32_t nowMs);
     void emitBuzzer(BuzzerPattern pat);
@@ -421,6 +428,7 @@ private:
 
     // Immediate CAB TX & dirty flags
     bool                immediateCabTx_;
+    bool                immediateUpload_;
     bool                settingsDirty_;
     bool                pairingDirty_;
     bool                selftestRequested_;
@@ -442,7 +450,9 @@ private:
     UnboundDedupeSlot   unboundDedupe_[kUnboundDedupeCap];
     size_t              unboundDedupeNext_;
     uint8_t             unboundTokens_;
+    uint8_t             sensorTokens_;
     uint32_t            unboundRefillMs_;
+    uint32_t            sensorRefillMs_;
 };
 
 // Safety gate for cab_screen_v2 HTTPS OTA: only permits update when parked,

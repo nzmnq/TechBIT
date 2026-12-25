@@ -74,6 +74,21 @@ uint8_t toCanonicalWheelSev(const WheelUiInfo& w) {
     }
 }
 
+bool isVibrationReason(uint8_t reasonCode) {
+    return reasonCode == blelr2::REASON_ML_BEARING_IMPULSE || reasonCode == blelr2::REASON_BASELINE_ZSCORE ||
+           reasonCode == blelr2::REASON_VIB_SPIKE;
+}
+
+// One bit per wheel of the module: bits 0..3 cut thermocouples, bits 4..7 knock sensors that are not heard
+uint8_t sensorFaults(const blelr2::WheelCompactV2 raw[4]) {
+    unsigned bits = 0U;
+    for (unsigned i = 0U; i < 4U; ++i) {
+        if ((raw[i].wheelFlags & blelr2::WHL_FLAG_TEMP_OPEN) != 0U) bits |= 0x01U << i;
+        if ((raw[i].wheelFlags & blelr2::WHL_FLAG_SILENT) != 0U) bits |= 0x10U << i;
+    }
+    return static_cast<uint8_t>(bits);
+}
+
 void parseFwVersionBytes(const char* fwStr, uint8_t& maj, uint8_t& min, uint8_t& pat) {
     unsigned a = 3U, b = 0U, c = 0U;
     if (fwStr && std::sscanf(fwStr, "%u.%u.%u", &a, &b, &c) == 3) {
@@ -180,6 +195,7 @@ void CabState::init(uint32_t cabId24, uint32_t bootCount, const char* fwVersion)
     buzzerTriggerSeq_   = 0U;
 
     immediateCabTx_     = false;
+    immediateUpload_    = false;
     settingsDirty_      = false;
     pairingDirty_       = false;
     selftestRequested_  = false;
@@ -192,7 +208,9 @@ void CabState::init(uint32_t cabId24, uint32_t bootCount, const char* fwVersion)
     std::memset(unboundDedupe_, 0, sizeof(unboundDedupe_));
     unboundDedupeNext_  = 0U;
     unboundTokens_      = kUnboundRecordBurst;
+    sensorTokens_       = kSensorRecordBurst;
     unboundRefillMs_    = 0U;
+    sensorRefillMs_     = 0U;
 
     rebuildWheelGrid();
 }
@@ -292,7 +310,7 @@ void CabState::setPairedTractor(uint32_t moduleId24, const char* assetId) {
     initDefaultUnit(tractor_, false);
     tractor_.watchSinceMs = lastUpdateMs_;
     tractor_.moduleId24 = pairing_.pairedTractorId();
-    std::snprintf(tractor_.assetId, sizeof(tractor_.assetId), "%.7s", pairing_.pairedTractorAsset());
+    refreshAssetName(tractor_, false);
     std::memset(tractorRawWheels_, 0, sizeof(tractorRawWheels_));
     heldTractor_          = HeldAlarmInfo{};
     ackedRedMask_        &= 0xFF00U;
@@ -311,13 +329,27 @@ void CabState::setPairedTrailer(uint32_t moduleId24, const char* assetId) {
     initDefaultUnit(trailer_, true);
     trailer_.watchSinceMs = lastUpdateMs_;
     trailer_.moduleId24 = pairing_.pairedTrailerId();
-    std::snprintf(trailer_.assetId, sizeof(trailer_.assetId), "%.7s", pairing_.pairedTrailerAsset());
+    refreshAssetName(trailer_, true);
     std::memset(trailerRawWheels_, 0, sizeof(trailerRawWheels_));
     heldTrailer_          = HeldAlarmInfo{};
     ackedRedMask_        &= 0x00FFU;
     dismissedLostRedMask_ &= 0x00FFU;
     rebuildWheelGrid();
     evaluateAlarmsAndBuzzer(lastUpdateMs_);
+}
+
+// Returns true if the module told a name that was not known before
+bool CabState::refreshAssetName(UnitTelemetryState& u, bool isTrailer) {
+    const char* name  = isTrailer ? pairing_.pairedTrailerAsset() : pairing_.pairedTractorAsset();
+    const bool  known = name[0] != '\0';
+    const bool  isNew = known && (!u.assetKnown || std::strcmp(u.assetId, name) != 0);
+    u.assetKnown = known;
+    if (known || u.moduleId24 == 0U) {
+        std::snprintf(u.assetId, sizeof(u.assetId), "%.7s", name);
+    } else {
+        formatPlaceholderAssetId(isTrailer, u.moduleId24, u.assetId);
+    }
+    return isNew;
 }
 
 void CabState::setTrailerAxleLayout(uint8_t totalAxles, uint8_t ax1, uint8_t ax2) {
@@ -380,7 +412,7 @@ void CabState::onModulePacket(const blelr2::PacketHeaderV3& hdr,
                 (matchIdx < 0) ||
                 (body.alarmId != unboundDedupe_[matchIdx].alarmId) ||
                 (body.driverSeverity > unboundDedupe_[matchIdx].severity);
-            if (isNewUnbound && takeUnboundRecordToken(nowMs)) {
+            if (isNewUnbound && takeRecordToken(unboundTokens_, unboundRefillMs_, kUnboundRecordBurst, nowMs)) {
                 const size_t slotIdx = (matchIdx >= 0) ? static_cast<size_t>(matchIdx) : unboundDedupeNext_;
                 unboundDedupe_[slotIdx] = {id, body.alarmId, body.driverSeverity};
                 if (matchIdx < 0) {
@@ -401,7 +433,8 @@ void CabState::onModulePacket(const blelr2::PacketHeaderV3& hdr,
     std::snprintf(prevWheelCode, sizeof(prevWheelCode), "%.7s", u.alarmWheelCode);
 
     u.moduleId24     = id;
-    std::snprintf(u.assetId, sizeof(u.assetId), "%.7s", body.assetId);
+    // Flash wears out, so the pairing is saved for a new name only, not with every packet
+    if (refreshAssetName(u, !isOurTractor) && !demoMode_) pairingDirty_ = true;
     u.link           = MOD_LINK_OK;
     u.everHeard      = true;
     u.lastRxMs       = nowMs;
@@ -447,18 +480,25 @@ void CabState::onModulePacket(const blelr2::PacketHeaderV3& hdr,
     if (u.alarmsMuted != wasMuted && !demoMode_) {
         pushRecord(REC_STATE, false, nowMs);
     }
+
+    // The server learns of a cut or repaired sensor at once. We compare with what it was told, not with the last
+    // packet, so a change that found no token is only late, not lost.
+    if (sensorFaults(rawW) != u.reportedFaults && lastStateRecordMs_ != 0U && !demoMode_ &&
+        takeRecordToken(sensorTokens_, sensorRefillMs_, kSensorRecordBurst, nowMs)) {
+        immediateUpload_ = true;
+        pushRecord(REC_STATE, false, nowMs);
+    }
 }
 
-bool CabState::takeUnboundRecordToken(uint32_t nowMs) {
-    if (unboundTokens_ >= kUnboundRecordBurst) {
-        unboundRefillMs_ = nowMs;
+// Lets `burst` records through at once and then one a minute
+bool CabState::takeRecordToken(uint8_t& tokens, uint32_t& refillMs, uint8_t burst, uint32_t nowMs) {
+    while (tokens < burst && nowMs - refillMs >= kRecordRefillMs) {
+        ++tokens;
+        refillMs += kRecordRefillMs;
     }
-    while (unboundTokens_ < kUnboundRecordBurst && nowMs - unboundRefillMs_ >= kUnboundRecordPeriodMs) {
-        ++unboundTokens_;
-        unboundRefillMs_ += kUnboundRecordPeriodMs;
-    }
-    if (unboundTokens_ == 0U) return false;
-    --unboundTokens_;
+    if (tokens >= burst) refillMs = nowMs; // A full budget saves no quiet time for later
+    if (tokens == 0U) return false;
+    --tokens;
     return true;
 }
 
@@ -633,6 +673,13 @@ void CabState::rebuildWheelGrid() {
                     w.severity = rules::SEV_YELLOW;
                 } else {
                     w.severity = rules::SEV_GREEN;
+                }
+
+                // The module also knows a bad bearing by its hits and high frequencies, long before mm/s grow. The one
+                // reason in a packet is about the wheel it names: another hot wheel of the module keeps its own word.
+                if (w.vibLevel == 0U && w.severity >= rules::SEV_YELLOW && isVibrationReason(u.reasonCode) &&
+                    std::strcmp(w.code, u.alarmWheelCode) == 0) {
+                    w.vibLevel = 1U;
                 }
 
                 if (u.link == MOD_LINK_STALE) {
@@ -1446,10 +1493,20 @@ void CabState::update(uint32_t nowMs) {
     }
 
     // Spec 9.2: 1 periodic state record per minute (outside demo mode)
-    if (!demoMode_ && (lastStateRecordMs_ == 0U || nowMs - lastStateRecordMs_ >= kStateRecordPeriodMs)) {
+    const bool stateDue = (lastStateRecordMs_ == 0U) ? !firstRecordWaits(nowMs)
+                                                     : (nowMs - lastStateRecordMs_ >= kStateRecordPeriodMs);
+    if (!demoMode_ && stateDue) {
         lastStateRecordMs_ = nowMs;
         pushRecord(REC_STATE, false, nowMs);
     }
+}
+
+// Right after power-on nothing is known about the wheels yet: a record would show the server an empty truck
+bool CabState::firstRecordWaits(uint32_t nowMs) const {
+    const auto awaited = [nowMs](const UnitTelemetryState& u) {
+        return u.moduleId24 != 0U && !u.everHeard && nowMs - u.watchSinceMs < kFirstRecordWaitMs;
+    };
+    return awaited(tractor_) || awaited(trailer_);
 }
 
 uint32_t CabState::computeBestUtcSec(uint32_t nowMs, uint16_t* outUtcMs) const {
@@ -1513,8 +1570,10 @@ void CabState::pushRecord(IngestRecType type,
     r.reasonCode = reasonOverride ? reasonOverride : alarmReasonCode_;
     r.alarmId    = alarmIdOverride ? alarmIdOverride : alarmId_;
 
+    // An empty trailer name means that there is no trailer, so an unknown one needs a sign of its own
+    const bool trailerUnknown = pairing_.pairedTrailerId() != 0U && pairing_.pairedTrailerAsset()[0] == '\0';
     std::snprintf(r.tractorAsset, sizeof(r.tractorAsset), "%.7s", pairing_.pairedTractorAsset());
-    std::snprintf(r.trailerAsset, sizeof(r.trailerAsset), "%.7s", pairing_.pairedTrailerAsset());
+    std::snprintf(r.trailerAsset, sizeof(r.trailerAsset), "%.7s", trailerUnknown ? "?" : pairing_.pairedTrailerAsset());
     std::snprintf(r.alarmWheelCode, sizeof(r.alarmWheelCode), "%.5s",
                   (wheelCodeOverride && wheelCodeOverride[0] != '\0') ? wheelCodeOverride : alarmWheelCode_);
 
@@ -1534,7 +1593,12 @@ void CabState::pushRecord(IngestRecType type,
         bw.sev        = toCanonicalWheelSev(w);
         bw.slotMeta   = packSlotMeta(w.isTrailer, w.axleNum, w.isRight);
         bw.flags      = (w.tempOpen ? blelr2::WHL_FLAG_TEMP_OPEN : blelr2::WHL_FLAG_TEMP_OK) |
-                        (w.moving ? blelr2::WHL_FLAG_MOVING : 0U);
+                        (w.moving ? blelr2::WHL_FLAG_MOVING : 0U) |
+                        (w.silentSensor ? blelr2::WHL_FLAG_SILENT : 0U);
+    }
+    if (!unbound) { // From the alarm of another truck the server does not take our wheels
+        tractor_.reportedFaults = sensorFaults(tractorRawWheels_);
+        trailer_.reportedFaults = sensorFaults(trailerRawWheels_);
     }
 
     parseFwVersionBytes(fwVersion_, r.fwMajor, r.fwMinor, r.fwPatch);
@@ -1576,6 +1640,12 @@ bool CabState::popPendingRecord(IngestRecordBin& out) {
 bool CabState::consumeImmediateCabTxRequest() {
     const bool v = immediateCabTx_;
     immediateCabTx_ = false;
+    return v;
+}
+
+bool CabState::consumeImmediateUploadRequest() {
+    const bool v = immediateUpload_;
+    immediateUpload_ = false;
     return v;
 }
 

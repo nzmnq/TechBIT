@@ -216,13 +216,15 @@ void loadNvs() {
     const uint32_t trId = g_prefs.getUInt("tr_id", 0U);
     String trAsset = g_prefs.getString("tr_ast", "");
     if (trId != 0U) {
-        g_state.setPairedTractor(trId, trAsset.c_str());
+        const bool real = !cab::isPlaceholderAssetId(false, trId, trAsset.c_str());
+        g_state.setPairedTractor(trId, real ? trAsset.c_str() : nullptr);
     }
 
     const uint32_t tlId = g_prefs.getUInt("tl_id", 0U);
     String tlAsset = g_prefs.getString("tl_ast", "");
     if (tlId != 0U) {
-        g_state.setPairedTrailer(tlId, tlAsset.c_str());
+        const bool real = !cab::isPlaceholderAssetId(true, tlId, tlAsset.c_str());
+        g_state.setPairedTrailer(tlId, real ? tlAsset.c_str() : nullptr);
     }
     const uint8_t tlTot = g_prefs.getUChar("tl_tot", 3U);
     const uint8_t tlA1  = g_prefs.getUChar("tl_a1", 2U);
@@ -266,9 +268,9 @@ void saveSettingsToNvs(const cab::CabSettings& s) {
 void savePairingToNvs(const cab::CabSnapshot& snap) {
     g_prefs.begin("tb_cab3", false);
     g_prefs.putUInt("tr_id", snap.tractor.moduleId24);
-    g_prefs.putString("tr_ast", snap.tractor.assetId);
+    g_prefs.putString("tr_ast", snap.tractor.assetKnown ? snap.tractor.assetId : "");
     g_prefs.putUInt("tl_id", snap.trailer.moduleId24);
-    g_prefs.putString("tl_ast", snap.trailer.assetId);
+    g_prefs.putString("tl_ast", snap.trailer.assetKnown ? snap.trailer.assetId : "");
     g_prefs.putUChar("tl_tot", snap.trailer.axleTotalCount);
     g_prefs.putUChar("tl_a1", snap.trailer.axle1Num);
     g_prefs.putUChar("tl_a2", snap.trailer.axle2Num);
@@ -761,6 +763,7 @@ void modemTask(void* /*arg*/) {
     static char jsonBuf[cab::kIngestBatchJsonCap];
     static char respBuf[1024]; // Sized to hold full `"ack":[...],"cfg":...,"fw":{ver,url,sha256,size,sig}`
     uint32_t lastUploadTryMs = 0U;
+    bool     stateUrgent     = false; // The newest state goes without waiting for the minute
 
     for (;;) {
         const uint32_t nowMs = millis();
@@ -788,6 +791,7 @@ void modemTask(void* /*arg*/) {
                    g_state.popPendingRecord(drained[drainedCount])) {
                 ++drainedCount;
             }
+            if (g_state.consumeImmediateUploadRequest()) stateUrgent = true;
         }
         xSemaphoreGive(g_stateMutex);
 
@@ -823,10 +827,8 @@ void modemTask(void* /*arg*/) {
 
         // 2. Upload queued batches (alarms immediately; state records batched up to 5)
         const bool hasAlarms = (g_queue.alarmPending() > 0U);
-        const bool hasStates = (g_queue.statePending() >= kBatchSizeState) ||
-                               (g_queue.statePending() > 0U && (nowMs - lastUploadTryMs >= 60000U));
-        if (allowModem && mstat.registered && (hasAlarms || hasStates) &&
-            (nowMs - lastUploadTryMs >= 5000U)) {
+        if (allowModem && mstat.registered &&
+            cab::isUploadDue(g_queue.alarmPending(), g_queue.statePending(), stateUrgent, nowMs - lastUploadTryMs)) {
             lastUploadTryMs = nowMs;
             static cab::IngestRecordBin batch[kBatchSizeState];
             bool fromAlarm = false;
@@ -848,6 +850,7 @@ void modemTask(void* /*arg*/) {
                     }
                     if (acked > 0U) {
                         g_queue.commitPop(fromAlarm, acked);
+                        if (!fromAlarm) stateUrgent = false; // States go newest first
                     }
                     // Parse optional `"fw":{ver,url,sha256,size}` OTA offer from server response
                     static cab::OtaOffer offer{};
@@ -921,6 +924,7 @@ void modemTask(void* /*arg*/) {
         (void)demoMode;
         (void)devId;
         (void)lastUploadTryMs;
+        (void)stateUrgent;
         (void)jsonBuf;
         (void)respBuf;
 #endif

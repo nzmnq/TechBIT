@@ -23,6 +23,7 @@ enum StrKey : uint8_t {
     STR_VIB_NORM,
     STR_VIB_ELEVATED,
     STR_VIB_HIGH,
+    STR_VIB_SILENT,
     STR_PINNED_60S,
     STR_STOP_BIG,
     STR_PRESS_ACK,
@@ -94,6 +95,7 @@ inline const char* tr(StrKey key) {
         "норма",                                  // STR_VIB_NORM
         "підвищена",                              // STR_VIB_ELEVATED
         "висока",                                 // STR_VIB_HIGH
+        "датчик не чути",                         // STR_VIB_SILENT
         "Закріплено (60 с)",                      // STR_PINNED_60S
         "СТІЙ",                                   // STR_STOP_BIG
         "Натисни ручку — почув",                  // STR_PRESS_ACK

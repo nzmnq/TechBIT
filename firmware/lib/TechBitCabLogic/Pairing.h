@@ -14,6 +14,11 @@ static constexpr uint32_t kRehookContinuousMs    = 60000U;  // Spec 5.2: 60 s co
 static constexpr uint32_t kTrailerSilentForRehookMs = 120000U; // Spec 5.2: own trailer silent > 2 min
 static constexpr uint16_t kRehookMinSpeedX10     = 100U;    // Spec 5.2: speed > 10.0 km/h
 
+// What the driver sees until a module tells its own name, e.g. "TL_100" for 0xB20100. Such a name is only for the
+// screen. Older firmware saved it as if it were real, so one from the flash has to be checked.
+void formatPlaceholderAssetId(bool isTrailer, uint32_t moduleId24, char out[8]);
+bool isPlaceholderAssetId(bool isTrailer, uint32_t moduleId24, const char* assetId);
+
 struct HeardModuleInfo {
     bool     used;
     uint32_t moduleId24;
@@ -46,6 +51,7 @@ public:
 
     uint32_t pairedTractorId() const { return pairedTractorId_; }
     uint32_t pairedTrailerId() const { return pairedTrailerId_; }
+    // Names that the modules told themselves, "" while unknown
     const char* pairedTractorAsset() const { return pairedTractorAsset_; }
     const char* pairedTrailerAsset() const { return pairedTrailerAsset_; }
     bool isTractorBound() const { return pairedTractorId_ != 0U; }

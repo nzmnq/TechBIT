@@ -1406,6 +1406,58 @@ void test_cab_full_upload_batch_fits_the_json_buffer(void) {
     TEST_ASSERT_EQUAL_STRING("]}]}", json + n - 4U);
 }
 
+// The longest batch that the fields of a record can make at all. If it does not fit, state uploads stop for good.
+void test_cab_longest_possible_upload_batch_fits_the_json_buffer(void) {
+    cab::IngestRecordBin r{};
+    for (unsigned i = 0U; i < 256U; ++i) { // The longest names of all that exist
+        const uint8_t code = static_cast<uint8_t>(i);
+        if (std::strlen(cab::recordTypeName(code)) > std::strlen(cab::recordTypeName(r.type))) r.type = code;
+        if (std::strlen(blelr2::decodeReasonCode(code)) > std::strlen(blelr2::decodeReasonCode(r.reasonCode))) {
+            r.reasonCode = code;
+        }
+    }
+    r.bootCount   = UINT32_MAX;
+    r.recSeq      = UINT32_MAX;
+    r.utcSec      = UINT32_MAX;
+    r.latE6       = INT32_MIN;
+    r.lonE6       = INT32_MIN;
+    r.speedKmhX10 = 2200U;
+    r.vbusMv      = UINT16_MAX;
+    r.alarmId     = UINT16_MAX;
+    r.flags       = cab::REC_FLAG_ALARMS_MUTED;
+    std::memset(r.tractorAsset, 'W', sizeof(r.tractorAsset));
+    std::memset(r.trailerAsset, 'W', sizeof(r.trailerAsset));
+    std::memset(r.alarmWheelCode, 'W', sizeof(r.alarmWheelCode));
+    for (auto& w : r.wheels) {
+        w.slotMeta  = cab::packSlotMeta(true, 4U, true);
+        w.tempDeciC = INT16_MIN;
+        w.vibLevel  = UINT8_MAX;
+        w.sev       = UINT8_MAX;
+        w.flags     = blelr2::WHL_FLAG_TEMP_OPEN | blelr2::WHL_FLAG_SILENT;
+    }
+    cab::IngestRecordBin recs[cab::kIngestBatchMaxRecords];
+    for (auto& copy : recs) copy = r;
+
+    static char json[cab::kIngestBatchJsonCap];
+    const size_t n = cab::formatIngestBatchJson("CAB_A1B2C3D4E5F", "255.255.255-rc1", recs,
+                                                cab::kIngestBatchMaxRecords, json, sizeof(json));
+    TEST_ASSERT_GREATER_THAN_UINT(0U, n);
+    // Nothing was cut short on the way: every record and every wheel is there up to its last character
+    const auto count = [](const char* part) {
+        size_t found = 0U;
+        for (const char* p = json; (p = std::strstr(p, part)) != nullptr; ++p) ++found;
+        return found;
+    };
+    char head[96];
+    std::snprintf(head, sizeof(head), "\"wheel\":\"WWWWWW\",\"reason\":\"%s\",\"wheels\":[{",
+                  blelr2::decodeReasonCode(r.reasonCode));
+    TEST_ASSERT_EQUAL_UINT(cab::kIngestBatchMaxRecords, count(head));
+    TEST_ASSERT_EQUAL_UINT(cab::kIngestBatchMaxRecords, count("],\"muted\":true}"));
+    TEST_ASSERT_EQUAL_UINT(cab::kIngestBatchMaxRecords * 8U,
+                           count("{\"w\":\"P4-R\",\"c\":-3276.8,\"vib\":255,\"sev\":255,\"open\":true,\"silent\":true}"));
+    TEST_ASSERT_EQUAL_STRING("}],\"muted\":true}]}", json + n - 18U);
+}
+
 // Regression: the modem task stamps GNSS a few ms after the BLE/UI task took its own nowMs, so the age is negative
 void test_cab_gnss_stamped_slightly_later_than_now_is_fresh(void) {
     cab::CabState st;
@@ -1679,6 +1731,9 @@ void test_e2e_encrypted_v3_pipeline_main_module_to_cab_screen_and_ingest_json(vo
     TEST_ASSERT_FALSE(cabRxGuard.accept(rxHdr.type, rxHdr.senderId24, rxHdr.bootCount, rxHdr.seq)); // Replay!
 
     cabState.onModulePacket(rxHdr, rxBody, -66, t);
+    blelr2::PacketHeaderV3 tractorHdr{}; // The first record waits for the tractor module too
+    tractorHdr.senderId24 = kTractorId;
+    cabState.onModulePacket(tractorHdr, blelr2::ModulePayloadV3{}, -60, t);
     cabState.update(t);
     TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, cabState.snapshot().highestSeverity);
 
@@ -3159,9 +3214,9 @@ void test_stale_gps_from_hung_modem_is_not_treated_as_fresh(void) {
     hungGnss.lastUpdateMs = 10000U;
 
     st.onGnssUpdate(hungGnss, 10000U);
-    st.update(12000U);
-    TEST_ASSERT_EQUAL_UINT8(2U, st.buildCabPayload(12000U).gnssQuality);
-    TEST_ASSERT_EQUAL_UINT16(0U, st.buildCabPayload(12000U).speedKmhX10);
+    st.update(15000U);
+    TEST_ASSERT_EQUAL_UINT8(2U, st.buildCabPayload(15000U).gnssQuality);
+    TEST_ASSERT_EQUAL_UINT16(0U, st.buildCabPayload(15000U).speedKmhX10);
 
     cab::OtaOffer offer{};
     offer.valid     = true;
@@ -3233,7 +3288,7 @@ void test_demo_mode_never_overwrites_or_dirties_saved_pairing(void) {
     st.setPairedTractor(0xA10F00U, "TR_REAL");
     st.setPairedTrailer(0xB20100U, "TL_REAL");
     st.setTrailerAxleLayout(2U, 1U, 2U);
-    st.update(1000U);
+    st.update(15000U);
     // Emit one real record before entering demo so we verify recSeq stays monotonic across demo!
     cab::IngestRecordBin preRec{};
     TEST_ASSERT_TRUE(st.popPendingRecord(preRec));
@@ -3241,17 +3296,17 @@ void test_demo_mode_never_overwrites_or_dirties_saved_pairing(void) {
 
     // Enter demo mode: DemoScript overwrites RAM tractor/trailer with demo IDs
     cab::DemoScript demo;
-    demo.resetLoop(st, 5000U);
+    demo.resetLoop(st, 20000U);
     TEST_ASSERT_TRUE(st.isDemoMode());
     TEST_ASSERT_EQUAL_UINT32(0x100001U, st.snapshot().tractor.moduleId24);
     TEST_ASSERT_EQUAL_UINT32(0x200042U, st.snapshot().trailer.moduleId24);
     TEST_ASSERT_FALSE(st.consumePairingDirty());
 
     // Step demo and interact with trailer picker menu while in demo mode
-    demo.stepLoop(st, 6000U);
-    st.onButtonShort(6100U); // SCR_MAIN -> SCR_MENU (cursor 0 = Причіп)
-    st.onKnobPress(6200U);   // SCR_MENU -> SCR_MENU_TRAILER
-    st.onKnobPress(6300U);   // Select demo trailer in menu
+    demo.stepLoop(st, 21000U);
+    st.onButtonShort(21100U); // SCR_MAIN -> SCR_MENU (cursor 0 = Причіп)
+    st.onKnobPress(21200U);   // SCR_MENU -> SCR_MENU_TRAILER
+    st.onKnobPress(21300U);   // Select demo trailer in menu
     TEST_ASSERT_FALSE(st.consumePairingDirty());
     TEST_ASSERT_FALSE(st.consumeImmediateCabTxRequest());
 
@@ -3272,7 +3327,7 @@ void test_demo_mode_never_overwrites_or_dirties_saved_pairing(void) {
     TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, snap.highestSeverity);
 
     // Verify next production record keeps advancing recSeq (no duplicate IDs!)
-    st.update(65000U);
+    st.update(80000U);
     cab::IngestRecordBin postRec{};
     TEST_ASSERT_TRUE(st.popPendingRecord(postRec));
     TEST_ASSERT_EQUAL_UINT32(2U, postRec.recSeq);
@@ -3640,6 +3695,7 @@ void test_security_impossible_gps_values_never_reach_a_record(void) {
     cab::CabState st;
     st.init(0xA1B2C3U, 5U, "3.2.0");
     st.setPairedTractor(0x100001U, "TR_001");
+    securityHear(st, 0x100001U, securityBody(false), 1000U);
     st.onGnssUpdate(securityFix(9000U), 1000U); // 900 km/h
     st.update(1000U);
     TEST_ASSERT_EQUAL_UINT16(blelr2::kSpeedUnknown, st.snapshot().gnss.speedKmhX10);
@@ -3955,6 +4011,446 @@ void test_security_shaking_engine_at_a_parking_place_starts_no_siren(void) {
     }
 }
 
+// ============================================================================
+// What the server and the driver are told: sensors, vibration, names, the first record
+// ============================================================================
+
+void test_cab_silent_knock_sensor_reaches_the_server(void) {
+    cab::CabState st;
+    st.init(0xA1B2C3U, 5U, "3.2.0");
+    st.setPairedTractor(0x100001U, "TR_001");
+    blelr2::ModulePayloadV3 b = securityBody(false);
+    b.wheels[1].wheelFlags |= blelr2::WHL_FLAG_SILENT;
+    b.wheels[2].wheelFlags = blelr2::WHL_FLAG_TEMP_OPEN | blelr2::WHL_FLAG_SILENT;
+    b.wheels[3].wheelFlags = blelr2::WHL_FLAG_TEMP_OPEN;
+    securityHear(st, 0x100001U, b, 1000U);
+    st.update(1100U);
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, st.snapshot().highestSeverity);
+
+    cab::IngestRecordBin r{};
+    TEST_ASSERT_TRUE(st.popPendingRecord(r));
+    static char json[cab::kIngestBatchJsonCap];
+    TEST_ASSERT_TRUE(cab::formatIngestBatchJson("CAB_A1B2C3", "3.2.0", &r, 1U, json, sizeof(json)) > 0U);
+    TEST_ASSERT_NOT_NULL(std::strstr(json, "{\"w\":\"T1-L\",\"c\":30.0,\"vib\":0,\"sev\":0},"));
+    TEST_ASSERT_NOT_NULL(std::strstr(json, "{\"w\":\"T1-R\",\"c\":30.0,\"vib\":0,\"sev\":0,\"silent\":true},"));
+    TEST_ASSERT_NOT_NULL(std::strstr(json, "{\"w\":\"T2-L\",\"c\":0.0,\"vib\":0,\"sev\":2,\"open\":true,\"silent\":true},"));
+    TEST_ASSERT_NOT_NULL(std::strstr(json, "{\"w\":\"T2-R\",\"c\":0.0,\"vib\":0,\"sev\":2,\"open\":true}]"));
+}
+
+// The module alarms on hits, high frequencies and the partner wheel too: "norm" next to such an alarm is not true
+void test_cab_vibration_alarm_raises_the_word_only_on_its_own_wheel(void) {
+    static constexpr uint8_t kReasons[] = {blelr2::REASON_ML_BEARING_IMPULSE, blelr2::REASON_BASELINE_ZSCORE,
+                                           blelr2::REASON_VIB_SPIKE};
+    static constexpr uint8_t kSeverities[] = {rules::SEV_YELLOW, rules::SEV_RED};
+    for (const uint8_t reason : kReasons) {
+        for (const uint8_t severity : kSeverities) {
+            cab::CabState st;
+            st.init(0xA1B2C3U, 5U, "3.2.0");
+            st.setPairedTractor(0x100001U, "TR_001");
+            blelr2::ModulePayloadV3 b = securityBody(false, blelr2::WHL_FLAG_MOVING);
+            for (auto& w : b.wheels) w.vibRmsX100 = 90U;
+            b.driverSeverity = severity;
+            b.alarmId        = 7U;
+            b.reasonCode     = reason;
+            std::snprintf(b.wheelCode, sizeof(b.wheelCode), "T1-R");
+            b.wheels[1].wheelFlags |= blelr2::WHL_FLAG_ALARM_HOT;
+            if (severity == rules::SEV_RED) b.wheels[1].wheelFlags |= blelr2::WHL_FLAG_ALARM_RED;
+            b.wheels[2].wheelFlags |= blelr2::WHL_FLAG_ALARM_HOT; // Hot, the reason in the packet is not about it
+            securityHear(st, 0x100001U, b, 1000U);
+
+            cab::IngestRecordBin r{};
+            TEST_ASSERT_TRUE(st.popPendingRecord(r));
+            TEST_ASSERT_EQUAL_UINT8(cab::REC_ALARM, r.type);
+            TEST_ASSERT_EQUAL_UINT8(0U, r.wheels[0].vibLevel);
+            TEST_ASSERT_EQUAL_UINT8(1U, r.wheels[1].vibLevel);
+            TEST_ASSERT_EQUAL_UINT8(2U, r.wheels[2].sev);
+            TEST_ASSERT_EQUAL_UINT8(0U, r.wheels[2].vibLevel);
+            TEST_ASSERT_EQUAL_UINT8(0U, r.wheels[3].vibLevel);
+
+            st.update(20000U); // The module is not heard for a while, the alarm goes on
+            TEST_ASSERT_EQUAL_UINT8(cab::WHL_STALE, st.snapshot().wheels[1].visual);
+            TEST_ASSERT_EQUAL_UINT8(1U, st.snapshot().wheels[1].vibLevel);
+
+            b.wheels[1].vibRmsX100 = 900U; // Loud as well: the higher word stays
+            securityHear(st, 0x100001U, b, 21000U);
+            TEST_ASSERT_EQUAL_UINT8(2U, st.snapshot().wheels[1].vibLevel);
+
+            securityHear(st, 0x100001U, securityBody(false, blelr2::WHL_FLAG_MOVING), 22000U); // The alarm is over
+            TEST_ASSERT_EQUAL_UINT8(0U, st.snapshot().wheels[1].vibLevel);
+        }
+    }
+
+    // A hot wheel says nothing about its vibration
+    cab::CabState st;
+    st.init(0xA1B2C3U, 5U, "3.2.0");
+    st.setPairedTractor(0x100001U, "TR_001");
+    blelr2::ModulePayloadV3 hot = securityBody(false, blelr2::WHL_FLAG_MOVING);
+    hot.driverSeverity = rules::SEV_RED;
+    hot.alarmId        = 8U;
+    hot.reasonCode     = blelr2::REASON_TEMP_CRITICAL_BRAKE;
+    std::snprintf(hot.wheelCode, sizeof(hot.wheelCode), "T1-R");
+    hot.wheels[1].wheelFlags |= blelr2::WHL_FLAG_ALARM_HOT | blelr2::WHL_FLAG_ALARM_RED;
+    securityHear(st, 0x100001U, hot, 1000U);
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, st.snapshot().wheels[1].severity);
+    TEST_ASSERT_EQUAL_UINT8(0U, st.snapshot().wheels[1].vibLevel);
+}
+
+// A truck on the road whose first record has already gone
+static void startTrip(cab::CabState& st) {
+    st.init(0xA1B2C3U, 5U, "3.2.0");
+    st.setPairedTractor(0x100001U, "TR_001");
+    st.setPairedTrailer(0x200042U, "TL_042");
+    securityHear(st, 0x100001U, securityBody(false, blelr2::WHL_FLAG_MOVING), 900U);
+    securityHear(st, 0x200042U, securityBody(true, blelr2::WHL_FLAG_MOVING), 1000U);
+    st.update(1000U);
+    TEST_ASSERT_EQUAL_INT(1, securityCountRecords(st, cab::REC_STATE, false));
+    TEST_ASSERT_FALSE(st.consumeImmediateUploadRequest());
+}
+
+void test_cab_cut_and_repaired_sensor_is_reported_at_once(void) {
+    static constexpr uint8_t kFaults[] = {blelr2::WHL_FLAG_TEMP_OPEN, blelr2::WHL_FLAG_SILENT};
+    for (const uint8_t fault : kFaults) {
+        cab::CabState st;
+        startTrip(st);
+        const blelr2::ModulePayloadV3 whole = securityBody(false, blelr2::WHL_FLAG_MOVING);
+        blelr2::ModulePayloadV3 cut = whole;
+        cut.wheels[1].wheelFlags = blelr2::WHL_FLAG_MOVING | fault;
+
+        securityHear(st, 0x100001U, cut, 5000U);
+        TEST_ASSERT_TRUE(st.consumeImmediateUploadRequest());
+        cab::IngestRecordBin r{};
+        TEST_ASSERT_TRUE(st.popPendingRecord(r));
+        TEST_ASSERT_EQUAL_UINT8(cab::REC_STATE, r.type);
+        TEST_ASSERT_EQUAL_UINT8(cab::packSlotMeta(false, 1U, true), r.wheels[1].slotMeta);
+        TEST_ASSERT_TRUE((r.wheels[1].flags & fault) != 0U);
+        TEST_ASSERT_EQUAL_UINT8(cab::packSlotMeta(true, 3U, true), r.wheels[7].slotMeta); // The whole truck, as always
+        TEST_ASSERT_FALSE(st.popPendingRecord(r));
+
+        // Once, not with every packet
+        for (uint32_t t = 6000U; t <= 40000U; t += 1000U) {
+            securityHear(st, 0x100001U, cut, t);
+            securityHear(st, 0x200042U, securityBody(true, blelr2::WHL_FLAG_MOVING), t);
+            st.update(t);
+        }
+        TEST_ASSERT_FALSE(st.consumeImmediateUploadRequest());
+        TEST_ASSERT_FALSE(st.popPendingRecord(r));
+
+        // A module that is not heard has not repaired its sensor, and the same news again is no news
+        for (uint32_t t = 41000U; t <= 200000U; t += 1000U) {
+            securityHear(st, 0x200042U, securityBody(true, blelr2::WHL_FLAG_MOVING), t);
+            st.update(t);
+        }
+        TEST_ASSERT_EQUAL_UINT8(cab::MOD_LINK_LOST, st.snapshot().tractor.link);
+        securityHear(st, 0x100001U, cut, 200100U);
+        TEST_ASSERT_FALSE(st.consumeImmediateUploadRequest());
+        TEST_ASSERT_EQUAL_INT(3, securityCountRecords(st, cab::REC_STATE, false)); // Those of the minute: 61, 121 and 181 s
+
+        securityHear(st, 0x100001U, whole, 201000U);
+        TEST_ASSERT_TRUE(st.consumeImmediateUploadRequest());
+        TEST_ASSERT_TRUE(st.popPendingRecord(r));
+        TEST_ASSERT_EQUAL_UINT8(cab::REC_STATE, r.type);
+        TEST_ASSERT_EQUAL_UINT8(0U, r.wheels[1].flags & fault);
+        TEST_ASSERT_FALSE(st.popPendingRecord(r));
+    }
+}
+
+void test_cab_sensor_change_adds_no_record_where_another_one_tells_it(void) {
+    // An alarm in the same packet already carries the wheels
+    cab::CabState st;
+    startTrip(st);
+    blelr2::ModulePayloadV3 b = securityBody(false, blelr2::WHL_FLAG_MOVING);
+    b.wheels[1].wheelFlags = blelr2::WHL_FLAG_TEMP_OPEN;
+    b.driverSeverity       = rules::SEV_YELLOW;
+    b.alarmId              = 7U;
+    b.reasonCode           = blelr2::REASON_VIB_SPIKE;
+    std::snprintf(b.wheelCode, sizeof(b.wheelCode), "T2-L");
+    securityHear(st, 0x100001U, b, 5000U);
+    securityHear(st, 0x100001U, b, 6000U);
+    TEST_ASSERT_FALSE(st.consumeImmediateUploadRequest());
+    cab::IngestRecordBin r{};
+    TEST_ASSERT_TRUE(st.popPendingRecord(r));
+    TEST_ASSERT_EQUAL_UINT8(cab::REC_ALARM, r.type);
+    TEST_ASSERT_TRUE((r.wheels[1].flags & blelr2::WHL_FLAG_TEMP_OPEN) != 0U);
+    TEST_ASSERT_FALSE(st.popPendingRecord(r));
+
+    // The alarm of another truck carries our wheels too, but the server does not take them from it
+    startTrip(st);
+    blelr2::ModulePayloadV3 cut = securityBody(false, blelr2::WHL_FLAG_MOVING);
+    cut.wheels[1].wheelFlags = blelr2::WHL_FLAG_TEMP_OPEN;
+    for (uint32_t t = 5000U; t < 9000U; t += 500U) { // Uses up the limit
+        securityHear(st, 0x100001U, (t % 1000U) == 0U ? cut : securityBody(false, blelr2::WHL_FLAG_MOVING), t);
+    }
+    securityCountRecords(st, cab::REC_STATE, false);
+    st.consumeImmediateUploadRequest();
+    securityHear(st, 0x100001U, cut, 10000U);
+    blelr2::ModulePayloadV3 foreign = b;
+    securityHear(st, 0x300000U, foreign, 11000U);
+    TEST_ASSERT_EQUAL_INT(1, securityCountRecords(st, cab::REC_ALARM, true));
+    securityHear(st, 0x100001U, cut, 58000U);
+    TEST_ASSERT_FALSE(st.consumeImmediateUploadRequest());
+    securityHear(st, 0x100001U, cut, 66000U);
+    TEST_ASSERT_TRUE(st.consumeImmediateUploadRequest());
+
+    // Before the first record there is nothing to correct, and the demo tells the server nothing
+    cab::CabState early;
+    early.init(0xA1B2C3U, 5U, "3.2.0");
+    early.setPairedTractor(0x100001U, "TR_001");
+    early.setPairedTrailer(0x200042U, "TL_042");
+    securityHear(early, 0x100001U, cut, 900U);
+    TEST_ASSERT_FALSE(early.popPendingRecord(r));
+    startTrip(st);
+    st.setDemoMode(true);
+    securityHear(st, 0x100001U, cut, 5000U);
+    TEST_ASSERT_FALSE(st.consumeImmediateUploadRequest());
+    TEST_ASSERT_FALSE(st.popPendingRecord(r));
+}
+
+void test_cab_loose_contact_does_not_flood_the_server(void) {
+    cab::CabState st;
+    startTrip(st);
+    const blelr2::ModulePayloadV3 whole = securityBody(false, blelr2::WHL_FLAG_MOVING);
+    blelr2::ModulePayloadV3 cut = whole;
+    cut.wheels[1].wheelFlags = blelr2::WHL_FLAG_TEMP_OPEN;
+    int inTenSeconds = 0, inTenMinutes = 0;
+    uint32_t t = 2000U;
+    for (; t <= 600000U; t += 1000U) { // The contact opens and closes every second
+        securityHear(st, 0x100001U, (t / 1000U) % 2U == 0U ? cut : whole, t);
+        st.update(t);
+        inTenMinutes += securityCountRecords(st, cab::REC_STATE, false);
+        if (t == 11000U) inTenSeconds = inTenMinutes;
+    }
+    TEST_ASSERT_EQUAL_INT(4, inTenSeconds);
+    // Four at once, then one a minute besides the one that goes every minute anyway
+    TEST_ASSERT_TRUE(inTenMinutes >= 20 && inTenMinutes <= 24);
+
+    // It stays open now. What the limit held back is told within a minute.
+    bool told = false;
+    for (const uint32_t end = t + 61000U; t <= end; t += 1000U) {
+        securityHear(st, 0x100001U, cut, t);
+        st.update(t);
+        cab::IngestRecordBin r{};
+        while (st.popPendingRecord(r)) told = (r.wheels[1].flags & blelr2::WHL_FLAG_TEMP_OPEN) != 0U;
+    }
+    TEST_ASSERT_TRUE(told);
+}
+
+void test_cab_loose_contact_after_a_quiet_hour_does_not_flood_the_server(void) {
+    cab::CabState st;
+    startTrip(st);
+    const blelr2::ModulePayloadV3 whole = securityBody(false, blelr2::WHL_FLAG_MOVING);
+    blelr2::ModulePayloadV3 cut = whole;
+    cut.wheels[1].wheelFlags = blelr2::WHL_FLAG_TEMP_OPEN;
+    static constexpr uint32_t kQuietEnd = 3602000U;
+    static constexpr uint32_t kFlapsEnd = kQuietEnd + 300000U;
+    int  extra   = 0; // Besides the one that goes every minute anyway
+    bool toldCut = false;
+    for (uint32_t t = 2000U; t <= kFlapsEnd + 61000U; t += 1000U) {
+        // Cut for an hour, then the contact opens and closes every second, and in the end it is whole
+        const bool isCut = t <= kQuietEnd || (t < kFlapsEnd && (t / 1000U) % 2U != 0U);
+        securityHear(st, 0x100001U, isCut ? cut : whole, t);
+        cab::IngestRecordBin r{};
+        while (st.popPendingRecord(r)) {
+            extra += t > kQuietEnd ? 1 : 0;
+            toldCut = (r.wheels[1].flags & blelr2::WHL_FLAG_TEMP_OPEN) != 0U;
+        }
+        st.update(t);
+        while (st.popPendingRecord(r)) toldCut = (r.wheels[1].flags & blelr2::WHL_FLAG_TEMP_OPEN) != 0U;
+    }
+    TEST_ASSERT_LESS_OR_EQUAL_INT(4 + 5, extra); // Four at once, then one a minute
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(4 + 4, extra);
+    TEST_ASSERT_FALSE(toldCut);
+}
+
+void test_cab_alarms_of_other_trucks_after_a_quiet_hour_do_not_flood_the_server(void) {
+    cab::CabState st;
+    startTrip(st);
+    blelr2::ModulePayloadV3 stranger = securityBody(true);
+    stranger.driverSeverity = rules::SEV_RED;
+    stranger.reasonCode     = blelr2::REASON_TEMP_CRITICAL_BRAKE;
+    stranger.alarmId        = 1U;
+    std::snprintf(stranger.wheelCode, sizeof(stranger.wheelCode), "P2-L");
+    securityHear(st, 0x200099U, stranger, 2000U);
+    TEST_ASSERT_EQUAL_INT(1, securityCountRecords(st, cab::REC_ALARM, true));
+
+    int sent = 0;
+    for (uint32_t t = 3602000U; t < 3902000U; t += 1000U) { // An hour later a new alarm in every second
+        ++stranger.alarmId;
+        securityHear(st, 0x200099U, stranger, t);
+        sent += securityCountRecords(st, cab::REC_ALARM, true);
+    }
+    TEST_ASSERT_LESS_OR_EQUAL_INT(6 + 5, sent); // Six at once, then one a minute
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(6 + 4, sent);
+}
+
+void test_cab_upload_time_for_alarms_and_states(void) {
+    static constexpr uint32_t kFull = cab::kIngestBatchMaxRecords;
+    TEST_ASSERT_FALSE(cab::isUploadDue(0U, 0U, false, 600000U)); // Nothing to send
+    TEST_ASSERT_FALSE(cab::isUploadDue(0U, 0U, true, 600000U));
+
+    TEST_ASSERT_FALSE(cab::isUploadDue(0U, 1U, false, 59999U)); // A state waits for others, up to a minute
+    TEST_ASSERT_TRUE(cab::isUploadDue(0U, 1U, false, 60000U));
+    TEST_ASSERT_FALSE(cab::isUploadDue(0U, kFull - 1U, false, 5000U));
+    TEST_ASSERT_TRUE(cab::isUploadDue(0U, kFull, false, 5000U));
+
+    TEST_ASSERT_TRUE(cab::isUploadDue(1U, 0U, false, 5000U)); // An alarm and an urgent state do not wait
+    TEST_ASSERT_TRUE(cab::isUploadDue(0U, 1U, true, 5000U));
+
+    TEST_ASSERT_FALSE(cab::isUploadDue(1U, kFull, true, 4999U)); // The pause between two tries is for everybody
+}
+
+void test_cab_never_sends_a_made_up_name(void) {
+    cab::CabState st;
+    st.init(0xA1B2C3U, 5U, "3.2.0");
+    st.setPairedTractor(0xA10F00U, nullptr);
+    st.setPairedTrailer(0xB20100U, "");
+    st.update(20000U);
+    // The driver sees something short, the server is told that the names are not known
+    TEST_ASSERT_EQUAL_STRING("TR_F00", st.snapshot().tractor.assetId);
+    TEST_ASSERT_EQUAL_STRING("TL_100", st.snapshot().trailer.assetId);
+    TEST_ASSERT_FALSE(st.snapshot().tractor.assetKnown);
+    TEST_ASSERT_FALSE(st.snapshot().trailer.assetKnown);
+    cab::IngestRecordBin r{};
+    TEST_ASSERT_TRUE(st.popPendingRecord(r));
+    static char json[cab::kIngestBatchJsonCap];
+    TEST_ASSERT_TRUE(cab::formatIngestBatchJson("CAB_A1B2C3", "3.2.0", &r, 1U, json, sizeof(json)) > 0U);
+    TEST_ASSERT_NOT_NULL(std::strstr(json, "\"tractor\":\"\",\"trailer\":\"?\","));
+
+    // The real names come with the first packets
+    blelr2::ModulePayloadV3 tr = securityBody(false), tl = securityBody(true);
+    std::snprintf(tr.assetId, sizeof(tr.assetId), "TR_01");
+    std::snprintf(tl.assetId, sizeof(tl.assetId), "TL_001");
+    securityHear(st, 0xA10F00U, tr, 21000U);
+    securityHear(st, 0xB20100U, tl, 21000U);
+    st.update(80000U);
+    TEST_ASSERT_EQUAL_STRING("TR_01", st.snapshot().tractor.assetId);
+    TEST_ASSERT_TRUE(st.snapshot().tractor.assetKnown);
+    TEST_ASSERT_TRUE(st.snapshot().trailer.assetKnown);
+    TEST_ASSERT_TRUE(st.popPendingRecord(r));
+    TEST_ASSERT_EQUAL_STRING("TR_01", r.tractorAsset);
+    TEST_ASSERT_EQUAL_STRING("TL_001", r.trailerAsset);
+
+    // No trailer at all is another answer than an unknown one
+    st.setPairedTrailer(0U, nullptr);
+    st.update(140000U);
+    TEST_ASSERT_TRUE(st.popPendingRecord(r));
+    TEST_ASSERT_EQUAL_STRING("TR_01", r.tractorAsset);
+    TEST_ASSERT_EQUAL_STRING("", r.trailerAsset);
+    TEST_ASSERT_EQUAL_STRING("", st.snapshot().trailer.assetId);
+}
+
+void test_cab_saves_a_module_name_only_when_it_is_new(void) {
+    cab::CabState st;
+    st.init(0xA1B2C3U, 5U, "3.2.0");
+    st.setPairedTractor(0xA10F00U, "TR_01"); // Known from the flash
+    st.setPairedTrailer(0xB20100U, nullptr);
+    blelr2::ModulePayloadV3 tr = securityBody(false), tl = securityBody(true);
+    std::snprintf(tr.assetId, sizeof(tr.assetId), "TR_01");
+    std::snprintf(tl.assetId, sizeof(tl.assetId), "TL_001");
+    for (uint32_t t = 1000U; t <= 5000U; t += 1000U) securityHear(st, 0xA10F00U, tr, t);
+    TEST_ASSERT_FALSE(st.consumePairingDirty());
+    securityHear(st, 0xB20100U, tl, 6000U);
+    TEST_ASSERT_TRUE(st.consumePairingDirty());
+    for (uint32_t t = 7000U; t <= 60000U; t += 1000U) {
+        securityHear(st, 0xA10F00U, tr, t);
+        securityHear(st, 0xB20100U, tl, t);
+        st.update(t);
+        TEST_ASSERT_FALSE(st.consumePairingDirty());
+    }
+    std::snprintf(tl.assetId, sizeof(tl.assetId), "TL_777"); // Renamed in its settings
+    securityHear(st, 0xB20100U, tl, 61000U);
+    TEST_ASSERT_TRUE(st.consumePairingDirty());
+    securityHear(st, 0xB20100U, tl, 62000U);
+    TEST_ASSERT_FALSE(st.consumePairingDirty());
+
+    // A module without a name changes nothing
+    tl.assetId[0] = '\0';
+    securityHear(st, 0xB20100U, tl, 63000U);
+    TEST_ASSERT_FALSE(st.consumePairingDirty());
+    TEST_ASSERT_EQUAL_STRING("TL_777", st.snapshot().trailer.assetId);
+
+    // What older firmware made up and saved is not a name
+    TEST_ASSERT_TRUE(cab::isPlaceholderAssetId(false, 0xA10F00U, "TR_F00"));
+    TEST_ASSERT_TRUE(cab::isPlaceholderAssetId(true, 0xB20100U, "TL_100"));
+    TEST_ASSERT_FALSE(cab::isPlaceholderAssetId(true, 0xB20100U, "TL_101"));
+    TEST_ASSERT_FALSE(cab::isPlaceholderAssetId(true, 0xB20100U, "TR_100"));
+    TEST_ASSERT_FALSE(cab::isPlaceholderAssetId(false, 0xA10F00U, "TR_01"));
+    TEST_ASSERT_FALSE(cab::isPlaceholderAssetId(false, 0xA10F00U, ""));
+}
+
+void test_cab_demo_mode_keeps_an_unknown_name_unknown(void) {
+    cab::CabState st;
+    st.init(0xA1B2C3U, 5U, "3.2.0");
+    st.setPairedTractor(0xA10F00U, "TR_01");
+    st.setPairedTrailer(0xB20100U, nullptr);
+    cab::DemoScript demo;
+    demo.resetLoop(st, 5000U);
+    for (uint32_t t = 6000U; t <= 20000U; t += 1000U) demo.stepLoop(st, t);
+    TEST_ASSERT_EQUAL_STRING("TL_042", st.snapshot().trailer.assetId);
+    TEST_ASSERT_FALSE(st.consumePairingDirty());
+    st.setDemoMode(false);
+    TEST_ASSERT_FALSE(st.consumePairingDirty());
+    TEST_ASSERT_TRUE(st.snapshot().tractor.assetKnown);
+    TEST_ASSERT_EQUAL_STRING("TR_01", st.snapshot().tractor.assetId);
+    TEST_ASSERT_FALSE(st.snapshot().trailer.assetKnown);
+    TEST_ASSERT_EQUAL_STRING("TL_100", st.snapshot().trailer.assetId);
+}
+
+void test_cab_first_record_waits_for_the_paired_modules(void) {
+    // Both modules answer: the first record goes with the later one and has all wheels
+    cab::CabState st;
+    st.init(0xA1B2C3U, 5U, "3.2.0");
+    st.setPairedTractor(0xA10F00U, nullptr);
+    st.setPairedTrailer(0xB20100U, nullptr);
+    cab::IngestRecordBin r{};
+    for (uint32_t t = 100U; t < 4000U; t += 100U) {
+        if (t == 2000U) securityHear(st, 0xA10F00U, securityBody(false), t);
+        st.update(t);
+        TEST_ASSERT_FALSE(st.popPendingRecord(r));
+    }
+    securityHear(st, 0xB20100U, securityBody(true), 4000U);
+    st.update(4000U);
+    TEST_ASSERT_TRUE(st.popPendingRecord(r));
+    TEST_ASSERT_EQUAL_UINT8(cab::REC_STATE, r.type);
+    for (const auto& w : r.wheels) TEST_ASSERT_TRUE(w.slotMeta != 0xFFU);
+    st.update(63900U);
+    TEST_ASSERT_FALSE(st.popPendingRecord(r));
+    st.update(64000U); // From then on every minute
+    TEST_ASSERT_TRUE(st.popPendingRecord(r));
+
+    // The trailer does not answer, with a name from the flash and without one
+    for (const char* name : {"TL_777", ""}) {
+        st.init(0xA1B2C3U, 5U, "3.2.0");
+        st.setPairedTractor(0xA10F00U, "TR_01");
+        st.setPairedTrailer(0xB20100U, name);
+        int states = 0, lost = 0;
+        for (uint32_t t = 100U; t <= 420000U; t += 100U) {
+            if (t % 1000U == 0U) securityHear(st, 0xA10F00U, securityBody(false), t);
+            if (t == 400000U) securityHear(st, 0xB20100U, securityBody(true), t);
+            st.update(t);
+            while (st.popPendingRecord(r)) {
+                states += r.type == cab::REC_STATE ? 1 : 0;
+                lost   += r.type == cab::REC_MODULE_LOST ? 1 : 0;
+                if (r.type == cab::REC_MODULE_LOST) TEST_ASSERT_EQUAL_UINT32(120000U, t);
+                if (states == 1 && lost == 0) TEST_ASSERT_EQUAL_UINT32(15000U, t);
+                TEST_ASSERT_EQUAL_STRING(name[0] ? name : "?", r.trailerAsset);
+                TEST_ASSERT_TRUE(r.wheels[3].slotMeta != 0xFFU);
+                TEST_ASSERT_EQUAL_UINT8(0xFFU, r.wheels[4].slotMeta);
+            }
+        }
+        TEST_ASSERT_EQUAL_INT(7, states); // 15, 75, 135, 195, 255, 315 and 375 s
+        TEST_ASSERT_EQUAL_INT(1, lost);
+        st.update(435000U);
+        TEST_ASSERT_TRUE(st.popPendingRecord(r)); // Its wheels and its real name go with the next record
+        TEST_ASSERT_EQUAL_STRING("TL_042", r.trailerAsset);
+        TEST_ASSERT_TRUE(r.wheels[4].slotMeta != 0xFFU);
+    }
+
+    // Nothing to wait for
+    st.init(0xA1B2C3U, 5U, "3.2.0");
+    st.update(100U);
+    TEST_ASSERT_TRUE(st.popPendingRecord(r));
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_c3_edge_dsp_256pt_fft_1000hz_sine);
@@ -3990,6 +4486,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_cab_sun_clock_lviv_and_kyiv_solstices_and_equinoxes);
     RUN_TEST(test_cab_queue_codec_binary_json_and_corrupt_rejection);
     RUN_TEST(test_cab_full_upload_batch_fits_the_json_buffer);
+    RUN_TEST(test_cab_longest_possible_upload_batch_fits_the_json_buffer);
     RUN_TEST(test_cab_gnss_stamped_slightly_later_than_now_is_fresh);
     RUN_TEST(test_cab_quick_knob_turn_moves_the_menu_by_every_click);
     RUN_TEST(test_cab_knob_wheel_traversal_skips_the_lift_axle);
@@ -4038,5 +4535,17 @@ int main(int argc, char** argv) {
     RUN_TEST(test_security_counters_survive_a_trailer_swap_and_a_restart);
     RUN_TEST(test_security_recording_made_while_the_cab_was_off_is_refused);
     RUN_TEST(test_security_shaking_engine_at_a_parking_place_starts_no_siren);
+    RUN_TEST(test_cab_silent_knock_sensor_reaches_the_server);
+    RUN_TEST(test_cab_vibration_alarm_raises_the_word_only_on_its_own_wheel);
+    RUN_TEST(test_cab_cut_and_repaired_sensor_is_reported_at_once);
+    RUN_TEST(test_cab_sensor_change_adds_no_record_where_another_one_tells_it);
+    RUN_TEST(test_cab_loose_contact_does_not_flood_the_server);
+    RUN_TEST(test_cab_loose_contact_after_a_quiet_hour_does_not_flood_the_server);
+    RUN_TEST(test_cab_alarms_of_other_trucks_after_a_quiet_hour_do_not_flood_the_server);
+    RUN_TEST(test_cab_upload_time_for_alarms_and_states);
+    RUN_TEST(test_cab_never_sends_a_made_up_name);
+    RUN_TEST(test_cab_saves_a_module_name_only_when_it_is_new);
+    RUN_TEST(test_cab_demo_mode_keeps_an_unknown_name_unknown);
+    RUN_TEST(test_cab_first_record_waits_for_the_paired_modules);
     return UNITY_END();
 }

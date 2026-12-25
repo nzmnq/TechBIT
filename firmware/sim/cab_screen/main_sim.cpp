@@ -112,13 +112,44 @@ void pumpUi(techbit::cab::CabState& state, techbit::ui::CabUi& ui, uint32_t nowM
     }
 }
 
+// The trailer of DEMO_NORMAL with a broken sensor on P3-R, the wheel with the longest name
+void breakTrailerSensor(techbit::cab::CabState& state, uint8_t faultFlag, uint32_t nowMs) {
+    techbit::blelr2::PacketHeaderV3 hdr{};
+    hdr.senderId24 = state.pairedTrailerId();
+    hdr.bootCount  = 1U;
+    hdr.seq        = 11U;
+
+    techbit::blelr2::ModulePayloadV3 p{};
+    p.role           = techbit::blelr2::ROLE_TRAILER;
+    p.axleTotalCount = 3U;
+    p.axle1Num       = 2U;
+    p.axle2Num       = 3U;
+    std::snprintf(p.assetId, sizeof(p.assetId), "TL_042");
+    std::snprintf(p.wheelCode, sizeof(p.wheelCode), "OK");
+
+    const int16_t temps[4] = {435, 441, 462, 452};
+    for (int i = 0; i < 4; ++i) {
+        p.wheels[i].tempDeciC  = temps[i];
+        p.wheels[i].vibRmsX100 = 100U;
+        p.wheels[i].wheelFlags = techbit::blelr2::WHL_FLAG_TEMP_OK | techbit::blelr2::WHL_FLAG_BASE_READY |
+                                 techbit::blelr2::WHL_FLAG_MOVING;
+    }
+    if (faultFlag == techbit::blelr2::WHL_FLAG_TEMP_OPEN) {
+        p.wheels[3].tempDeciC = 250; // What a wheel node sends when it cannot measure
+        p.wheels[3].wheelFlags &= static_cast<uint8_t>(~techbit::blelr2::WHL_FLAG_TEMP_OK);
+    }
+    p.wheels[3].wheelFlags |= faultFlag;
+    state.onModulePacket(hdr, p, -70, nowMs);
+}
+
 int runDumpAll(const char* outDir, techbit::cab::CabState& state, techbit::ui::CabUi& ui) {
     techbit::cab::DemoScript demo;
 
     struct Shot {
         const char* name;
         techbit::cab::DemoScenarioId base;
-        int action; // 0=none, 1=select wheel, 2=ack+red banner, 3=open menu
+        int action; // 0=none, 1=select wheel, 2=ack+red banner, 3=open menu, 4=select P3-R
+        uint8_t faultFlag = 0U; // Broken sensor on P3-R
     };
 
     static constexpr Shot kShots[] = {
@@ -133,6 +164,9 @@ int runDumpAll(const char* outDir, techbit::cab::CabState& state, techbit::ui::C
         {"09_rehook",       techbit::cab::DEMO_REHOOK,       0},
         {"10_menu",         techbit::cab::DEMO_NORMAL,       3},
         {"11_unconfigured", techbit::cab::DEMO_UNCONFIGURED, 0},
+        {"12_temp_open",         techbit::cab::DEMO_NORMAL, 0, techbit::blelr2::WHL_FLAG_TEMP_OPEN},
+        {"13_temp_open_wheel",   techbit::cab::DEMO_NORMAL, 4, techbit::blelr2::WHL_FLAG_TEMP_OPEN},
+        {"14_vib_silent_wheel",  techbit::cab::DEMO_NORMAL, 4, techbit::blelr2::WHL_FLAG_SILENT},
     };
 
     for (int theme = 0; theme < 2; ++theme) {
@@ -144,6 +178,7 @@ int runDumpAll(const char* outDir, techbit::cab::CabState& state, techbit::ui::C
             s.themeMode = isDay ? techbit::cab::THEME_DAY : techbit::cab::THEME_NIGHT;
             s.animationsEnabled = false; // Instant final frame for deterministic screenshots
             state.setSettings(s);
+            if (shot.faultFlag != 0U) breakTrailerSensor(state, shot.faultFlag, t0 + 50U);
             state.update(t0 + 100U);
 
             if (shot.action == 1) {
@@ -161,6 +196,9 @@ int runDumpAll(const char* outDir, techbit::cab::CabState& state, techbit::ui::C
             } else if (shot.action == 3) {
                 state.onButtonShort(t0 + 200U);  // Open driver menu
                 state.onKnobRotate(1, t0 + 300U);
+            } else if (shot.action == 4) {
+                for (uint32_t i = 0U; i < 8U; ++i) state.onKnobRotate(1, t0 + 110U + i * 100U);
+                state.onKnobPress(t0 + 900U);    // Pinned: everything the page can show at once
             }
             state.update(t0 + 1000U);
 

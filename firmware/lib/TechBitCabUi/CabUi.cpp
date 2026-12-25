@@ -75,6 +75,14 @@ int32_t axleCenterY(bool isTrailer, uint8_t axleNum, uint8_t totalAxles) {
     return 152 + static_cast<int32_t>(axleNum - 1U) * 38;
 }
 
+// First wheel whose module reported a broken sensor. A quiet module keeps its last report, a lost one has none.
+const cab::WheelUiInfo* findBrokenSensor(const cab::CabSnapshot& snap) {
+    for (const cab::WheelUiInfo& w : snap.wheels) {
+        if (w.hasSensor && w.visual != cab::WHL_NO_DATA && (w.tempOpen || w.silentSensor)) return &w;
+    }
+    return nullptr;
+}
+
 } // namespace
 
 CabUi::CabUi()
@@ -359,8 +367,8 @@ void CabUi::buildMainScreen(lv_obj_t* parent) {
     lv_obj_set_pos(lblWhlVibCap_, 0, 162);
 
     lblWhlVibWord_ = makeLabel(paneWheel_, &tb_font_20, tr(STR_VIB_NORM));
-    lv_obj_set_pos(lblWhlVibWord_, 96, 159);
-    lv_obj_set_width(lblWhlVibWord_, innerW - 96);
+    lv_obj_set_pos(lblWhlVibWord_, 76, 159);
+    lv_obj_set_width(lblWhlVibWord_, innerW - 76);
     lv_obj_set_style_text_align(lblWhlVibWord_, LV_TEXT_ALIGN_RIGHT, 0);
 
     for (int i = 0; i < 3; ++i) {
@@ -369,7 +377,7 @@ void CabUi::buildMainScreen(lv_obj_t* parent) {
     }
 
     lblWhlStatusNote_ = makeLabel(paneWheel_, &tb_font_16, "");
-    lv_obj_set_pos(lblWhlStatusNote_, 0, 218);
+    lv_obj_set_pos(lblWhlStatusNote_, 0, 204); // Two lines end exactly at the bottom of the pane
     lv_obj_set_width(lblWhlStatusNote_, innerW);
     setVisible(paneWheel_, false);
 
@@ -440,7 +448,7 @@ void CabUi::buildRedScreen(lv_obj_t* parent) {
 
     lblRedStop_ = makeLabel(redStopBox_, &tb_font_96, tr(STR_STOP_BIG));
     lv_obj_set_style_text_color(lblRedStop_, c(kRedScreenText), 0);
-    lv_obj_align(lblRedStop_, LV_ALIGN_CENTER, 0, 6); // lower than the middle: the box cut the mark above "Й"
+    lv_obj_align(lblRedStop_, LV_ALIGN_CENTER, 0, 7); // lower than the middle: the box cut the mark above "Й"
 
     lblRedLoc_ = makeLabel(scrRed_, &tb_font_28, "");
     lv_obj_set_style_text_color(lblRedLoc_, c(kRedScreenText), 0);
@@ -814,8 +822,13 @@ void CabUi::updateSchematic(const cab::CabSnapshot& snap) {
                 lv_obj_set_style_bg_opa(wb, LV_OPA_50, 0);
                 lv_obj_set_style_border_width(wb, 1, 0);
                 lv_obj_set_style_border_color(wb, c(col), 0);
-                std::snprintf(tempStr, sizeof(tempStr), "~%.0f°", w.tempC);
-                tempColor = p.textSecondary;
+                if (w.tempOpen) {
+                    std::snprintf(tempStr, sizeof(tempStr), "?"); // The reading is a stand-in, not a temperature
+                    tempColor = p.warn;
+                } else {
+                    std::snprintf(tempStr, sizeof(tempStr), "~%.0f°", w.tempC);
+                    tempColor = p.textSecondary;
+                }
                 break;
             }
 
@@ -856,7 +869,9 @@ void CabUi::updateSchematic(const cab::CabSnapshot& snap) {
             default:
                 lv_obj_set_style_bg_color(wb, c(p.ok), 0);
                 lv_obj_set_style_bg_opa(wb, LV_OPA_COVER, 0);
-                lv_obj_set_style_border_width(wb, 0, 0);
+                lv_obj_set_style_border_width(wb, w.silentSensor ? 2 : 0, 0);
+                lv_obj_set_style_border_color(wb, c(p.warn), 0);
+                if (w.silentSensor) sym = "?";
                 std::snprintf(tempStr, sizeof(tempStr), "%.0f°", w.tempC);
                 tempColor = p.text;
                 break;
@@ -892,10 +907,11 @@ void CabUi::updateRightPanel(const cab::CabSnapshot& snap) {
     const bool tractorLost = (snap.tractor.moduleId24 != 0U && snap.tractor.link == cab::MOD_LINK_LOST);
     const bool trailerLost = (snap.trailer.moduleId24 != 0U && snap.trailer.link == cab::MOD_LINK_LOST);
     const bool alarmsMuted = snap.tractor.alarmsMuted || snap.trailer.alarmsMuted;
+    const cab::WheelUiInfo* broken = findBrokenSensor(snap);
     const bool showPrompt  = !showWheel && !showYellow &&
                              (snap.rehookPrompt.active || snap.lowVbusWarn ||
                               (!snap.fleetKeySet && !snap.demoMode) ||
-                              tractorLost || trailerLost || alarmsMuted);
+                              tractorLost || trailerLost || alarmsMuted || broken != nullptr);
     const bool showCalm    = !showWheel && !showYellow && !showPrompt;
 
     setVisible(paneWheel_, showWheel);
@@ -911,6 +927,7 @@ void CabUi::updateRightPanel(const cab::CabSnapshot& snap) {
         lv_label_set_text(lblWhlCode_, w.code);
         setVisible(lblWhlPin_, snap.selectionPinned);
 
+        lv_obj_set_style_text_color(lblWhlTemp_, c(w.tempOpen ? p.warn : p.text), 0);
         if (w.visual == cab::WHL_NO_DATA) {
             lv_label_set_text(lblWhlTemp_, tr(STR_NO_DATA_DASH));
             lv_label_set_text(lblWhlDeg_, "");
@@ -934,20 +951,26 @@ void CabUi::updateRightPanel(const cab::CabSnapshot& snap) {
         }
 
         // Spec 8.1: Vibration shown ONLY as 3-segment bar + Ukrainian word (no raw numbers!)
-        const StrKey vibKey = (w.vibLevel >= 2U) ? STR_VIB_HIGH
-                                                 : (w.vibLevel == 1U ? STR_VIB_ELEVATED : STR_VIB_NORM);
-        const uint32_t vibCol = (w.vibLevel >= 2U) ? p.danger
-                                                   : (w.vibLevel == 1U ? p.warn : p.ok);
+        StrKey vibKey = (w.vibLevel >= 2U) ? STR_VIB_HIGH
+                                           : (w.vibLevel == 1U ? STR_VIB_ELEVATED : STR_VIB_NORM);
+        uint32_t vibCol = (w.vibLevel >= 2U) ? p.danger
+                                             : (w.vibLevel == 1U ? p.warn : p.ok);
+        // The level of an alarm stays on the page even if its sensor goes silent later
+        const bool vibSilent = w.silentSensor && (w.vibLevel == 0U || w.severity < rules::SEV_YELLOW);
+        if (vibSilent) {
+            vibKey = STR_VIB_SILENT;
+            vibCol = p.warn;
+        }
         lv_label_set_text(lblWhlVibWord_, (w.visual == cab::WHL_NO_DATA) ? "—" : tr(vibKey));
         lv_obj_set_style_text_color(lblWhlVibWord_, c((w.visual == cab::WHL_NO_DATA) ? p.textSecondary : vibCol), 0);
 
         for (int s = 0; s < 3; ++s) {
-            const bool active = (w.visual != cab::WHL_NO_DATA) && (s <= static_cast<int>(w.vibLevel));
+            const bool active = (w.visual != cab::WHL_NO_DATA) && !vibSilent && (s <= static_cast<int>(w.vibLevel));
             lv_obj_set_style_bg_color(vibSegs_[s], c(active ? vibCol : p.divider), 0);
             lv_obj_set_style_bg_opa(vibSegs_[s], LV_OPA_COVER, 0);
         }
 
-        if (w.tempOpen) {
+        if (w.tempOpen || w.silentSensor) {
             lv_label_set_text(lblWhlStatusNote_, trReason(blelr2::REASON_SENSOR_WEAK_SIGNAL));
         } else if (w.visual == cab::WHL_STALE) {
             lv_label_set_text(lblWhlStatusNote_, "Дані застаріли (> 15 с)");
@@ -1009,12 +1032,17 @@ void CabUi::updateRightPanel(const cab::CabSnapshot& snap) {
             } else if (tractorLost) {
                 lv_label_set_text(lblPromptTitle_, tr(STR_TRACTOR_LOST_TITLE));
                 lv_label_set_text(lblPromptHint_, tr(STR_TRAILER_LOST_HINT));
-            } else if (!trailerLost) {
-                lv_label_set_text(lblPromptTitle_, tr(STR_MUTED_TITLE));
-                lv_label_set_text(lblPromptHint_, tr(STR_MUTED_HINT));
-            } else {
+            } else if (trailerLost) {
                 lv_label_set_text(lblPromptTitle_, tr(STR_TRAILER_LOST_TITLE));
                 lv_label_set_text(lblPromptHint_, tr(STR_TRAILER_LOST_HINT));
+            } else if (alarmsMuted) {
+                lv_label_set_text(lblPromptTitle_, tr(STR_MUTED_TITLE));
+                lv_label_set_text(lblPromptHint_, tr(STR_MUTED_HINT));
+            } else if (broken) {
+                char loc[64];
+                formatWheelLocationUk(broken->isTrailer, broken->axleNum, broken->isRight, loc, sizeof(loc));
+                lv_label_set_text(lblPromptTitle_, loc);
+                lv_label_set_text(lblPromptHint_, trReason(blelr2::REASON_SENSOR_WEAK_SIGNAL));
             }
         }
     } else {

@@ -85,9 +85,14 @@ void finalizeIngestRecord(IngestRecordBin& rec);
 // Validates magic, version, and CRC-16. Returns false on corrupt/erased slot.
 bool decodeIngestRecord(const uint8_t* raw, size_t len, IngestRecordBin& out);
 
-// Upload batch (spec 9.1) and the JSON buffer it needs: a record with eight wheels takes up to about 750 bytes.
-static constexpr size_t kIngestBatchMaxRecords = 5U;
-static constexpr size_t kIngestBatchJsonCap    = 4096U;
+// Upload batch (spec 9.1) and the JSON buffer it needs: a record with eight wheels takes up to 858 bytes.
+static constexpr size_t   kIngestBatchMaxRecords = 5U;
+static constexpr size_t   kIngestBatchJsonCap    = 4608U;
+static constexpr uint32_t kUploadPauseMs         = 5000U;  // Between two tries
+static constexpr uint32_t kStateUploadWaitMs     = 60000U; // A state waits this long for others to share the upload
+
+// Is it time to upload? Alarms and an urgent state only keep the pause between two tries.
+bool isUploadDue(uint32_t alarmCount, uint32_t stateCount, bool stateUrgent, uint32_t sinceLastTryMs);
 
 // Serializes 1..N records into exact spec 9.3 JSON envelope:
 // {"v":1,"dev":"CAB_A1B2C3","fw":"3.0.0","recs":[...]}
