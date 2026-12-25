@@ -2,7 +2,7 @@
 // Technical words belong here and only here.
 
 import { h } from "./dom.js";
-import { cap, DELIVERY, phoneText, plural, when } from "./words.js";
+import { cap, DELIVERY, phoneText, plural, trailerName, when } from "./words.js";
 
 export const MAX_FIRMWARE_BYTES = 3 * 1024 * 1024;
 export const UNSIGNED = "Без підпису: екрани відмовлять";
@@ -32,7 +32,7 @@ function boards(s) {
       const v = s.fleet.vehicles.find((x) => x.dev_id === d.dev_id);
       return h("tr", { "data-key": d.dev_id, class: d.enabled ? null : "off" },
         cell("Екран", h("b.m", null, d.dev_id), h("small", null, d.enabled ? d.fleet_name : `${d.fleet_name}, вимкнено`)),
-        cell("Машина", h("a", { href: `#vehicle=${d.dev_id}` }, d.label || d.tractor || "без назви"), h("small", null, [d.tractor, d.trailer].filter(Boolean).join(" + ")), d.driver_phone && h("small", null, phoneText(d.driver_phone))),
+        cell("Машина", h("a", { href: `#vehicle=${d.dev_id}` }, d.label || d.tractor || "без назви"), h("small", null, [d.tractor, d.trailer === "?" ? trailerName(d) : d.trailer].filter(Boolean).join(" + ")), d.driver_phone && h("small", null, phoneText(d.driver_phone))),
         cell("Прошивка", h("span.m", null, d.fw || "—")),
         cell("Живлення", h("span.m", null, v && v.vbus !== null ? `${v.vbus.toFixed(2)} В` : "—")),
         cell("Останній пакет", h("span", null, d.last_seen_utc ? cap(when(d.last_seen_utc)) : "Ще не було"), h("small", null, `усього ${d.total_records}`), v && v.lat !== null && h("small", null, `${v.lat.toFixed(4)}, ${v.lon.toFixed(4)}`)),

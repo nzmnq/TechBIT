@@ -14,11 +14,11 @@ const BODY = 38;
 
 const reports = (w) => Boolean(w) && (w.open || w.sev >= 0);
 
-/** stop | check | ok | old | broken | silent | none. "none" has no sensor, for example the lift axle of a trailer. */
+/** stop | check | ok | old | broken | silent | none. "broken" has a sensor that does not work, "none" has no sensor, for example the lift axle of a trailer. */
 export function wheelState(v, code) {
   const w = wheelAt(v, code);
   if (w && w.open) return w.sev >= 3 ? "stop" : "broken";
-  if (reports(w)) return { 3: "stop", 2: "check", 1: "old" }[w.sev] || "ok";
+  if (reports(w)) return { 3: "stop", 2: "check", 1: "old" }[w.sev] || (w.silent ? "broken" : "ok");
   if (w || reports(wheelAt(v, place(code).pair))) return "silent";
   const unitTalks = v.wheels.some((x) => x.w[0] === code[0] && reports(x));
   return unitTalks || code.startsWith("P1") ? "none" : "silent";
@@ -37,9 +37,10 @@ function axles(v) {
 function say(v, code, state) {
   const w = wheelAt(v, code);
   const tail = { stop: ", червона тривога", check: ", перевірити", old: ", дані старі" }[state] || "";
-  if (w && w.open) return `датчик не працює${tail}`;
+  const vibration = w && w.silent ? ", датчик вібрації не чути" : "";
+  if (w && w.open) return `датчик температури не працює${tail}${vibration}`;
   if (state === "silent") return "немає даних";
-  return `${temp(w) === null ? "температура невідома" : deg(temp(w))}${tail}`;
+  return `${temp(w) === null ? "температура невідома" : deg(temp(w))}${tail}${vibration}`;
 }
 
 export function rig(v, { size = "mini", pick = false, selected = null } = {}) {

@@ -31,7 +31,8 @@ class Cab(Base):
     places_erased_at: Mapped[datetime | None]
 
     seen_at: Mapped[datetime | None]  # the last contact
-    measured_at: Mapped[datetime | None]  # the newest record, the state below is from it
+    # The newest measurement, the state below is from it. Empty: the cab has started, but not measured yet.
+    measured_at: Mapped[datetime | None]
     fw: Mapped[str] = mapped_column(String(24), default="")
     tractor: Mapped[str] = mapped_column(String(16), default="")
     trailer: Mapped[str] = mapped_column(String(16), default="")
@@ -96,6 +97,7 @@ class CabAlert(Base):
     record_id: Mapped[int] = mapped_column(ForeignKey("cab_records.id"), unique=True)
     fleet_name: Mapped[str] = mapped_column(String(64))
     tractor: Mapped[str] = mapped_column(String(16))
+    trailer: Mapped[str] = mapped_column(String(16))  # the name in the record can be made up
     severity: Mapped[int]
     wheel: Mapped[str] = mapped_column(String(8))
     label: Mapped[str] = mapped_column(String(20), default="unreviewed")

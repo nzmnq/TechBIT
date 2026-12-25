@@ -8,7 +8,7 @@ import pytest
 
 from app.fleet import views
 from app.fleet.models import Cab
-from tests.fleet_tools import CAB, alarm, record
+from tests.fleet_tools import CAB, alarm, record, start
 
 PHONE = "+380671234567"
 
@@ -24,10 +24,10 @@ async def test_truck_history_and_alarm_have_every_field_that_the_panel_reads(fle
     await fleet.send(red)
 
     wheels = [
-        {"w": "T1-L", "c": 41.0, "vib": 0, "sev": 0, "open": False},
-        {"w": "T1-R", "c": 41.5, "vib": 0, "sev": 0, "open": False},
-        {"w": "P3-L", "c": 118.0, "vib": 2, "sev": 3, "open": False},
-        {"w": "P3-R", "c": 43.0, "vib": 0, "sev": 0, "open": False},
+        {"w": "T1-L", "c": 41.0, "vib": 0, "sev": 0, "open": False, "silent": False},
+        {"w": "T1-R", "c": 41.5, "vib": 0, "sev": 0, "open": False, "silent": False},
+        {"w": "P3-L", "c": 118.0, "vib": 2, "sev": 3, "open": False, "silent": False},
+        {"w": "P3-R", "c": 43.0, "vib": 0, "sev": 0, "open": False, "silent": False},
     ]
     detail = await fleet.get(f"/api/vehicles/{CAB}")
     truck = detail["vehicle"]
@@ -44,6 +44,7 @@ async def test_truck_history_and_alarm_have_every_field_that_the_panel_reads(fle
         "trailer": "TL_042",
         "last_rec_utc": "2026-12-20T12:00:07Z",
         "online": True,
+        "waiting": False,
         "lat": 49.8412,
         "lon": 23.8124,
         "kmh": 78,
@@ -115,6 +116,51 @@ async def test_truck_history_and_alarm_have_every_field_that_the_panel_reads(fle
     }
 
 
+async def test_truck_that_has_measured_nothing_is_waiting(fleet):
+    await fleet.send(start("1-1"))
+    detail = await fleet.get(f"/api/vehicles/{CAB}")
+    assert (detail["history"], detail["hitch_history"], detail["alerts"]) == ([], [], [])
+    truck = detail["vehicle"]
+    assert truck.pop("last_seen_utc") and 0 <= truck.pop("age_sec") < 60
+    assert truck == {
+        "dev_id": CAB,
+        "fleet_name": "Львів-Транс",
+        "label": "DAF XF",
+        "driver_phone": "",
+        "fw": "3.0.0",
+        "tractor": CAB,
+        "trailer": "",
+        "last_rec_utc": "",
+        "online": True,
+        "waiting": True,
+        "lat": None,
+        "lon": None,
+        "kmh": None,
+        "vbus": None,
+        "low_vbus": False,
+        "severity": 0,
+        "moving_with_red": False,
+        "status_code": "ok",
+        "priority": 3,
+        "max_temp_c": None,
+        "max_delta_c": 0.0,
+        "hottest_wheel": "",
+        "reason": "NORMAL",
+        "reason_uk": "Норма",
+        "muted": False,
+        "wheels": [],
+        "total_records": 1,
+        "enabled": True,
+        "simulated": False,
+    }
+
+    async with fleet.sessions() as session:
+        (await session.get(Cab, CAB)).seen_at = ago(31.5)
+        await session.commit()
+    truck = await fleet.truck()
+    assert (truck["waiting"], truck["online"], truck["status_code"]) == (False, False, "offline")
+
+
 async def test_cab_that_never_reported_is_only_in_the_registry(fleet):
     assert (await fleet.get("/api/fleet"))["vehicles"] == []
     assert (await fleet.client.get(f"/api/vehicles/{CAB}")).status_code == 404
@@ -144,6 +190,7 @@ async def test_trucks_in_trouble_come_first_and_are_counted(fleet):
     trucks = {
         "SILENT": [record("1-2", hot_temp=90.0)],
         "COOL": [record("1-2", hot_temp=44.0)],
+        "NEW": [start("1-1")],
         "WARM": [record("1-2", hot_temp=60.0)],
         "YELLOW": [alarm("1-2", sev=2, reason="TEMP_DELTA_HIGH", hot_temp=75.0)],
         "RED": [alarm("1-2")],
@@ -169,14 +216,15 @@ async def test_trucks_in_trouble_come_first_and_are_counted(fleet):
         ("YELLOW", "yellow"),
         ("WARM", "ok"),
         ("COOL", "ok"),
+        ("NEW", "ok"),
         ("SILENT", "offline"),
     ]
-    assert shown["counts"] == dict(red=2, yellow=1, ok=2, offline=1, total=6)
+    assert shown["counts"] == dict(red=2, yellow=1, ok=3, offline=1, total=7)
     # YELLOW is answered. The alarm of the deleted truck still waits for its answer.
     assert (shown["unreviewed_alerts"], shown["labeled_alerts"]) == (4, 1)
     assert len((await fleet.get("/api/alerts?unreviewed=1"))["alerts"]) == 4
-    # CAB, CAB_OFF and five more: neither the deleted cab nor the switched off one.
-    assert shown["registered_devices"] == 7
+    # CAB, CAB_OFF and six more: neither the deleted cab nor the switched off one.
+    assert shown["registered_devices"] == 8
 
 
 async def test_changed_trailer_is_neither_unreviewed_nor_labeled(fleet):
@@ -284,6 +332,29 @@ async def test_broken_sensor_is_named_and_has_no_temperature(fleet):
     [item] = await fleet.alerts()
     assert (item["wheel"], item["reason"]) == ("P3-R", "SENSOR_WEAK_SIGNAL")
     assert (item["wheel_c"], item["pair_c"]) == (None, 44.5)
+
+
+async def test_note_about_a_reported_sensor_stays_in_the_server(fleet):
+    """It keeps in mind which broken sensors are in the journal, also while their module is silent."""
+    broken = record("1-2")
+    broken["wheels"][3].update(c=0.0, sev=2, open=True)
+    for n, heard in ((2, 4), (3, 4), (4, 2)):
+        await fleet.send(broken | {"id": f"1-{n}", "wheels": broken["wheels"][:heard]})
+        fields = [wheel.keys() for wheel in (await fleet.truck())["wheels"]]
+        assert fields == [{"w", "c", "vib", "sev", "open", "silent"}] * heard
+
+
+async def test_silent_knock_sensor_is_marked_and_is_no_alarm(fleet):
+    item = record("1-2")
+    item["wheels"][3]["silent"] = True
+    await fleet.send(item)
+    detail = await fleet.get(f"/api/vehicles/{CAB}")
+    [point] = detail["history"]
+    for wheels in (detail["vehicle"]["wheels"], point["wheels"]):
+        assert [(wheel["w"], wheel["silent"]) for wheel in wheels][2:] == [("P3-L", False), ("P3-R", True)]
+    truck = detail["vehicle"]
+    assert (truck["status_code"], truck["hottest_wheel"], truck["reason"]) == ("ok", "P3-L", "NORMAL")
+    assert await fleet.alerts() == []
 
 
 async def test_alarm_shows_the_temperatures_of_its_own_axle(fleet):

@@ -3,7 +3,7 @@
 import { h, icon, sameThing } from "./dom.js";
 import { rig, wheelState } from "./rig.js";
 import {
-  atTime, breakdowns, calmNote, cap, day, deg, describe, describeAlarm, FINDINGS, headline, kind, kindWords, kmh, phoneText, place, plural,
+  atTime, breakdowns, calmNote, cap, day, deg, describe, describeAlarm, FINDINGS, fine, headline, kind, kindWords, kmh, measured, phoneText, place, plural,
   matches, order, ride, silence, speed, stale, stands, subline, temp, tie, trailerName, truckName, unanswered, unansweredPast, VIBRATION, wheelAt, when, worst,
 } from "./words.js";
 
@@ -41,7 +41,7 @@ const located = (v) => v.lat !== null && v.lon !== null;
 function whereLink(v, big) {
   if (!located(v)) return h("span.soft", { "data-key": "where" }, "Місце невідоме");
   return h(big ? "a.btn.big" : "a.btn", { href: `#map=${v.dev_id}`, "data-key": "where" }, icon("pin"),
-    !v.online ? "Де була востаннє" : stale(v) ? `Де була ${atTime(new Date(v.last_seen_utc))}` : "Де вона зараз");
+    !v.online || !measured(v) ? "Де була востаннє" : stale(v) ? `Де була ${atTime(new Date(v.last_seen_utc))}` : "Де вона зараз");
 }
 
 /** In the pilot mode the unit stays silent, so the driver may not know about the alarm on this card. */
@@ -123,7 +123,7 @@ export function trucksPage(s) {
     all.length > MANY_TRUCKS && h("div.search", { "data-own": "search", "data-key": "search" },
       h("label.sr", { for: "search" }, "Знайти машину або причіп"),
       h("input", { id: "search", type: "search", value: s.search, placeholder: "Знайти машину або причіп", autocomplete: "off", "data-input": "search" })),
-    rows(!alarms ? "Машини на зв’язку" : by("lost").length || by("ok").some((v) => !v.enabled || silence(v) || stale(v) || v.low_vbus || v.muted) ? "Решта без тривог" : "З рештою все добре", ok, !alarms),
+    rows(!alarms ? "Машини на зв’язку" : by("lost").length || !by("ok").every(fine) ? "Решта без тривог" : "З рештою все добре", ok, !alarms),
     rows("Немає зв’язку", lost, false),
     wanted && !ok.length && !lost.length && h("p.empty", null, [...stop, ...check].some(fits) ? "Ця машина вище, серед тривог." : `Нічого не знайдено за словом «${wanted}».`),
   ];
@@ -144,6 +144,8 @@ function facts(v, code) {
   const wheel = wheelAt(v, code);
   const state = wheelState(v, code);
   const pair = temp(wheelAt(v, at.pair));
+  // A sensor that is not heard measures nothing, only the word of an alarm stays: the same as on the driver's screen
+  const deaf = wheel && wheel.silent && !(wheel.vib && wheel.sev >= 2);
   const item = (name, value, tone) => h("div", null, h("dt", null, name), h(tone ? `dd.${tone}` : "dd", null, value));
   const own = temp(wheel);
   return [
@@ -151,9 +153,10 @@ function facts(v, code) {
     h("dl.facts", { class: `facts ${state}` },
       item("Температура", own === null ? "невідома" : deg(own), own === null ? "" : state === "stop" || state === "check" ? "m.hot" : "m"),
       item(`${cap(at.otherSide)} навпроти`, pair === null ? "невідомо" : deg(pair), pair === null ? "" : "m"),
-      item("Вібрація", (wheel && state !== "silent" && VIBRATION[wheel.vib]) || "невідома", "")),
+      item("Вібрація", (wheel && state !== "silent" && !deaf && VIBRATION[wheel.vib]) || "невідома", "")),
     wheel && wheel.open && h("p.note", null, "Датчик температури не працює. Перевірити кабель."),
-    stale(v) && h("p.note", null, `Новіших даних немає: ці надійшли ${when(v.last_seen_utc)}.`),
+    wheel && wheel.silent && h("p.note", null, "Датчик вібрації не чути. Перевірити кабель."),
+    stale(v) && measured(v) && h("p.note", null, `Новіших даних немає: ці надійшли ${when(v.last_seen_utc)}.`),
     state === "old" && h("p.note", null, "Датчик давно не відповідав, температура може бути стара."),
   ];
 }
@@ -178,15 +181,15 @@ export function truckPage(s) {
   const what = kind(v);
   const alarmed = what === "stop" || what === "check";
   const detail = s.detail && s.detail.vehicle.dev_id === id ? s.detail : null;
-  const code = s.wheel || s.first.code;
+  const code = v.waiting ? null : s.wheel || s.first.code; // Before the first data there is no wheel to look at
   const groups = detail ? breakdowns(detail.alerts) : [];
-  const hidden = v.wheels.length ? null : h("p.empty", null, "Датчики коліс ще нічого не надіслали.");
-  const wheels = rig(v, { size: "big", pick: true, selected: code });
+  const hidden = v.wheels.length ? null : h("p.empty", null, "Даних від датчиків коліс зараз немає.");
+  const wheels = rig(v, { size: "big", pick: !v.waiting, selected: code });
   return [
     back,
     h("header.about", { class: `about ${what}`, "data-key": "about" },
       h("h1", { tabindex: "-1" }, truckName(v)),
-      h("p.soft", null, ride(v)),
+      ride(v) && h("p.soft", null, ride(v)),
       h("p.what", null, say([order(v), describe(v)])),
       v.muted && h("p.note", null, "Тривоги вимкнено (пробний режим). Екран у кабіні мовчить, тож водій може не знати про тривогу. Стежте за температурами самі."),
       v.low_vbus && h("p.note", null, "Екран у кабіні слабо заряджається. Перевірити кабель і зарядку."),
@@ -288,7 +291,7 @@ export function mapPage(s) {
         ? [
           h("div.panelHead", null, h("h2", null, h("a", { href: truckLink(v) }, truckName(v))),
             h("a.close", { href: "#map", "aria-label": "Показати всі машини", title: "Показати всі машини" }, icon("close"))),
-          h("p.soft", null, ride(v)),
+          ride(v) && h("p.soft", null, ride(v)),
           h("div", { class: kind(v) }, h("p", null, say([order(v), describe(v)]))),
           h("div.acts", null, call(s, v, { main: kind(v) === "stop", short: true }), h("a.btn", { href: truckLink(v), "data-key": "open" }, "Усі колеса")),
           located(v) && h("a.quiet", { href: `https://maps.google.com/?q=${v.lat},${v.lon}`, target: "_blank", rel: "noopener noreferrer" }, "Відкрити в Google Картах"),
@@ -297,7 +300,7 @@ export function mapPage(s) {
           h("h2", null, "Де машини"),
           nobody && h("p.note", null, all.length ? "Жодна машина ще не передала, де вона." : "Машини з’являться на карті, щойно вийдуть на зв’язок."),
           h("ul.places", null, inOrder(all.filter(located)).map((x) => h("li", { "data-key": x.dev_id },
-            h("a", { href: `#map=${x.dev_id}` }, h("b", null, truckName(x)), h("span", { class: kind(x) }, !x.enabled ? "Екран вимкнено" : kind(x) === "ok" && !silence(x) ? cap(speed(x)) : cap(kindWords(x))))))),
+            h("a", { href: `#map=${x.dev_id}` }, h("b", null, truckName(x)), h("span", { class: kind(x) }, cap((kind(x) === "ok" && x.enabled && !silence(x) && speed(x)) || kindWords(x))))))),
         ],
       !nobody && nowhere.length > 0 && h("p.note", null, `Місце невідоме: ${nowhere.join(", ")}.`)),
   ];

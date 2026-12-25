@@ -8,7 +8,7 @@ back every later alarm. Any other impossible value is dropped, `raw` keeps what 
 import json
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -21,6 +21,8 @@ RECORD_WHEEL_RE = re.compile(r"^(?:[TP][1-4]-[LR]|[TP]0|OK|)$")
 # Individual wheel sample must be an actual wheel position (never "OK" or "P0")
 SAMPLE_WHEEL_RE = re.compile(r"^[TP][1-4]-[LR]$")
 REASON_RE = re.compile(r"^[A-Z0-9_]{1,40}$")
+# A cab counts its records from 1 after every start. service.py adds a mark when its memory was erased
+FIRST_ID_RE = re.compile(r"-1(?:_[0-9a-f]{8})?\Z")
 
 # A batch has 6 levels. Something nested by the thousand would only use up the stack
 MAX_JSON_DEPTH = 32
@@ -49,6 +51,7 @@ class WheelSample:
     vib_level: int  # 0=norm, 1=elevated, 2=high
     sev: int  # -1=no_data, 0=green, 1=stale/shadow, 2=yellow, 3=red
     sensor_open: bool = False
+    silent: bool = False  # The knock sensor is not heard, so `vib` says nothing
 
 
 @dataclass(frozen=True)
@@ -65,6 +68,7 @@ class IngestRecord:
     trailer: str
     unbound: bool
     alarm_id: int
+    alarm_sev: int | None  # Of the alarm named here: 2=yellow, 3=red. None: no alarm, or an older firmware
     wheel: str
     reason: str
     wheels: tuple[WheelSample, ...]
@@ -163,25 +167,33 @@ def _text(val: Any, pattern: re.Pattern[str], fallback: str) -> str:
     return text if pattern.match(text) else fallback
 
 
+def is_first(rec_id: str, rec_type: str) -> bool:
+    """Whether the cab made this record right after power on, before it could hear any module.
+
+    This firmware never sends "boot": it starts with a "state" that has the number 1.
+    """
+    return rec_type == "boot" or (rec_type == "state" and FIRST_ID_RE.search(rec_id) is not None)
+
+
 def _normalize_raw_wheels(
-    raw_parsed: list[tuple[str, float | None, int, int, bool]],
+    raw_parsed: list[tuple[str, float | None, int, int, bool, bool]],
     rec_type: str,
     reason: str,
     alarm_id: int,
 ) -> list[WheelSample]:
     """Normalizes both canonical Spec 9.3 sev (0..3) and CabState v3.0.0 WheelVisualState (0..6)."""
-    has_visual_enum = any(sev >= 4 for _, _, _, sev, _ in raw_parsed)
+    has_visual_enum = any(sev >= 4 for _, _, _, sev, *_ in raw_parsed)
     if not has_visual_enum:
         # Detect healthy v3.0.0 boards sending WHL_OK=3 across calm state records
-        max_raw_t = max((t for _, t, _, _, _ in raw_parsed if t is not None), default=0.0)
+        max_raw_t = max((t for _, t, *_ in raw_parsed if t is not None), default=0.0)
         if (
             rec_type in ("state", "boot", "trailer_changed")
             and reason == "NORMAL"
             and alarm_id == 0
             and max_raw_t < 70.0
-            and any(sev == 3 for _, _, _, sev, _ in raw_parsed)
+            and any(sev == 3 for _, _, _, sev, *_ in raw_parsed)
             # An open sensor with 3 is a real red alarm
-            and not any(is_open and sev == 3 for _, _, _, sev, is_open in raw_parsed)
+            and not any(is_open and sev == 3 for _, _, _, sev, is_open, _ in raw_parsed)
         ):
             has_visual_enum = True
 
@@ -189,7 +201,7 @@ def _normalize_raw_wheels(
     if has_visual_enum:
         # Map CabState.h WheelVisualState:
         # 0=NO_SENSOR, 1=NO_DATA, 2=STALE, 3=OK, 4=WARN, 5=DANGER, 6=SENSOR_OPEN
-        for code, temp_c, vib_i, vis, _ in raw_parsed:
+        for code, temp_c, vib_i, vis, *_ in raw_parsed:
             if vis in (-1, 0, 1):  # -1: the board sent an unknown state
                 out.append(WheelSample(code=code, temp_c=None, vib_level=0, sev=-1))
             elif vis == 2:
@@ -202,10 +214,15 @@ def _normalize_raw_wheels(
                 out.append(WheelSample(code=code, temp_c=temp_c, vib_level=vib_i, sev=3))
             else:  # 6 = WHL_SENSOR_OPEN
                 out.append(WheelSample(code=code, temp_c=None, vib_level=vib_i, sev=2, sensor_open=True))
-        return out
+        return [replace(wheel, silent=raw[-1]) for wheel, raw in zip(out, raw_parsed, strict=True)]
 
     # Canonical Spec 9.3: 0=green, 1=shadow/stale, 2=yellow, 3=red. "open" marks a broken temperature sensor
     return [WheelSample(*wheel) for wheel in raw_parsed]
+
+
+def _severity_of(wheel: WheelSample) -> int:
+    """A broken sensor stays broken while its module is silent for some seconds."""
+    return 2 if wheel.sensor_open and wheel.sev == 1 else wheel.sev
 
 
 def _compute_wheel_metrics(
@@ -220,8 +237,7 @@ def _compute_wheel_metrics(
     axle_temps: dict[str, list[float]] = {}
 
     for w in wheels:
-        # A broken sensor stays broken while its module is silent for some seconds
-        highest_sev = max(highest_sev, 2 if w.sensor_open and w.sev == 1 else w.sev)
+        highest_sev = max(highest_sev, _severity_of(w))
         if w.temp_c is not None:
             if max_temp is None or w.temp_c > max_temp:
                 max_temp = w.temp_c
@@ -252,10 +268,10 @@ def _compute_wheel_metrics(
 
     if highest_sev >= 2:
         # The cab raises no alarm for a broken sensor, so its record names no wheel
-        worst = max(wheels, key=lambda w: w.sev, default=None)
+        worst = max(wheels, key=lambda w: (_severity_of(w), w.sev), default=None)
         if alarm_wheel and alarm_wheel != "OK":
             hottest = alarm_wheel
-        elif worst is not None and worst.sev >= 2:
+        elif worst is not None and _severity_of(worst) >= 2:
             hottest = worst.code
 
     return (
@@ -329,6 +345,7 @@ def validate_ingest_batch(payload: Any) -> IngestBatch:
         unbound = bool(item.get("unbound", False))
 
         alarm_id = int(_num(item.get("alarmId", 0), 0, 65535) or 0)
+        alarm_sev = item.get("alarmSev")
 
         wheel = _text(item.get("wheel"), RECORD_WHEEL_RE, "")
 
@@ -340,7 +357,7 @@ def validate_ingest_batch(payload: Any) -> IngestBatch:
         if not isinstance(raw_wheels, list):
             raw_wheels = []
 
-        raw_parsed: list[tuple[str, float | None, int, int, bool]] = []
+        raw_parsed: list[tuple[str, float | None, int, int, bool, bool]] = []
         for w_item in raw_wheels[:16]:
             w_code = _text(w_item.get("w"), SAMPLE_WHEEL_RE, "") if isinstance(w_item, dict) else ""
             if not w_code:
@@ -351,7 +368,9 @@ def validate_ingest_batch(payload: Any) -> IngestBatch:
             temp_c = None if temp_f is None or is_open else round(temp_f, 1)
             vib_f = _num(w_item.get("vib", w_item.get("v", 0)), 0, 3)
             sev_f = _num(w_item.get("sev", w_item.get("s", 0)), 0, 6)
-            raw_parsed.append((w_code, temp_c, int(vib_f or 0), -1 if sev_f is None else int(sev_f), is_open))
+            sev = -1 if sev_f is None else int(sev_f)
+            silent = w_item.get("silent") is True
+            raw_parsed.append((w_code, temp_c, int(vib_f or 0), sev, is_open, silent))
 
         wheels = _normalize_raw_wheels(raw_parsed, rec_type, reason, alarm_id)
         max_temp, max_delta, hottest, sev = _compute_wheel_metrics(wheels, rec_type, wheel, reason)
@@ -370,6 +389,7 @@ def validate_ingest_batch(payload: Any) -> IngestBatch:
                 trailer=trailer,
                 unbound=unbound,
                 alarm_id=alarm_id,
+                alarm_sev=int(alarm_sev) if alarm_sev in (2, 3) else None,
                 wheel=wheel,
                 reason=reason,
                 wheels=tuple(wheels),

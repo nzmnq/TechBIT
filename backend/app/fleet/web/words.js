@@ -94,7 +94,7 @@ export function kind(v) {
 /** The same in a few words, for the map. A truck that stands already is not told to stop. */
 export function kindWords(v) {
   const stop = stands(v) ? "не можна їхати далі" : "треба зупинити";
-  const ok = silence(v).toLowerCase() || "усе добре";
+  const ok = !v.enabled ? "екран вимкнено" : silence(v).toLowerCase() || unheard(v) || (fine(v) ? "усе добре" : "тривог немає");
   return { stop, check: "треба перевірити", ok, lost: "немає зв’язку" }[kind(v)];
 }
 
@@ -104,10 +104,17 @@ export const stands = (v) => known(v.kmh) && v.kmh < 3;
 /** A truck reports every minute. After three silent minutes its speed and place are history, and the page says so. */
 export const stale = (v) => v.age_sec >= 180;
 
+/** A cab can be in touch, and fall silent again, before it measures anything: when it is new or after a night without power. */
+export const measured = (v) => Boolean(v.last_rec_utc);
+
+/** When a truck without connection was heard for the last time. */
+const lastHeard = (v) => (measured(v) ? `останні дані ${when(v.last_seen_utc)}` : `була на зв’язку ${when(v.last_seen_utc)}, але даних не надіслала`);
+
 /** Nothing to look at: no alarm, alarms are on, fresh data, all sensors talk and the screen in the cab is charged. */
-const fine = (v) => kind(v) === "ok" && v.enabled && !stale(v) && !silence(v) && !v.low_vbus && !v.muted;
+export const fine = (v) => kind(v) === "ok" && v.enabled && !stale(v) && !silence(v) && !unheard(v) && !v.low_vbus && !v.muted;
 
 export function speed(v) {
+  if (!measured(v)) return "";
   if (stale(v)) return `дані ${atTime(new Date(v.last_seen_utc))}`;
   if (!known(v.kmh)) return "";
   return stands(v) ? "стоїть" : kmh(v.kmh);
@@ -118,8 +125,9 @@ export function trailerName(v) {
   return v.trailer === "?" ? "причіп без номера" : `причіп ${v.trailer}`;
 }
 
-/** "Їде 54 км/год, причіп TL_042". Data older than three minutes are told in the past tense: "О 02:45 їхала". */
+/** "Їде 54 км/год, причіп TL_042". Data older than three minutes are told in the past tense: "О 02:45 їхала". "" before the first data. */
 export function ride(v) {
+  if (!measured(v)) return "";
   const old = stale(v);
   const move = stands(v) ? (old ? "стояла" : "стоїть") : known(v.kmh) ? `${old ? "їхала" : "їде"} ${kmh(v.kmh)}` : "швидкість невідома";
   return `${cap(`${old && v.online ? `${atTime(new Date(v.last_seen_utc))} ` : ""}${move}`)}, ${trailerName(v)}`;
@@ -127,13 +135,20 @@ export function ride(v) {
 
 const heard = (w) => w.sev >= 0 || w.open;
 
-/** Which part of a truck that is online does not talk, or "" when all of it does. */
+/** Which part of a truck that is online does not talk, or "" when all of it does. Before the first data it is too early to call it silent. */
 export function silence(v) {
+  if (v.waiting) return "Чекаємо на перші дані";
   const tractor = v.wheels.some((w) => w.w[0] === "T" && heard(w));
   const trailer = v.wheels.some((w) => w.w[0] === "P" && heard(w));
   if (!tractor && !trailer) return "Датчики мовчать";
   if (!tractor) return "Датчики тягача мовчать";
   return !trailer && v.trailer ? "Датчики причепа мовчать" : "";
+}
+
+/** "датчик вібрації не чути", or "" when every one is heard. The temperature still comes, so it is a fault of the system and no alarm. */
+function unheard(v) {
+  const n = v.wheels.filter((w) => w.silent).length;
+  return n ? `${n === 1 ? "датчик" : "датчики"} вібрації не чути` : "";
 }
 
 /* ---- Wheels ---- */
@@ -145,11 +160,13 @@ export function place(code) {
   const side = letter === "L" ? "ліве" : "праве";
   return {
     side,
+    on: letter === "L" ? "лівому колесі" : "правому колесі",
     otherSide: letter === "L" ? "праве" : "ліве",
     pair: `${unit}${axle}-${letter === "L" ? "R" : "L"}`,
     wheel: `${side} колесо на ${axle}-\u2060й осі ${UNIT[unit]}`,
     where: `${side} на ${axle}-\u2060й осі ${UNIT[unit]}`,
     axle: `${NTH[axle]} вісь ${UNIT[unit]}`,
+    ofAxle: `${axle}-\u2060ї осі ${UNIT[unit]}`,
   };
 }
 
@@ -164,7 +181,14 @@ function cause(text) {
   return text.charAt(0).toLowerCase() + text.slice(1);
 }
 
-function tell(reason, at, { t, pair, max, urgent, fallback }) {
+/**
+ * `moment` ("зараз") comes with a sentence about a truck. The journal has none: there the numbers belong to the alarm.
+ * The cab keeps an alarm also when the wheel is calm again, red until the driver answers and yellow about vibration until
+ * the end of the trip, and the page cannot see that. So on a truck the alarm and the temperature are told apart.
+ */
+function tell(reason, at, { t, pair, max, urgent, fallback, silent, moment }) {
+  const red = urgent && moment;
+  const signal = moment ? `${urgent ? "" : "був "}сигнал про ` : "";
   const name = at ? cap(at.wheel) : "";
   const hot = known(t) ? { hot: deg(t) } : null;
   const across = at && known(pair) ? `${at.otherSide} навпроти\u00a0${deg(pair)}` : "";
@@ -172,36 +196,41 @@ function tell(reason, at, { t, pair, max, urgent, fallback }) {
   const check = urgent ? "" : " Перевірити на стоянці.";
 
   if (reason === "ALL_WHEELS_HOT") {
-    return ["Усі колеса гарячі", known(max) ? ", найгарячіше " : "", known(max) ? { hot: deg(max) } : "", ". Дати гальмам охолонути."];
+    return [
+      red ? "Тривога через перегрів усіх коліс" : "Усі колеса гарячі",
+      known(max) && [`, ${red ? `${moment} ` : ""}найгарячіше `, { hot: deg(max) }],
+      ". Дати гальмам охолонути.",
+    ];
   }
   if (!at) return [`${cap(cause(fallback))}.`, check];
 
   switch (reason) {
     case "TEMP_CRITICAL_BRAKE":
       return [
-        hot ? `${name} нагрілося до ` : `${name} перегріте`,
+        red ? [`${name}: тривога через перегрів`, hot && `, ${moment} `] : hot ? `${name} нагрілося до ` : `${name} перегріте`,
         hot,
         ".",
         across && ` ${cap(across)}.`,
         " Можливо, заклинило гальмо.",
       ];
     case "TEMP_DELTA_HIGH":
+      if (red) return [`${name}: тривога через різницю температур`, hot && `, ${moment} `, hot, ".", across && ` ${cap(across)}.`];
       if (hot && known(pair)) return [`${name} гарячіше за ${at.otherSide}: `, hot, ` проти ${deg(pair)}.`, check];
-      return [`${name} гарячіше за ${at.otherSide}.`, now, check];
+      return [hot ? [`${name} нагрілося до `, hot, "."] : `${name} гарячіше за ${at.otherSide}.`, check];
     case "AXLE_TEMP_HIGH":
       return [
-        `Уся ${at.axle} гарячіша за іншу`,
-        hot && [`: ${at.side} колесо `, hot, known(pair) && `, ${at.otherSide}\u00a0${deg(pair)}`],
+        red ? `Тривога через перегрів усієї ${at.ofAxle}` : `Уся ${at.axle} гарячіша за іншу`,
+        hot && [`${red ? `, ${moment}` : ":"} ${at.side} колесо `, hot, known(pair) && `, ${at.otherSide}\u00a0${deg(pair)}`],
         ". Перевірити гальма.",
       ];
     case "ML_BEARING_IMPULSE":
-      return [`${name}: удари в підшипнику.`, now, check];
+      return [`${name}: ${signal}удари в підшипнику.`, now, check];
     case "BASELINE_ZSCORE_DRIFT":
-      return [`${name} вібрує сильніше, ніж зазвичай.`, now, check];
+      return [signal ? `${name}: ${signal}підвищену вібрацію.` : `${name} вібрує сильніше, ніж зазвичай.`, now, check];
     case "VIB_SPIKE":
-      return [`${name} сильно вібрує.`, now, check];
+      return [signal ? `${name}: ${signal}сильну вібрацію.` : `${name} сильно вібрує.`, now, check];
     case "SENSOR_WEAK_SIGNAL":
-      return [`${name}: датчик не працює. Перевірити кабель.`];
+      return [`${name}: ${silent ? "датчики температури й вібрації не працюють" : "датчик температури не працює"}. Перевірити кабель.`];
     default:
       return [`${name}: ${cause(fallback)}.`, now, check];
   }
@@ -220,35 +249,66 @@ const SILENT_MODULE = {
 
 const SCREEN_OFF = "Екран цієї машини вимкнено на сторінці «Для інженера»: ні даних, ні тривог від неї не буде.";
 
+/** Sentences about wheels with a broken temperature sensor. `also`: the wheel with the alarm has one too and is told already. */
+function brokenWhere(wheels, also) {
+  if (wheels.length > 2) return ` ${also ? "Ще на" : "На"} ${wheels.length} колесах не працюють датчики температури. Перевірити кабелі.`;
+  return wheels.map((w) => [" ", tell("SENSOR_WEAK_SIGNAL", place(w.w), { silent: w.silent })]);
+}
+
+/** A sentence about those of the wheels whose vibration sensor is not heard. */
+function unheardWhere(all) {
+  const wheels = all.filter((w) => w.silent && place(w.w));
+  if (!wheels.length) return "";
+  if (wheels.length > 2) return ` На ${wheels.length} колесах не чути датчиків вібрації. Перевірити кабелі.`;
+  const [sensor, cable] = wheels.length === 1 ? ["датчик", "кабель"] : ["датчики", "кабелі"];
+  return ` ${cap(wheels.map((w) => place(w.w).wheel).join(" і "))}: ${sensor} вібрації не чути. Перевірити ${cable}.`;
+}
+
 /** One or two sentences about the truck right now. */
 export function describe(v) {
   const what = kind(v);
   const hottest = v.hottest_wheel || "";
   const at = place(hottest);
   if (what === "ok" || what === "lost") {
-    if (!v.enabled) return [SCREEN_OFF, v.last_seen_utc ? ` Останні дані ${when(v.last_seen_utc)}.` : ""];
+    if (!v.enabled) return [SCREEN_OFF, v.last_seen_utc ? ` ${cap(lastHeard(v))}.` : ""];
     const quiet = silence(v);
-    if (what === "lost") return [`Немає зв’язку. Останні дані ${when(v.last_seen_utc)}.`];
-    if (quiet) return [`${quiet}. ${known(v.max_temp_c) ? `Найгарячіше з решти коліс ${deg(v.max_temp_c)}.` : "Температури коліс зараз не видно."}`];
-    return [fine(v) ? "Усе добре." : "Тривог немає.", known(v.max_temp_c) && at ? ` Найгарячіше колесо ${deg(v.max_temp_c)}: ${at.where}.` : ""];
+    if (what === "lost") return [`Немає зв’язку. ${cap(lastHeard(v))}.`];
+    if (quiet) return [`${quiet}. ${known(v.max_temp_c) ? `Найгарячіше з решти коліс ${deg(v.max_temp_c)}.` : "Температури коліс зараз не видно."}`, unheardWhere(v.wheels)];
+    return [fine(v) ? "Усе добре." : "Тривог немає.", unheardWhere(v.wheels), known(v.max_temp_c) && at ? ` Найгарячіше колесо ${deg(v.max_temp_c)}: ${at.where}.` : ""];
   }
   const gone = !v.enabled ? ` ${SCREEN_OFF}` : v.online ? "" : ` Зв’язку вже немає, останні дані ${when(v.last_seen_utc)}.`;
-  if (SILENT_MODULE[hottest]) return [SILENT_MODULE[hottest], gone];
-
+  const drove = v.status_code === "moving_red" ? DROVE_ON : "";
   const wheel = wheelAt(v, hottest);
-  const more = v.wheels.filter((w) => w.sev >= 2 && w.w !== hottest && place(w.w) && !(v.reason === "AXLE_TEMP_HIGH" && at && w.w === at.pair));
+  const named = v.reason === "SENSOR_WEAK_SIGNAL"; // tell() is about the broken sensors then
+  // The sentence about a hot axle or about all wheels has no single wheel whose sensors it could name
+  const own = ["AXLE_TEMP_HIGH", "ALL_WHEELS_HOT"].includes(v.reason) ? null : wheel;
+  const rest = v.wheels.filter((w) => w !== own && place(w.w));
+  const broken = rest.filter((w) => w.open);
+  // A broken temperature sensor makes a wheel yellow by itself. Only red or vibration on such a wheel is an alarm.
+  const alarmed = rest.filter((w) => w !== wheel && w.sev >= 2 && (!w.open || w.sev > 2 || w.vib));
+  // The heat of a whole axle or unit is told already. A wheel of it that also has an alarm about vibration is not.
+  const told = { AXLE_TEMP_HIGH: at && at.pair, ALL_WHEELS_HOT: hottest[0] }[v.reason];
+  const more = alarmed.filter((w) => !told || w.vib || !w.w.startsWith(told));
   const others = more.length > 2 ? `Є тривоги ще на ${more.length} колесах.` : `Перевірити ще ${more.map((w) => place(w.w).wheel).join(" і ")}.`;
+  // For a minute the silent unit is the main news. A wheel in alarm on the other unit must not vanish behind it.
+  if (SILENT_MODULE[hottest]) return [SILENT_MODULE[hottest], more.length ? ` ${others}` : "", drove, gone];
   return [
     ...tell(v.reason, at, {
       t: temp(wheel),
       pair: at ? temp(wheelAt(v, at.pair)) : null,
-      max: v.max_temp_c,
+      max: wheel ? v.max_temp_c : null, // Without the hot unit the number belongs to the other one
       urgent: what === "stop",
       fallback: v.reason_uk,
+      silent: wheel && wheel.silent,
+      moment: stale(v) ? "за останніми даними" : "зараз",
     }),
-    wheel && wheel.open && v.reason !== "SENSOR_WEAK_SIGNAL" ? " Датчик температури на ньому не працює." : "",
-    more.length && v.reason !== "ALL_WHEELS_HOT" ? ` ${others}` : "",
-    v.status_code === "moving_red" ? DROVE_ON : "",
+    own && own.open && !named ? ` ${own.silent ? `Датчики температури й вібрації на ${at.on} не працюють` : `Датчик температури на ${at.on} не працює`}. Перевірити кабель.` : "",
+    own && own.silent && !own.open && !named ? ` Датчик вібрації на ${at.on} не чути. Перевірити кабель.` : "",
+    more.length ? ` ${others}` : "",
+    brokenWhere(broken, own && own.open),
+    what === "check" ? unheardWhere(rest.filter((w) => !w.open)) : "", // Beside a red alarm it would only distract
+    v.online && v.enabled && silence(v) ? ` ${silence(v)}.` : "",
+    drove,
     gone,
   ];
 }
@@ -256,11 +316,12 @@ export function describe(v) {
 /** The one thing worth saying about a calm truck in the list. */
 export function calmNote(v) {
   if (!v.enabled) return ["Екран вимкнено, тривог не буде"];
-  if (kind(v) === "lost") return [`Останні дані ${when(v.last_seen_utc)}`];
+  if (kind(v) === "lost") return [cap(lastHeard(v))];
   const quiet = silence(v);
   if (quiet) return [quiet];
   if (v.muted) return known(v.max_temp_c) ? ["Тривоги вимкнено, найгарячіше колесо ", { num: deg(v.max_temp_c) }] : ["Тривоги вимкнено"];
   if (v.low_vbus) return ["Екран у кабіні слабо заряджається"];
+  if (unheard(v)) return [cap(unheard(v))];
   return known(v.max_temp_c) ? ["Найгарячіше колесо ", { num: deg(v.max_temp_c) }] : ["Температури ще немає"];
 }
 
@@ -270,7 +331,7 @@ export function describeAlarm(a, group = [a]) {
   const text = tell(a.reason, place(a.wheel), {
     t: a.wheel_c,
     pair: a.pair_c,
-    max: a.max_temp_c,
+    max: known(a.wheel_c) ? a.max_temp_c : null,
     urgent: true,
     fallback: a.reason_uk,
   });
@@ -294,7 +355,8 @@ export function breakdowns(alerts) {
   // By time and not by arrival: a cab sends old alarms after the new ones when it gets its connection back
   for (const a of [...alerts].sort((x, y) => new Date(y.ts_utc) - new Date(x.ts_utc) || y.id - x.id)) {
     if (a.type === "trailer_changed" || a.severity < 2) continue;
-    const key = [a.dev_id, a.unbound, a.trailer, a.wheel, a.reason === "SENSOR_WEAK_SIGNAL", a.mechanic_label].join();
+    const trailer = a.wheel.startsWith("P") && a.trailer; // A loose wire of the tractor stays the same one behind another trailer
+    const key = [a.dev_id, a.unbound, trailer, a.wheel, a.reason === "SENSOR_WEAK_SIGNAL", a.mechanic_label].join();
     const group = last.get(key);
     if (group && new Date(group[group.length - 1].ts_utc) - new Date(a.ts_utc) < 12 * 3600000) {
       group.push(a);
@@ -313,6 +375,7 @@ export const worst = (group) => group.reduce((best, a) => (a.severity > best.sev
 
 const FEW = ["", "Одну", "Дві", "Три", "Чотири"];
 const FEW_TO = ["", "Одній", "Двом", "Трьом", "Чотирьом"];
+const waits = (v) => kind(v) === "ok" && v.enabled && v.waiting;
 
 export function headline(vehicles) {
   const by = (name) => vehicles.filter((v) => kind(v) === name);
@@ -327,6 +390,7 @@ export function headline(vehicles) {
   }
   if (check) return `${machines(check)} треба перевірити`;
   if (by("lost").length === vehicles.length) return "Немає зв’язку з машинами";
+  if (vehicles.every(waits)) return "Чекаємо на перші дані";
   return vehicles.every(fine) ? "Усе добре" : "Тривог немає";
 }
 
@@ -337,14 +401,24 @@ export function subline(vehicles) {
   if (off.length === 1) return `${truckName(off[0])}: екран вимкнено, тривог від цієї машини не буде.`;
   if (off.length) return `На ${off.length} ${plural(off.length, "машині", "машинах", "машинах")} вимкнено екрани, тривог від них не буде.`;
   const lost = vehicles.filter((v) => kind(v) === "lost").length;
-  const quiet = vehicles.filter((v) => kind(v) === "ok" && silence(v));
+  const quiet = vehicles.filter((v) => kind(v) === "ok" && !v.waiting && silence(v));
   if (quiet.length === 1) return `${truckName(quiet[0])}: ${silence(quiet[0]).toLowerCase()}.`;
   if (quiet.length) return `На ${quiet.length} ${plural(quiet.length, "машині", "машинах", "машинах")} мовчать датчики.`;
   if (lost === vehicles.length) return "";
-  const late = vehicles.filter((v) => kind(v) === "ok" && stale(v));
+  const late = vehicles.filter((v) => kind(v) === "ok" && !v.waiting && stale(v));
   if (late.length === 1) return `${truckName(late[0])}: останні дані ${when(late[0].last_seen_utc)}.`;
   if (late.length) return `Від ${late.length} ${plural(late.length, "машини", "машин", "машин")} кілька хвилин немає нових даних.`;
-  if (lost) return `${cap(lost === 1 ? "одна машина" : `${lost} ${plural(lost, "машина", "машини", "машин")}`)} без зв’язку, решта в порядку.`;
+  const deaf = vehicles.filter((v) => kind(v) === "ok" && unheard(v));
+  if (deaf.length === 1) return `${truckName(deaf[0])}: ${unheard(deaf[0])}.`;
+  if (deaf.length) return `На ${deaf.length} ${plural(deaf.length, "машині", "машинах", "машинах")} не чути датчиків вібрації.`;
+  const waiting = vehicles.filter(waits);
+  if (waiting.length === vehicles.length) return ""; // The headline says it
+  if (waiting.length === 1) return `${truckName(waiting[0])}: чекаємо на перші дані.`;
+  if (waiting.length) return `Чекаємо на перші дані від ${waiting.length} ${plural(waiting.length, "машини", "машин", "машин")}.`;
+  if (lost) {
+    const calm = vehicles.every((v) => kind(v) === "lost" || fine(v));
+    return `${cap(lost === 1 ? "одна машина" : `${lost} ${plural(lost, "машина", "машини", "машин")}`)} без зв’язку${calm ? ", решта в порядку" : ""}.`;
+  }
   return `${["", "Машина", "Обидві машини"][vehicles.length] || "Усі машини"} на зв’язку.`;
 }
 

@@ -9,7 +9,7 @@ from app import cli
 from app.fleet import service
 from app.fleet.models import Cab, CabAlert, CabHitch, CabRecord
 from app.fleet.service import FleetError
-from tests.fleet_tools import CAB, alarm, record
+from tests.fleet_tools import CAB, alarm, record, start
 
 SIM, KEY = "CAB_C30001", "a-key-of-the-simulator"
 RESET = "/api/simulator/reset"
@@ -80,6 +80,20 @@ async def test_new_trip_erases_only_the_old_one(simulator):
     await simulator.send(record("1-2", ts=now - timedelta(hours=2), kmh=11), dev_id=SIM)
     truck = await simulator.truck(SIM)
     assert (truck["severity"], truck["kmh"], truck["total_records"]) == (0, 11, 1)
+
+
+async def test_new_trip_waits_for_its_first_data(simulator):
+    await simulator.send(alarm("2-9"), dev_id=SIM)
+    assert (await reset(simulator)).status_code == 200
+    await simulator.send(start("2-1"), dev_id=SIM)
+    truck = await simulator.truck(SIM)
+    assert (truck["waiting"], truck["status_code"], truck["kmh"]) == (True, "ok", None)
+    assert (truck["tractor"], truck["trailer"], await rows(simulator, CabHitch, SIM)) == (SIM, "", 0)
+
+    await simulator.send(record("2-2", tractor="TR_01", trailer="TL_001"), dev_id=SIM)
+    truck = await simulator.truck(SIM)
+    assert (truck["waiting"], truck["tractor"], truck["trailer"]) == (False, "TR_01", "TL_001")
+    assert await rows(simulator, CabHitch, SIM) == 1
 
 
 async def test_record_without_a_time_gets_the_time_of_the_road(simulator):

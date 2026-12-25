@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from app.fleet.models import Cab, CabAlert, CabHitch, CabRecord, Firmware
+from app.fleet.packets import is_first
 from app.fleet.words import format_wheel_uk, translate_reason_uk
 
 OFFLINE_AFTER = timedelta(minutes=30)
@@ -24,9 +25,27 @@ def _is_online(cab: Cab) -> bool:
     return cab.seen_at is not None and datetime.now(UTC) - cab.seen_at <= OFFLINE_AFTER
 
 
-def shown_reason(reason: str, wheel: dict[str, Any]) -> str:
+def is_named(record: CabRecord, wheel: str) -> bool:
+    """Whether the alarm of a record is about this wheel. A broken sensor can be news beside another alarm."""
+    return record.wheel in ("", "OK", wheel)
+
+
+def shown_reason(reason: str, wheel: dict[str, Any], *, named: bool = True) -> str:
     """The cab only marks a broken temperature sensor in its records and gives no reason for it."""
-    return "SENSOR_WEAK_SIGNAL" if reason == "NORMAL" and wheel.get("open") else reason
+    return "SENSOR_WEAK_SIGNAL" if wheel.get("open") and (reason == "NORMAL" or not named) else reason
+
+
+def is_heard(wheels: list[dict[str, Any]], unit: str) -> bool:
+    """Whether the tractor ("T") or the trailer ("P") sends data: firmware 3.0 also lists empty wheels."""
+    return any(wheel["w"][0] == unit and (wheel["sev"] >= 0 or wheel.get("open")) for wheel in wheels)
+
+
+def knows_trailer(trailer: str, rec_type: str, wheels: list[dict[str, Any]]) -> bool:
+    """A cab makes up a name for a trailer that it has not heard yet, and that name looks like a real one.
+
+    An empty name is not made up: the cab has no trailer.
+    """
+    return not trailer or rec_type == "trailer_changed" or is_heard(wheels, "P")
 
 
 def vehicle(cab: Cab) -> dict[str, Any]:
@@ -55,6 +74,7 @@ def vehicle(cab: Cab) -> dict[str, Any]:
         "last_rec_utc": iso(cab.measured_at),
         "age_sec": max(0, age),
         "online": online,
+        "waiting": online and cab.measured_at is None,
         "lat": cab.lat,
         "lon": cab.lon,
         "kmh": cab.kmh,
@@ -70,7 +90,12 @@ def vehicle(cab: Cab) -> dict[str, Any]:
         "reason": reason,
         "reason_uk": translate_reason_uk(reason),
         "muted": cab.muted,
-        "wheels": cab.wheels,
+        # Without the notes of service.py about broken sensors
+        "wheels": [
+            {name: value for name, value in wheel.items() if name != "told"}
+            for wheel in cab.wheels
+            if "sev" in wheel
+        ],
         "total_records": cab.total_records,
         "enabled": cab.enabled,
         "simulated": cab.simulated,
@@ -103,7 +128,8 @@ def alert(item: CabAlert) -> dict[str, Any]:
     # An alarm of another truck nearby comes with the wheels of the truck that heard it.
     wheels = {} if record.unbound else {w["w"]: w for w in record.wheels}
     pair = item.wheel[:-1] + ("R" if item.wheel.endswith("L") else "L")
-    reason = shown_reason(record.reason, wheels.get(item.wheel, {}))
+    named = is_named(record, item.wheel)
+    reason = shown_reason(record.reason, wheels.get(item.wheel, {}), named=named)
     return {
         "id": item.id,
         "dev_id": item.dev_id,
@@ -112,12 +138,12 @@ def alert(item: CabAlert) -> dict[str, Any]:
         "received_utc": iso(record.received_at),
         "fleet_name": item.fleet_name,
         "tractor": item.tractor,
-        "trailer": record.trailer,
+        "trailer": item.trailer,
         "unbound": record.unbound,
         "simulated": item.cab.simulated,
         "muted": record.muted,
         "type": record.type,
-        "alarm_id": record.alarm_id,
+        "alarm_id": record.alarm_id if named else 0,
         "severity": item.severity,
         "wheel": item.wheel,
         "wheel_uk": format_wheel_uk(item.wheel),
@@ -256,7 +282,12 @@ async def get_vehicle(session: AsyncSession, dev_id: str, hours: int, limit: int
     if cab is None or cab.seen_at is None:
         return None
     since = datetime.now(UTC) - timedelta(hours=hours) if hours else None
-    history = await _history(session, dev_id, since, limit)
+    # The first record after power on has 0 km/h, but that does not mean that the truck stood.
+    history = [
+        record
+        for record in await _history(session, dev_id, since, limit)
+        if record.wheels or not is_first(record.rec_id, record.type)
+    ]
     hitches = await session.scalars(
         select(CabHitch).where(CabHitch.dev_id == dev_id).order_by(CabHitch.id.desc()).limit(20)
     )

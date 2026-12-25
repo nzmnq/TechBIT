@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -218,6 +219,38 @@ def test_muted_is_true_only_for_a_json_true():
     values = (True, False, "true", 1, None, [True])
     assert [parse(record(muted=value)).muted for value in values] == [True] + [False] * 5
     assert parse(record()).muted is False
+
+
+def test_severity_of_the_alarm_is_two_or_three():
+    values = (2, 3, 0, 1, 4, 255, -2, 2.5, "3", True, None, [3])
+    assert [parse(alarm("1-2", alarmSev=value)).alarm_sev for value in values] == [2, 3] + [None] * 10
+    assert parse(alarm("1-2")).alarm_sev is None
+
+
+def test_knock_sensor_is_silent_only_for_a_json_true():
+    values = (True, False, "true", 1, None, [True])
+    item = record(wheels=[{"w": "P3-L", "c": 44.5, "vib": 0, "sev": 0, "silent": value} for value in values])
+    assert [wheel.silent for wheel in parse(item).wheels] == [True] + [False] * 5
+    assert [wheel.silent for wheel in parse(record()).wheels] == [False] * 4
+
+
+@pytest.mark.parametrize("healthy", [0, 3], ids=["today", "firmware 3.0"])
+def test_silent_knock_sensor_changes_nothing_but_its_own_mark(healthy):
+    left = {"w": "P3-L", "c": 48.0, "vib": 1, "sev": healthy}
+    right = {"w": "P3-R", "c": 43.0, "vib": 0, "sev": healthy}
+    before = parse(record(wheels=[left, right]))
+    after = parse(record(wheels=[left, right | {"silent": True}]))
+    assert [wheel.silent for wheel in after.wheels] == [False, True]
+    assert replace(after, wheels=before.wheels, raw=before.raw) == before
+    assert [replace(wheel, silent=False) for wheel in after.wheels] == list(before.wheels)
+
+
+def test_broken_sensor_is_named_while_its_module_is_silent():
+    item = record()
+    item["wheels"][0].update(c=0.0, sev=1, open=True)
+    assert (parse(item).severity, parse(item).hottest_wheel) == (2, "T1-L")
+    item["wheels"][3]["sev"] = 2  # this module is heard
+    assert parse(item).hottest_wheel == "P3-R"
 
 
 def test_bad_wheel_sample_does_not_change_the_others():

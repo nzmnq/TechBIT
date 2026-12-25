@@ -67,6 +67,12 @@ def alarm(rec_id: str, **fields: Any) -> dict[str, Any]:
     return record(rec_id, **red | fields)
 
 
+def start(rec_id: str, **fields: Any) -> dict[str, Any]:
+    """The first record after power on: no clock, no place, no module heard yet, so both names are made up."""
+    empty = {"ts": "1970-01-01T00:00:00Z", "tractor": "TR_F00", "trailer": "TL_100", "wheel": "OK", "kmh": 0}
+    return record(rec_id, **empty | {"lat": 0.0, "lon": 0.0, "vbus": 5.05, "wheels": []} | fields)
+
+
 class Fleet:
     """`client` is logged in, `stranger` is not."""
 

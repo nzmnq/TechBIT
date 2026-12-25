@@ -86,6 +86,27 @@ async def test_unanswered_alarms_are_exported_only_on_request(fleet):
     assert len(rows[0]["wheels"]) == 4
 
 
+async def test_broken_sensor_does_not_get_the_reason_of_another_wheel(fleet):
+    """The firmware gives no reason for it, and the record is about the alarm of P3-L."""
+    both = alarm("1-3", ts="2026-12-20T12:01:00Z", rec_type="state")
+    both["wheels"][3].update(c=0.0, sev=2, open=True)
+    await fleet.send(alarm("1-2"), both)
+    rows = [json.loads(line) for line in (await download(fleet, "jsonl", labeled_only=0)).splitlines()]
+    fields = ("rec_id", "wheel_code", "firmware_severity", "firmware_reason", "alarm_id")
+    assert [tuple(row[name] for name in fields) for row in rows] == [
+        ("1-3", "P3-R", 2, "NORMAL", 0),
+        ("1-2", "P3-L", 3, "TEMP_CRITICAL_BRAKE", 12),
+    ]
+
+
+async def test_made_up_names_are_not_exported(fleet):
+    await fleet.send(record("1-2", ts="2026-12-20T11:00:00Z"))
+    guess = {"tractor": "TR_F00", "trailer": "TL_100", "wheels": []}
+    await fleet.send(record("2-3", rec_type="module_lost", wheel="P0", **guess))
+    [row] = csv.DictReader(io.StringIO((await download(fleet, "csv", labeled_only=0))[1:], newline=""))
+    assert (row["rec_id"], row["tractor"], row["trailer"]) == ("2-3", "TR_001", "TL_042")
+
+
 async def test_values_that_the_cab_did_not_know_are_empty_cells(fleet):
     await fleet.send(alarm("1-2", kmh=-1, lat=0, lon=0, vbus=None, wheels=[]))
     [row] = csv.DictReader(io.StringIO((await download(fleet, "csv", labeled_only=0))[1:], newline=""))

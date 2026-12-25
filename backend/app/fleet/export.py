@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from app.fleet.models import Cab, CabAlert, CabRecord
-from app.fleet.views import iso
+from app.fleet.views import is_named, iso
 
 MAX_ROWS = 50_000
 FORMULA_RE = re.compile(r"^[\s]*[=+\-@\t\r]")
@@ -35,13 +35,13 @@ async def get_rows(session: AsyncSession, *, labeled_only: bool) -> list[dict[st
             "ts_utc": iso(alert.record.measured_at),
             "fleet_name": alert.fleet_name,
             "tractor": alert.tractor,
-            "trailer": alert.record.trailer,
+            "trailer": alert.trailer,
             "unbound": alert.record.unbound,
             "alert_type": alert.record.type,
-            "alarm_id": alert.record.alarm_id,
+            "alarm_id": alert.record.alarm_id if is_named(alert.record, alert.wheel) else 0,
             "firmware_severity": alert.severity,
             "wheel_code": alert.wheel,
-            "firmware_reason": alert.record.reason,
+            "firmware_reason": alert.record.reason if is_named(alert.record, alert.wheel) else "NORMAL",
             "max_temp_c": alert.record.max_temp,
             "max_delta_c": alert.record.max_delta,
             "kmh": alert.record.kmh,

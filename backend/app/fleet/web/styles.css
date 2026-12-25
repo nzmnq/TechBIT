@@ -228,7 +228,7 @@ footer { width: calc(100% - 5rem); max-width: 72.5rem; margin: 0 auto; padding: 
 .wheel.old text, .wheel.silent text { fill: var(--soft); }
 .wheel.silent rect:not(.ring), .wheel.broken rect:not(.ring) { fill: none; stroke: var(--edge); stroke-width: 1.5; }
 .wheel.broken rect:not(.ring) { stroke: var(--warn); }
-.wheel.broken text { fill: var(--warn-text); }
+.broken text.word { fill: var(--warn-text); }
 .wheel text.word { font-family: "Roboto Flex", Arial, sans-serif; font-size: .9375rem; }
 .wheel[role] { cursor: pointer; outline: none; }
 .wheel[role] .ring { pointer-events: all; }

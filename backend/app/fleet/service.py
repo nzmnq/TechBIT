@@ -8,16 +8,30 @@ import secrets
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import ARRAY, BigInteger, case, cast, delete, exists, func, or_, select, true, tuple_, update
+from sqlalchemy import (
+    ARRAY,
+    BigInteger,
+    and_,
+    case,
+    cast,
+    delete,
+    exists,
+    func,
+    or_,
+    select,
+    true,
+    tuple_,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import contains_eager, joinedload
 
 from app.fleet import events
 from app.fleet.auth import sha256
 from app.fleet.models import Cab, CabAlert, CabHitch, CabRecord, Firmware
-from app.fleet.packets import DEV_ID_RE, IngestBatch, IngestRecord
-from app.fleet.views import shown_reason
+from app.fleet.packets import DEV_ID_RE, FIRST_ID_RE, UNKNOWN_TRAILER, IngestBatch, IngestRecord, is_first
+from app.fleet.views import OFFLINE_AFTER, is_heard, is_named, knows_trailer, shown_reason
 from app.fleet.words import LABELS
 
 ALERT_TYPES = frozenset({"alarm", "moving_with_red", "module_lost", "trailer_changed"})
@@ -25,10 +39,13 @@ MAX_FIRMWARE = 3 * 1024 * 1024  # a slot in partitions_cab_screen_8mb.csv, the c
 ESP32_IMAGE = 0xE9  # the first byte of every image that esptool makes
 VERSION_RE = re.compile(r"v?(\d{1,3})\.(\d{1,3})\.(\d{1,3})")
 SIMULATOR = "Симулятор"
-NOTHING_MEASURED = {
-    "seen_at": None, "measured_at": None, "tractor": "", "trailer": "", "lat": None, "lon": None,
-    "kmh": None, "vbus": None, "severity": 0, "moving_with_red": False, "max_temp": None, "max_delta": 0.0,
-    "hottest_wheel": "", "reason": "NORMAL", "muted": False, "wheels": [], "total_records": 0,
+NO_PICTURE = {
+    "measured_at": None, "kmh": None, "vbus": None, "severity": 0, "max_temp": None, "max_delta": 0.0,
+    "hottest_wheel": "", "reason": "NORMAL", "wheels": [],
+}  # fmt: skip
+NOTHING_MEASURED = NO_PICTURE | {
+    "seen_at": None, "tractor": "", "trailer": "", "lat": None, "lon": None, "moving_with_red": False,
+    "muted": False, "total_records": 0,
 }  # fmt: skip
 NUMBERED_RE = re.compile(r"^[0-9]{1,10}-[0-9]{1,10}$")
 # Two numbers of a record id, which PostgreSQL compares like (start, number)
@@ -93,7 +110,14 @@ async def _take(session: AsyncSession, cab: Cab, record: IngestRecord, now: date
     has_place = cab.places_erased_at is None or record.measured_at > cab.places_erased_at
     lat, lon = (record.lat, record.lon) if has_place else (None, None)
     wheels = [
-        {"w": w.code, "c": w.temp_c, "vib": w.vib_level, "sev": w.sev, "open": w.sensor_open}
+        {
+            "w": w.code,
+            "c": w.temp_c,
+            "vib": w.vib_level,
+            "sev": w.sev,
+            "open": w.sensor_open,
+            "silent": w.silent,
+        }
         for w in record.wheels
     ]
     record_id = await session.scalar(
@@ -130,64 +154,95 @@ async def _take(session: AsyncSession, cab: Cab, record: IngestRecord, now: date
         if NUMBERED_RE.fullmatch(record.rec_id) and await session.scalar(same) != record.raw:
             # Not a repeat: the memory of the cab was erased and it counts from 1-1 again.
             mark = sha256(json.dumps(record.raw, sort_keys=True))[:8]
-            await _take(session, cab, replace(record, rec_id=f"{record.rec_id}_{mark}"), now, telegram)
+            marked = replace(record, rec_id=f"{record.rec_id}_{mark}")
+            await _take(session, cab, marked, now, telegram)
         return
 
     cab.total_records += 1
     severity_before = cab.severity
+    tractor, trailer = _names(cab, record, wheels)
     # The cab also sends old records from its queue: they must not replace the live state.
     # A record about another truck's trailer says nothing about this one.
     late = cab.measured_at is not None and record.measured_at < cab.measured_at
-    if cab.measured_at is not None and NUMBERED_RE.fullmatch(record.rec_id):
+    if NUMBERED_RE.fullmatch(record.rec_id):
         # A cab numbers its records in order, but its clock can be missing or wrong.
-        later = not record.undated and record.measured_at > cab.measured_at
+        later = cab.measured_at is None or (not record.undated and record.measured_at > cab.measured_at)
         late = await _has_newer(session, cab.dev_id, record, same_start=later)
-    if not record.unbound and not late:
-        await _note_hitch(session, cab, record)
-        _update_state(cab, record, wheels, (lat, lon))
+    live = not record.unbound and not late
+    if live and _says_nothing(cab, record):
+        await _forget(session, cab, now)
+    elif live:
+        # An unknown trailer that gets its name is still the same one.
+        another = cab.trailer not in (trailer, UNKNOWN_TRAILER)
+        trailer_left = another or not trailer or record.rec_type == "trailer_changed"
+        red_goes_on = await _red_goes_on(session, cab, record, trailer_left)
+        await _note_hitch(session, cab, record, wheels, tractor, trailer)
+        if trailer_left:  # the notes about its sensors leave with it
+            cab.wheels = [wheel for wheel in cab.wheels if wheel["w"][0] == "T"]
+        cab.tractor, cab.trailer = tractor, trailer
+        # The driver can choose a trailer before anything is measured.
+        if cab.measured_at or record.wheels or record.rec_type != "trailer_changed":
+            _update_state(cab, record, wheels, (lat, lon), red_goes_on)
+    elif not record.unbound and await _gives_first_name(session, cab, record, wheels):
+        await _note_hitch(session, cab, record, wheels, tractor, trailer)
+        cab.trailer = trailer
 
-    # The cab repeats "state" every minute, so only a change for the worse is news.
+    # The cab repeats "state" every minute, so only a change for the worse is news, and a broken sensor once.
     worse = record.rec_type == "state" and record.severity >= 2 and record.severity > severity_before
     if worse and late and not record.unbound:
         worse = record.severity > await _severity_around(session, cab.dev_id, record_id, record)
-    if record.rec_type not in ALERT_TYPES and not worse:
+    broken = _untold_sensors(cab, record) if live else []
+    if record.rec_type not in ALERT_TYPES and not worse and not broken:
         return
-    severity = record.severity
-    if record.rec_type == "module_lost":
-        severity = max(severity, 2)
-    elif record.rec_type == "trailer_changed":
-        severity = 0
-    message = None
-    if (severity >= 2 or record.rec_type == "trailer_changed") and not cab.simulated:
-        message = "queued" if telegram else "dry_run"
+    if late and not knows_trailer(record.trailer, record.rec_type, wheels):
+        trailer = await _trailer_at(session, cab.dev_id, record.measured_at)
     own_wheel_unknown = record.wheel in ("", "OK") and not record.unbound
-    session.add(
-        CabAlert(
-            dev_id=cab.dev_id,
-            record_id=record_id,
-            fleet_name=cab.fleet_name,
-            tractor=record.tractor or cab.tractor,
-            severity=severity,
-            wheel=record.hottest_wheel if own_wheel_unknown else record.wheel,
-            message=message,
-        )
+    alert = CabAlert(
+        dev_id=cab.dev_id,
+        record=await session.get(CabRecord, record_id),
+        fleet_name=cab.fleet_name,
+        tractor=tractor,
+        trailer=trailer,
+        severity=_alert_severity(record),
+        wheel=record.hottest_wheel if own_wheel_unknown else record.wheel,
+        label="unreviewed",
     )
+    if record.rec_type == "state" and (not worse or (alert.severity == 2 and _has_broken_sensor(alert))):
+        news = await _unreported(session, alert, broken if live else [alert.wheel])
+        if live:  # a record makes one alarm, so the next broken sensor waits for the next record
+            cab.wheels = _with_notes(cab.wheels, set(broken) - set(news[1:]))
+        if not news:
+            return
+        alert.wheel, alert.severity = news[0], 2
+    if (alert.severity >= 2 or record.rec_type == "trailer_changed") and not cab.simulated:
+        alert.message = "queued" if telegram else "dry_run"
+    session.add(alert)
     await session.flush()  # keeps the order of the journal the same as in the batch
 
 
 async def _has_newer(session: AsyncSession, dev_id: str, record: IngestRecord, *, same_start: bool) -> bool:
     """By the number: ids of a cab are <start>-<number>.
 
-    A lower start with a later time is a cab whose memory was erased, so then only the same start counts.
+    A lower start with a later time is a cab whose memory was erased, so then only the same start counts, and
+    the last start that the server has heard of, for what was measured before it: such a record has waited in
+    the queue of the cab.
     """
+    recent = CabRecord.measured_at > record.measured_at - timedelta(days=1)
+    last_start = select(func.max(CabRecord.id)).where(
+        CabRecord.dev_id == dev_id, recent, CabRecord.rec_id.regexp_match(FIRST_ID_RE.pattern)
+    )
+    own_start = CabRecord.rec_id.startswith(record.rec_id.split("-")[0] + "-")
+    began_later = and_(
+        CabRecord.id == last_start.scalar_subquery(), CabRecord.measured_at >= record.measured_at
+    )
     return await session.scalar(
         select(
             exists().where(
                 CabRecord.dev_id == dev_id,
-                CabRecord.measured_at > record.measured_at - timedelta(days=1),
+                recent,
                 ~CabRecord.unbound,
                 NUMBER > [int(part) for part in record.rec_id.split("-")],
-                CabRecord.rec_id.startswith(record.rec_id.split("-")[0] + "-") if same_start else true(),
+                or_(own_start, began_later) if same_start else true(),
             )
         )
     )
@@ -213,57 +268,207 @@ async def _severity_around(session: AsyncSession, dev_id: str, record_id: int, r
     return max(await session.scalar(before) or 0, await session.scalar(after) or 0)
 
 
-async def _note_hitch(session: AsyncSession, cab: Cab, record: IngestRecord) -> None:
-    same = (record.tractor, record.trailer) == (cab.tractor, cab.trailer)
-    if not record.tractor or (same and record.rec_type != "trailer_changed"):
-        return
-    await session.execute(
-        update(CabHitch)
-        .where(CabHitch.dev_id == cab.dev_id, CabHitch.until.is_(None))
-        .values(until=record.measured_at)
+def _alert_severity(record: IngestRecord) -> int:
+    """How bad the news is. Another wheel of the record can be worse than the one that it names."""
+    if record.rec_type == "trailer_changed":
+        return 0
+    if record.rec_type == "module_lost":
+        return 2
+    if record.rec_type != "alarm":
+        return record.severity
+    # An alarm of another truck comes with our own wheels.
+    named = [] if record.unbound else [w.sev for w in record.wheels if w.code == record.wheel and w.sev >= 2]
+    return record.alarm_sev or max(named, default=record.severity)
+
+
+def _untold_sensors(cab: Cab, record: IngestRecord) -> list[str]:
+    """Broken sensors that are not in the journal yet. A wheel in alarm waits until its alarm is over."""
+    if record.rec_type != "state":
+        return []
+    told = _told(cab.wheels) | {record.wheel}
+    return [w.code for w in record.wheels if w.sensor_open and w.sev < 3 and w.code not in told]
+
+
+def _told(wheels: list[dict]) -> set[str]:
+    return {wheel["w"] for wheel in wheels if wheel.get("told")}
+
+
+def _with_notes(wheels: list[dict], told: set[str]) -> list[dict]:
+    """Notes in the live state whose broken sensor is in the journal: an answered alarm must not come back.
+
+    A note stays until the sensor works again, also while its module is silent. The panel does not see it.
+    """
+    silent = told - {wheel["w"] for wheel in wheels}
+    noted = [wheel | {"told": True} if wheel["w"] in told else wheel for wheel in wheels]
+    return noted + [{"w": code, "told": True} for code in sorted(silent)]
+
+
+def _says_nothing(cab: Cab, record: IngestRecord) -> bool:
+    """The cab has just started or has not heard a module yet: it makes up their names and knows no speed."""
+    if record.wheels:
+        return False
+    waiting = cab.measured_at is None and record.rec_type == "state" and not record.alarm_id
+    return waiting or is_first(record.rec_id, record.rec_type)
+
+
+async def _forget(session: AsyncSession, cab: Cab, now: datetime) -> None:
+    """The cab has started again, so nobody knows the speed, and after a long silence the temperatures either.
+
+    An alarm stays until a measurement says that it is over.
+    """
+    cab.kmh = None
+    # Not `seen_at`: an alarm of another truck renews it too.
+    measured = select(CabRecord.received_at).where(
+        CabRecord.dev_id == cab.dev_id, CabRecord.measured_at == cab.measured_at, ~CabRecord.unbound
     )
-    if record.trailer:
-        session.add(
-            CabHitch(
-                dev_id=cab.dev_id, tractor=record.tractor, trailer=record.trailer, since=record.measured_at
-            )
-        )
+    received_at = await session.scalar(measured.order_by(CabRecord.id.desc()).limit(1))
+    if cab.severity < 2 and received_at is not None and now - received_at > OFFLINE_AFTER:
+        told = _told(cab.wheels)
+        for name, value in NO_PICTURE.items():
+            setattr(cab, name, value)
+        cab.wheels = _with_notes([], told)
+
+
+def _names(cab: Cab, record: IngestRecord, wheels: list[dict]) -> tuple[str, str]:
+    """The tractor and the trailer that the server believes: a new name counts only with data of that unit."""
+    tractor = record.tractor if is_heard(wheels, "T") else ""
+    trailer = record.trailer
+    if not knows_trailer(trailer, record.rec_type, wheels):
+        trailer = cab.trailer or UNKNOWN_TRAILER
+    return tractor or cab.tractor, trailer
+
+
+async def _trailer_at(session: AsyncSession, dev_id: str, moment: datetime) -> str:
+    """From the journal: a record from the queue can be older than the trailer of today."""
+    hitched = select(CabHitch.trailer).where(
+        CabHitch.dev_id == dev_id,
+        CabHitch.since <= moment,
+        or_(CabHitch.until.is_(None), CabHitch.until > moment),
+    )
+    return await session.scalar(hitched.order_by(CabHitch.id.desc()).limit(1)) or UNKNOWN_TRAILER
+
+
+async def _gives_first_name(
+    session: AsyncSession, cab: Cab, record: IngestRecord, wheels: list[dict]
+) -> bool:
+    """On the first trip the trailer can fall silent before there is a signal: only the queue has its name."""
+    if cab.trailer != UNKNOWN_TRAILER or not is_heard(wheels, "P"):
+        return False
+    hitched = select(CabHitch.id).where(
+        CabHitch.dev_id == cab.dev_id, or_(CabHitch.until.is_(None), CabHitch.until > record.measured_at)
+    )
+    return await session.scalar(hitched.limit(1)) is None
+
+
+async def _note_hitch(
+    session: AsyncSession, cab: Cab, record: IngestRecord, wheels: list[dict], tractor: str, trailer: str
+) -> None:
+    now_hitched = update(CabHitch).where(CabHitch.dev_id == cab.dev_id, CabHitch.until.is_(None))
+    if record.rec_type != "trailer_changed" and trailer == cab.trailer and cab.tractor in ("", tractor):
+        if tractor != cab.tractor:  # it was silent until now, the trailer is the same
+            await session.execute(now_hitched.values(tractor=tractor))
+        return
+    await session.execute(now_hitched.values(until=record.measured_at))
+    # A trailer that has not been heard yet gets into the journal later, together with its name.
+    if trailer and (trailer != UNKNOWN_TRAILER or knows_trailer(trailer, record.rec_type, wheels)):
+        session.add(CabHitch(dev_id=cab.dev_id, tractor=tractor, trailer=trailer, since=record.measured_at))
         await session.flush()
 
 
-def _update_state(
-    cab: Cab, record: IngestRecord, wheels: list[dict], place: tuple[float | None, float | None]
-) -> None:
-    # This firmware starts with a "state" record without wheels, number 1, and never sends "boot".
-    # Such a record says nothing about the wheels, so the last known picture stays.
-    boot = record.rec_type == "boot" or (not record.wheels and record.rec_id.endswith("-1"))
-    # The module with the alarm is silent, but the cab still shows the alarm (alarmId stays).
-    heard = {wheel.code for wheel in record.wheels if wheel.sev not in (-1, 1)}
-    # An "alarm" names the wheel of its own module. A worse one of the other module may be silent.
-    other = record.rec_type == "alarm" and cab.severity > record.severity
-    other = other and not any(code[0] == cab.hottest_wheel[:1] for code in heard)
-    held = bool(record.alarm_id) and (other or record.wheel not in heard)
-    severity = max(record.severity, cab.severity, 2) if held else record.severity
+def _measured(record: IngestRecord) -> dict[str, int]:
+    """The wheels with fresh data. 1 is a wheel of a module that has been silent for some seconds."""
+    return {wheel.code: wheel.sev for wheel in record.wheels if wheel.sev not in (-1, 1)}
 
+
+async def _red_goes_on(session: AsyncSession, cab: Cab, record: IngestRecord, trailer_left: bool) -> bool:
+    """Whether the red alarm of the truck goes on beside the milder news of this record.
+
+    While its module is silent, the cab says whether it still shows the alarm. A cab that has started again
+    does not remember it: then the wheel has to be measured, or a person has to answer the alarm.
+    """
+    if cab.severity < 3 or _alert_severity(record) >= 3:
+        return False
+    measured, unit = _measured(record), cab.hottest_wheel[:1]
+    if any(code[0] == unit for code in measured):
+        return measured.get(cab.hottest_wheel) == 3
+    if unit == "P" and trailer_left:
+        return False
+    newest = (
+        select(CabAlert.label, CabRecord.rec_id, CabRecord.measured_at)
+        .join(CabAlert.record)
+        .where(
+            CabAlert.dev_id == cab.dev_id,
+            CabAlert.wheel == cab.hottest_wheel,
+            CabAlert.severity >= 3,
+            ~CabRecord.unbound,
+        )
+        .order_by(CabAlert.id.desc())
+        .limit(1)
+    )
+    alarm = (await session.execute(newest)).first()
+    if alarm is not None and alarm.rec_id.split("-")[0] != record.rec_id.split("-")[0]:
+        if alarm.label != "unreviewed":
+            return False
+        return not await _has_ended(session, cab, alarm.rec_id, alarm.measured_at)
+    # An "alarm" is about a wheel of its own. A lost module comes with the alarm that the driver sees (0 is
+    # none), and after his answer that one is yellow (2).
+    lost = record.rec_type == "module_lost" and record.alarm_id != 0 and record.alarm_sev != 2
+    return lost or record.rec_type == "alarm"
+
+
+async def _has_ended(session: AsyncSession, cab: Cab, rec_id: str, measured_at: datetime) -> bool:
+    """Whether the cab ended an alarm before it started again. The state that says so can come later."""
+    if not NUMBERED_RE.fullmatch(rec_id):
+        return False
+    return await session.scalar(
+        select(
+            exists().where(
+                CabRecord.dev_id == cab.dev_id,
+                CabRecord.measured_at > measured_at - timedelta(days=1),
+                CabRecord.rec_id.startswith(rec_id.split("-")[0] + "-"),
+                NUMBER > [int(part) for part in rec_id.split("-")],
+                CabRecord.type == "state",
+                ~CabRecord.unbound,
+                CabRecord.severity < 3,
+                or_(CabRecord.alarm_id == 0, CabRecord.wheel != cab.hottest_wheel),
+            )
+        )
+    )
+
+
+def _update_state(
+    cab: Cab,
+    record: IngestRecord,
+    wheels: list[dict],
+    place: tuple[float | None, float | None],
+    red_goes_on: bool,
+) -> None:
     cab.measured_at = record.measured_at
-    cab.tractor = record.tractor or cab.tractor
-    cab.trailer = record.trailer
     cab.kmh = record.kmh
     if place != (None, None):
         cab.lat, cab.lon = place
     if record.vbus is not None:
         cab.vbus = record.vbus
+    # A wheel that is missing must not keep its old temperature.
+    works = {wheel["w"] for wheel in wheels if wheel["sev"] not in (-1, 1) and not wheel["open"]}
+    cab.wheels = _with_notes(wheels, _told(cab.wheels) - works)
+    cab.max_temp, cab.max_delta = record.max_temp_c, record.max_delta_c
+    if record.rec_type != "boot":
+        cab.muted = record.muted
+    if red_goes_on:
+        return
+    # The module with the alarm is silent, but the cab still shows the alarm (alarmId stays).
+    held = bool(record.alarm_id) and record.wheel not in _measured(record)
+    severity = max(record.severity, record.alarm_sev or 0)
+    if held and not record.alarm_sev:  # an older firmware does not say how bad the alarm is now
+        severity = max(severity, cab.severity, 2)
+    cab.hottest_wheel = record.wheel if held else record.hottest_wheel
     if record.rec_type == "moving_with_red":
         cab.moving_with_red = True
     elif severity < 3:
         cab.moving_with_red = False
-    if not boot:
-        cab.severity, cab.reason, cab.muted = severity, record.reason, record.muted
-    # After any other record a wheel that is missing must not keep its old temperature.
-    if not boot or record.wheels:
-        cab.wheels, cab.max_temp, cab.max_delta = wheels, record.max_temp_c, record.max_delta_c
-        if not other:
-            cab.hottest_wheel = record.wheel if held else record.hottest_wheel
+    if record.rec_type != "boot":
+        cab.severity, cab.reason = severity, record.reason
 
 
 # Registry of cabs
@@ -444,10 +649,46 @@ async def erase_old_places(session: AsyncSession, days: int) -> int:
 BREAKDOWN = timedelta(hours=12)
 
 
+def _has_broken_sensor(alert: CabAlert) -> bool:
+    wheel = next((w for w in alert.record.wheels if w["w"] == alert.wheel), {})
+    named = is_named(alert.record, alert.wheel)
+    return shown_reason(alert.record.reason, wheel, named=named) == "SENSOR_WEAK_SIGNAL"
+
+
 def _breakdown_of(alert: CabAlert) -> tuple:
-    record, wheel = alert.record, next((w for w in alert.record.wheels if w["w"] == alert.wheel), {})
-    broken_sensor = shown_reason(record.reason, wheel) == "SENSOR_WEAK_SIGNAL"
-    return record.unbound, record.trailer, broken_sensor, alert.label
+    # A loose wire of the tractor stays the same one behind another trailer.
+    trailer = alert.trailer if alert.wheel.startswith("P") else ""
+    return alert.record.unbound, trailer, _has_broken_sensor(alert), alert.label
+
+
+async def _unreported(session: AsyncSession, alert: CabAlert, broken: list[str]) -> list[str]:
+    news = []
+    for wheel in broken:
+        alert.wheel = wheel
+        if not await _is_reported(session, alert):
+            news.append(wheel)
+    return news
+
+
+async def _is_reported(session: AsyncSession, alert: CabAlert) -> bool:
+    """Whether another alarm about the same breakdown still waits for an answer.
+
+    A loose contact breaks many times in one trip, and its records can come in any order.
+    """
+    measured_at = alert.record.measured_at
+    near = (
+        select(CabAlert)
+        .join(CabAlert.record)
+        .options(contains_eager(CabAlert.record))
+        .where(
+            CabAlert.dev_id == alert.dev_id,
+            CabAlert.wheel == alert.wheel,
+            CabAlert.severity >= 2,
+            CabRecord.measured_at > measured_at - BREAKDOWN,
+            CabRecord.measured_at < measured_at + BREAKDOWN,
+        )
+    )
+    return any(_breakdown_of(item) == _breakdown_of(alert) for item in await session.scalars(near))
 
 
 async def label_alert(

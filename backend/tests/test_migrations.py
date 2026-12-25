@@ -78,3 +78,31 @@ def test_made_up_trucks_leave_and_real_ones_stay(empty_database):
     with psycopg.connect(empty_database) as connection:
         assert connection.execute("SELECT dev_id, simulated FROM cabs").fetchall() == [(real, False)]
         assert connection.execute("SELECT dev_id FROM cab_hitches").fetchall() == [(real,)]
+
+
+def test_old_alarm_gets_the_trailer_of_its_record(empty_database):
+    def alembic(*arguments: str) -> None:
+        environment = os.environ | {"POSTGRES_DB": empty_database.rpartition("/")[2]}
+        subprocess.run([sys.executable, "-m", "alembic", *arguments], cwd=ROOT, check=True, env=environment)
+
+    alembic("upgrade", "e6b2c8d41f37")
+    with psycopg.connect(empty_database) as connection:
+        connection.execute(
+            "INSERT INTO cabs (dev_id, key_hint, fleet_name, label, driver_phone, enabled, fw, tractor,"
+            " trailer, severity, moving_with_red, max_delta, hottest_wheel, reason, muted, wheels,"
+            " total_records) VALUES ('CAB_1', '', '', '', '', true, '', 'TR_001', 'TL_099', 0, false, 0,"
+            " '', '', false, '[]', 1)"
+        )
+        connection.execute(
+            "INSERT INTO cab_records (id, dev_id, rec_id, measured_at, received_at, type, tractor, trailer,"
+            " unbound, muted, alarm_id, wheel, reason, severity, max_delta, hottest_wheel, wheels, raw)"
+            " VALUES (1, 'CAB_1', '1-2', now(), now(), 'alarm', 'TR_001', 'TL_042', false, false, 12,"
+            " 'P3-L', 'TEMP_CRITICAL_BRAKE', 3, 0, 'P3-L', '[]', '{}')"
+        )
+        connection.execute(
+            "INSERT INTO cab_alerts (dev_id, record_id, fleet_name, tractor, severity, wheel, label, note,"
+            " labeled_by) VALUES ('CAB_1', 1, '', 'TR_001', 3, 'P3-L', 'unreviewed', '', '')"
+        )
+    alembic("upgrade", "head")
+    with psycopg.connect(empty_database) as connection:
+        assert connection.execute("SELECT trailer FROM cab_alerts").fetchall() == [("TL_042",)]
