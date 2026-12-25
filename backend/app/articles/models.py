@@ -102,7 +102,10 @@ class DraftCard(Base):
 
     draft_id: Mapped[int] = mapped_column(ForeignKey("drafts.id", ondelete="CASCADE"), primary_key=True)
     chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    # 0 when the person asked for the card again: the next one is a new message.
     message_id: Mapped[int] = mapped_column(BigInteger)
+    # Which picture of the page the message shows. Empty when the card is only text.
+    picture: Mapped[str | None] = mapped_column(String(64))
 
 
 class DraftEvent(Base):

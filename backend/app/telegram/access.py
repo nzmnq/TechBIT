@@ -1,7 +1,8 @@
 """Who may use the bot: the first administrator, access requests and the answer to them."""
 
+import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from html import escape
 from typing import Any
 
@@ -11,7 +12,8 @@ from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters.callback_data import CallbackData
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from aiogram.types import User as Person
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.articles.service import DraftError
@@ -29,6 +31,33 @@ DECISIONS = {
 }
 
 
+class WaitForDatabase(BaseMiddleware):
+    """While the database is away, a message waits here instead of being lost.
+
+    Telegram keeps what comes meanwhile, and repeats this message too when the bot is stopped now.
+    """
+
+    PAUSE = 2
+
+    async def __call__(
+        self, handler: Callable[[Any, dict[str, Any]], Awaitable[Any]], event: Any, data: dict[str, Any]
+    ) -> Any:
+        waiting = False
+        while True:
+            try:
+                async with data["sessions"]() as session:
+                    await session.execute(text("select 1"))
+                break
+            except (SQLAlchemyError, OSError) as error:
+                if not waiting:
+                    logger.warning("The bot waits for the database: %.200s", error)
+                waiting = True
+                await asyncio.sleep(self.PAUSE)
+        if waiting:
+            logger.info("The database is back")
+        return await handler(event, data)
+
+
 class AccessButton(CallbackData, prefix="access"):
     allow: bool
     user_id: int
@@ -41,8 +70,18 @@ async def answer_press(callback: CallbackQuery, text: str | None = None, *, aler
     """
     try:
         await callback.answer(text[:MAX_ALERT] if text else None, show_alert=alert)
-    except TelegramBadRequest as error:
+    except TelegramAPIError as error:  # late, or Telegram itself is unwell or asks to slow down
         logger.info("The press of a button was not answered: %s", error)
+
+
+_background: set[asyncio.Task] = set()
+
+
+def later(work: Coroutine[Any, Any, None]) -> None:
+    """For what may take long: the bot takes one press or message at a time."""
+    task = asyncio.create_task(work)
+    _background.add(task)  # or the task may be collected before it ends
+    task.add_done_callback(_background.discard)
 
 
 async def identify(session: AsyncSession, person: Person) -> tuple[User, bool]:

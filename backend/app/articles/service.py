@@ -7,7 +7,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.articles import media
@@ -229,7 +229,7 @@ async def edit_text(session: AsyncSession, chat_id: int, message_id: int, markdo
     return draft
 
 
-async def remove_last(session: AsyncSession, draft: Draft, actor: User) -> None:
+async def remove_last(session: AsyncSession, draft: Draft, actor: User) -> Block:
     _require(draft, Status.COLLECTING)
     _require_editor(draft, actor)
     if not draft.blocks:
@@ -238,6 +238,7 @@ async def remove_last(session: AsyncSession, draft: Draft, actor: User) -> None:
     draft.blocks.remove(last)
     log(session, draft, "block_removed", actor, last.kind)
     touch(draft)
+    return last
 
 
 async def set_title(session: AsyncSession, draft: Draft, title: str, actor: User) -> None:
@@ -253,6 +254,21 @@ async def set_title(session: AsyncSession, draft: Draft, title: str, actor: User
     draft.title = title
     log(session, draft, "title_changed", actor, title)
     touch(draft, resend=draft.status is Status.COLLECTING)
+
+
+async def unfinished(session: AsyncSession, user: User, limit: int = 10) -> list[Draft]:
+    """Drafts that wait for something from this person, the newest first."""
+    wanted = [and_(Draft.author_id == user.id, Draft.status == Status.COLLECTING, Draft.blocks.any())]
+    waiting = Draft.status.in_((Status.REVIEW, Status.FAILED))
+    wanted.append(waiting if user.is_admin else and_(Draft.author_id == user.id, waiting))
+    query = select(Draft).where(or_(*wanted)).order_by(Draft.id.desc()).limit(limit)
+    return list(await session.scalars(query))
+
+
+async def published(session: AsyncSession, limit: int = 50) -> list[Draft]:
+    """Articles that the bot has put on the site, the newest first."""
+    query = select(Draft).where(Draft.status == Status.PUBLISHED).order_by(Draft.id.desc()).limit(limit)
+    return list(await session.scalars(query))
 
 
 def media_pending(draft: Draft) -> bool:

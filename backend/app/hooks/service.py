@@ -16,12 +16,12 @@ from pathlib import Path
 from typing import BinaryIO
 from urllib.parse import unquote
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.articles import media, service
 from app.articles.assemble import assemble
-from app.articles.models import BlockKind, Draft
+from app.articles.models import BlockKind, Draft, Status
 from app.config import get_settings
 from app.hooks.models import Webhook
 from app.users.models import User
@@ -112,10 +112,23 @@ async def list_created_by(session: AsyncSession, user: User) -> list[Webhook]:
     return [webhook for webhook in await list_active(session) if webhook.created_by_id == user.id]
 
 
-async def revoke(session: AsyncSession, webhook_id: uuid.UUID) -> Webhook:
-    webhook = await session.get(Webhook, webhook_id)
+async def get_active(session: AsyncSession, webhook_id: uuid.UUID | None) -> Webhook:
+    webhook = await session.get(Webhook, webhook_id) if webhook_id else None
     if webhook is None or webhook.revoked_at:
         raise HookError("Такого вебхука немає або його вже вимкнено.")
+    return webhook
+
+
+async def count_posts(session: AsyncSession, webhook: Webhook) -> tuple[int, int]:
+    """How many posts came through the address and how many of them are on the site now."""
+    published = func.count().filter(Draft.status == Status.PUBLISHED)
+    found = await session.execute(select(func.count(), published).where(Draft.webhook_id == webhook.id))
+    total, on_site = found.one()
+    return total, on_site
+
+
+async def revoke(session: AsyncSession, webhook_id: uuid.UUID) -> Webhook:
+    webhook = await get_active(session, webhook_id)
     webhook.revoked_at = service.now()
     return webhook
 

@@ -16,6 +16,7 @@ from aiogram.exceptions import (
     TelegramRetryAfter,
     TelegramServerError,
 )
+from aiogram.types import InputMediaPhoto
 from aiohttp import ClientError
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +31,7 @@ from app.config import Settings
 from app.db import Sessions
 from app.telegram import cards
 from app.telegram.cards import Card
+from app.telegram.picture import Page
 from app.users.models import Role, User
 
 logger = logging.getLogger(__name__)
@@ -226,13 +228,16 @@ class Worker:
             draft = await service.get(session, draft_id)
             viewers = await self._viewers(session, draft)
         seen, resend, pause = draft.card_due_at, draft.card_resend, 0
-        shown = {card.chat_id: card.message_id for card in draft.cards}
+        shown = {card.chat_id: card for card in draft.cards}
         try:
             assembled = assemble(draft, self.settings.media_dir)
+            page = Page(assembled)
             for viewer in viewers:
                 card = cards.render(draft, assembled, viewer, self.settings)
+                picture = page if cards.shows_page(draft, viewer) else None
                 move = resend and viewer.id == draft.author_id
-                delay = await self._try_to_show(draft, card, viewer.telegram_id, shown, move)
+                old = shown.get(viewer.telegram_id)
+                delay = await self._try_to_show(draft, card, picture, viewer.telegram_id, old, move)
                 pause = max(pause, delay)
                 if move and not delay:
                     resend = False
@@ -254,11 +259,11 @@ class Worker:
         return list(await session.scalars(query.order_by(User.id)))
 
     async def _try_to_show(
-        self, draft: Draft, card: Card, chat_id: int, shown: dict[int, int], move: bool
+        self, draft: Draft, card: Card, page: Page | None, chat_id: int, old: DraftCard | None, move: bool
     ) -> int:
         """Returns after how many seconds to try again, 0 when there is no need."""
         try:
-            await self._show(draft, card, chat_id, shown.get(chat_id), move)
+            await self._show(draft, card, page, chat_id, old, move)
         except TelegramRetryAfter as error:
             return error.retry_after
         except (TelegramNetworkError, TelegramServerError) as error:
@@ -270,46 +275,65 @@ class Worker:
             logger.warning("Telegram refused the card of draft %s in chat %s: %s", draft.id, chat_id, error)
         return 0
 
-    async def _show(self, draft: Draft, card: Card, chat_id: int, old: int | None, move: bool) -> None:
+    async def _show(
+        self, draft: Draft, card: Card, page: Page | None, chat_id: int, old: DraftCard | None, move: bool
+    ) -> None:
         deleted = draft.status is Status.DELETED
-        if old and (deleted or not move):
-            try:
-                await self.bot.edit_message_text(
-                    card.text,
-                    chat_id=chat_id,
-                    message_id=old,
-                    reply_markup=card.keyboard,
-                    parse_mode=ParseMode.HTML,
-                )
-                return
-            except TelegramBadRequest as error:
-                if "message is not modified" in error.message:
-                    return
-                gone = ("message to edit not found", "message can't be edited")
-                if not any(reason in error.message for reason in gone):
-                    raise
+        sent = old is not None and old.message_id != 0
+        if sent and (deleted or not move) and await self._edit(card, page, old):
+            return
         if deleted:
             return
-        message = await self.bot.send_message(
-            chat_id, card.text, reply_markup=card.keyboard, parse_mode=ParseMode.HTML
-        )
-        async with self.sessions() as session:
-            await session.merge(DraftCard(draft_id=draft.id, chat_id=chat_id, message_id=message.message_id))
-            await session.commit()
-        if old:
-            await self._remove(chat_id, old)
+        message_id, picture = await self._send(card, page, chat_id)
+        await self._remember(draft.id, chat_id, message_id, picture)
+        if sent:
+            await remove_card(self.bot, old)
 
-    async def _remove(self, chat_id: int, message_id: int) -> None:
-        try:
-            await self.bot.delete_message(chat_id, message_id)
-        except TelegramBadRequest:
-            # Already gone, or older than 48 hours: then at least take its buttons away.
+    async def _send(self, card: Card, page: Page | None, chat_id: int) -> tuple[int, str | None]:
+        """Returns the number of the new message and which picture it shows."""
+        look = {"reply_markup": card.keyboard, "parse_mode": ParseMode.HTML}
+        if page and (file := await page.file()):
             try:
-                await self.bot.edit_message_text("Нова картка нижче.", chat_id=chat_id, message_id=message_id)
-            except TelegramAPIError as error:
-                logger.info("Old card in chat %s was not removed: %s", chat_id, error)
-        except TelegramAPIError as error:
-            logger.warning("Old card in chat %s was not removed: %s", chat_id, error)
+                message = await self.bot.send_photo(chat_id, file, caption=card.caption, **look)
+                return message.message_id, page.key
+            except TelegramBadRequest as error:
+                logger.warning("Telegram refused the picture of a page: %s", error)
+        message = await self.bot.send_message(chat_id, card.text, **look)
+        return message.message_id, None
+
+    async def _edit(self, card: Card, page: Page | None, old: DraftCard) -> bool:
+        """False when there is nothing to edit any more and the card must be sent again."""
+        look = {"chat_id": old.chat_id, "message_id": old.message_id, "reply_markup": card.keyboard}
+        try:
+            if page and old.picture != page.key and (file := await page.file()):
+                picture = InputMediaPhoto(media=file, caption=card.caption, parse_mode=ParseMode.HTML)
+                try:
+                    await self.bot.edit_message_media(picture, **look)
+                    await self._remember(old.draft_id, old.chat_id, old.message_id, page.key)
+                    return True
+                except TelegramBadRequest as error:
+                    # The words matter more: they are updated below, with the old picture or without one.
+                    logger.warning("Telegram refused the picture of a page: %s", error)
+            if page and old.picture and old.picture != page.key:
+                return False  # the old picture shows an old title, and the caption has none
+            if old.picture:
+                await self.bot.edit_message_caption(caption=card.caption, parse_mode=ParseMode.HTML, **look)
+            else:
+                await self.bot.edit_message_text(card.text, parse_mode=ParseMode.HTML, **look)
+        except TelegramBadRequest as error:
+            if "message is not modified" in error.message:
+                return True
+            gone = ("message to edit not found", "message can't be edited")
+            if not any(reason in error.message for reason in gone):
+                raise
+            return False
+        return True
+
+    async def _remember(self, draft_id: int, chat_id: int, message_id: int, picture: str | None) -> None:
+        card = DraftCard(draft_id=draft_id, chat_id=chat_id, message_id=message_id, picture=picture)
+        async with self.sessions() as session:
+            await session.merge(card)
+            await session.commit()
 
     async def _settle(self, draft_id: int, seen: datetime, retry_at: datetime | None, resend: bool) -> None:
         async with self.sessions() as session:
@@ -320,3 +344,21 @@ class Worker:
                 .values(card_due_at=retry_at, card_resend=resend)
             )
             await session.commit()
+
+
+async def remove_card(bot: Bot, card: DraftCard) -> None:
+    where = {"chat_id": card.chat_id, "message_id": card.message_id}
+    try:
+        await bot.delete_message(**where)
+    except TelegramBadRequest:
+        # Already gone, or older than 48 hours: then at least take its buttons away.
+        text = "Нова картка нижче."
+        try:
+            if card.picture:
+                await bot.edit_message_caption(caption=text, **where)
+            else:
+                await bot.edit_message_text(text, **where)
+        except TelegramAPIError as error:
+            logger.info("Old card in chat %s was not removed: %s", card.chat_id, error)
+    except TelegramAPIError as error:
+        logger.warning("Old card in chat %s was not removed: %s", card.chat_id, error)

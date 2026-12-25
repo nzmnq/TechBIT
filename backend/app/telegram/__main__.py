@@ -9,22 +9,17 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
 from aiogram.exceptions import AiogramError, TelegramNotFound, TelegramUnauthorizedError
-from aiogram.types import BotCommand
 from aiogram.utils.token import TokenValidationError
 
 from app.articles.publishing import make_publisher
 from app.config import Settings, get_settings
 from app.db import Sessions, make_sessions
+from app.telegram import profile
 from app.telegram.handlers import create_dispatcher
 from app.telegram.worker import Worker
 
 logger = logging.getLogger(__name__)
 
-COMMANDS = [
-    BotCommand(command="help", description="Як написати статтю"),
-    BotCommand(command="webhook", description="Адреса для програми (лише адміністратор)"),
-    BotCommand(command="webhooks", description="Список адрес для програм (лише адміністратор)"),
-]
 WHERE_TOKEN = (
     "Впишіть токен від @BotFather у backend/.env, рядок TELEGRAM_BOT_TOKEN=..., "
     "і виконайте в папці backend: docker compose up -d bot"
@@ -39,6 +34,8 @@ def make_bot(settings: Settings) -> Bot | None:
         logger.error("Бот не працює: немає токена. %s", WHERE_TOKEN)
         return None
     session = AiohttpSession(api=TelegramAPIServer.from_base(settings.telegram_api_url))
+    # aiogram remembers the address of Telegram for an hour, and the bot would be silent after a change of it.
+    session._connector_init["ttl_dns_cache"] = 60
     try:
         return Bot(token, session=session, default=DefaultBotProperties(link_preview_is_disabled=True))
     except TokenValidationError:
@@ -53,7 +50,7 @@ async def connect(bot: Bot) -> None:
             me = await bot.me()
             # An address set for this token earlier would block long polling.
             await bot.delete_webhook()
-            await bot.set_my_commands(COMMANDS)
+            await bot.set_my_commands(profile.COMMANDS)
         except (TelegramUnauthorizedError, TelegramNotFound):
             logger.error("Бот не працює: Telegram не приймає токен. %s", WHERE_TOKEN)
             await asyncio.sleep(REJECTED_PAUSE)
@@ -68,6 +65,7 @@ async def connect(bot: Bot) -> None:
 async def serve(
     bot: Bot, dispatcher: Dispatcher, sessions: Sessions, settings: Settings, *, handle_signals: bool = True
 ) -> None:
+    await profile.set_up(bot, sessions)
     publisher = make_publisher(settings)
     worker = asyncio.create_task(Worker(bot, sessions, settings, publisher).run())
     try:
