@@ -31,18 +31,19 @@ size_t simProbe(char* out, size_t cap) {
           ind.wheelCode, static_cast<int>(ind.detectedSeverity), static_cast<unsigned>(g_winCount), c.silentPilotMode);
     j.add("\"cfg\":{\"dtWarn\":%.1f,\"dtCrit\":%.1f,\"tWarn\":%.1f,\"tCrit\":%.1f,\"vWarn\":%.2f,\"vCrit\":%.2f,\"ratio\":%.2f,"
           "\"kurt\":%.2f,\"hf\":%.2f,\"zWarn\":%.1f,\"zCrit\":%.1f,\"brgRatio\":%.2f,\"yMs\":%u,\"blMin\":%u,"
-          "\"axWarn\":%.1f,\"axCrit\":%.1f,\"evWarn\":%.1f,\"evCrit\":%.1f,\"gapK\":%.2f,\"gapFrom\":%.1f},\"axles\":[",
+          "\"axWarn\":%.1f,\"axCrit\":%.1f,\"evWarn\":%.1f,\"evCrit\":%.1f,\"gapK\":%.2f,\"gapFrom\":%.1f,\"calmMs\":%u},\"axles\":[",
           c.axleTempDeltaWarnC, c.axleTempDeltaCritC, c.tempWarnC, c.tempCritC, c.vibWarnRmsMmS, c.vibCritRmsMmS, c.vibDeltaRatioWarn,
           c.kurtosisWarn, c.hfEnergyWarn, c.zScoreWarn, c.zScoreCrit, kVibRatioBearingMin, static_cast<unsigned>(c.yellowConfirmMs),
           static_cast<unsigned>(c.baselineMinSamples), c.crossAxleDeltaWarnC, c.crossAxleDeltaCritC, c.evenHeatWarnC, c.evenHeatCritC,
-          kTempGapGrowth, kTempGapGrowthStartC);
+          kTempGapGrowth, kTempGapGrowthStartC, static_cast<unsigned>(kAlarmClearMs));
     bool first = true;
     for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
         const auto& n = g_rules.nodes()[i];
         if (!n.used) continue;
         const auto& t = n.telemetry;
-        j.add("%s{\"slot\":%d,\"yMs\":%u,\"rMs\":%u,\"y\":%d,\"r\":%d,\"hotR\":%d,\"flags\":%u,\"reason\":\"%s\",\"w\":[", first ? "" : ",",
-              static_cast<int>(n.slot), static_cast<unsigned>(n.yellowAccumMs), static_cast<unsigned>(n.redAccumMs), n.yellowLatched,
+        j.add("%s{\"slot\":%d,\"yMs\":%u,\"rMs\":%u,\"yCalm\":%u,\"rCalm\":%u,\"y\":%d,\"r\":%d,\"hotR\":%d,\"flags\":%u,\"reason\":\"%s\",\"w\":[", first ? "" : ",",
+              static_cast<int>(n.slot), static_cast<unsigned>(n.yellowAccumMs), static_cast<unsigned>(n.redAccumMs),
+              static_cast<unsigned>(n.yellowCalmMs), static_cast<unsigned>(n.redCalmMs), n.yellowLatched,
               n.redLatched, n.rightIsHotSide, static_cast<unsigned>(t.statusFlags), n.lastReason[0] ? n.lastReason : "NORMAL");
         for (int r = 0; r < 2; ++r) {
             const auto& b = r ? n.baseRight : n.baseLeft;

@@ -377,14 +377,14 @@ function drawCab(s) {
   $('tip').innerHTML = !c.on || !f ? 'Кабіна без живлення.'
     : f.off ? `Екран погас: фура стоїть понад 5 хвилин. Перший рух лише будить його.`
     : dark ? 'Прилад вмикається.'
-    : f.screen === SCR.red ? (f.acked ? 'Крути ручку, щоб побачити схему. Кнопка відкриває меню.' : 'Натисни ручку: «почув», і звук замовкне.')
+    : f.screen === SCR.red ? (f.acked ? 'Крути ручку, щоб побачити схему. Кнопка відкриває меню.' : `Натисни ручку: «почув», і ${f.held ? '«Стій» згасне' : 'звук замовкне'}.`)
     : f.screen === SCR.menu ? (f.cur === 6 ? 'Тримай ручку 3 секунди, щоб зайти в сервіс.' : 'Крути й натискай ручку. Кнопка повертає назад.')
     : f.screen === SCR.trailer || f.screen === SCR.service || f.screen === SCR.tractor ? 'Крути й натискай ручку. Кнопка повертає назад.'
     : f.screen === SCR.axles ? 'Натисни ручку, щоб змінити схему осей. Кнопка повертає назад.'
     : f.screen === SCR.self ? 'Самоперевірка закриється сама за 4 секунди.'
     : f.screen === SCR.none ? 'Прилад не налаштовано. Натисни кнопку.'
     : f.screen !== SCR.main ? 'Кнопка повертає назад.'
-    : f.prompt && f.sel < 0 && f.sev < 2 ? 'Крути ручку, щоб вибрати «Так» чи «Ні», тоді натисни.'
+    : f.prompt && f.sel < 0 && (f.sev < 2 || f.held) ? 'Крути ручку, щоб вибрати «Так» чи «Ні», тоді натисни.'
     : f.sel >= 0 ? (f.pin ? 'Колесо закріплено на хвилину. Кнопка знімає вибір.' : 'Натисни ручку, щоб закріпити колесо. Кнопка знімає вибір.')
     : 'Крути ручку, щоб вибрати колесо. Кнопка відкриває меню.';
   // The driver walks the wheels with the knob: the truck shows the same one
@@ -396,9 +396,20 @@ const buzzing = s => { // ten times faster than life the pattern is a blur, so t
   const f = s.dev.cab.fw, on = s.dev.cab.buz || s.dev.cab.buzUs > buzUs && buzUs > 0;
   buzUs = s.dev.cab.buzUs;
   if (s.paused && !s.slow) return false;
-  return s.speed > 1 && !s.slow && f?.sev >= 3 && !f.acked ? performance.now() % 600 < 250 : on;
+  return s.speed > 1 && !s.slow && f?.sev >= 3 && !f.acked && !f.held ? performance.now() % 600 < 250 : on;
 };
 
+// Who keeps the alarm on when the numbers are already below the limits, and for how long
+function keeps(s, ax, calmMs) {
+  const f = s.dev.cab.fw, red = f.sev >= 3, wait = red && !f.acked ? 'кабіна триматиме «Стій», доки водій не натисне «почув»' : '';
+  if (f.held) return red ? ` Модуль уже спокійний, але ${wait}.` : ' Кабіна нагадує «Перевір підшипник» до кінця рейсу або до команди relearn.';
+  if (!(red ? ax.r : ax.y)) return ''; // the next packet will tell the cab
+  const calm = red ? ax.rCalm : ax.yCalm; // near a limit the signs come and go every second or two
+  if (calm < 5000) return ` Модуль зніме тривогу, коли ознак не буде ${num(calmMs / 1000)} с поспіль.`;
+  // A parked wheel says nothing about its bearing, so there the module counts more slowly
+  const slow = s.truck.kmh < 5 && !/TEMP|HOT/.test(f.reason);
+  return ` Ознаки зникли. Модуль зніме тривогу ${slow ? 'не раніше ніж ' : ''}через ${num(Math.ceil((calmMs - calm) / 1000))} с${wait && `, а ${wait}`}.`;
+}
 function drawWhy(s) {
   const hot = alarmWheel(s), i = hot >= 0 ? hot : app.sel, a = AXLES[axleOf(i)], ax = fwAxle(s, i), m = moduleOf(s, i), c = m?.fw?.cfg, sev = s.dev.cab.fw?.sev ?? 0;
   $('whyh').textContent = sev >= 3 ? 'Чому «Стій»' : sev >= 2 ? 'Чому «Увага»' : 'Чому тривоги немає';
@@ -407,7 +418,7 @@ function drawWhy(s) {
   else if (!m.fw) p = `Модуль без живлення: ${num(m.vin, 1)} В.`;
   else if (!ax) p = `${a.name}: датчиків немає, прошивка цієї осі не знає.`;
   else {
-    const [l, r] = ax.w, d = l.t - r.t, open = isOpen(s, i) || isOpen(s, i ^ 1), why = ax.reason;
+    const [l, r] = ax.w, d = l.t - r.t, open = isOpen(s, i) || isOpen(s, i ^ 1), why = hot >= 0 ? s.dev.cab.fw.reason : ax.reason;
     // The other axle of the same module; the hotter the wheels, the larger the gap the firmware allows
     const mean = x => (x.w[0].t + x.w[1].t) / 2, other = m.fw.axles.find(x => x !== ax && !(x.flags & 0x30));
     const need = (base, cool) => base + c.gapK * Math.max(0, cool - c.gapFrom), cool = Math.min(l.t, r.t), top = Math.max(l.t, r.t);
@@ -442,6 +453,7 @@ function drawWhy(s) {
       if (sev < 2 && ax.yMs > 0) p += ` Ще ${num(Math.max(0, (c.yMs - ax.yMs) / 1000))} с, і буде «Увага».`;
       else if (sev < 2 && !l.ready) p += ` Модуль ще вчиться: ${l.n} зі ${c.blMin} с руху.`;
     }
+    if (alarm) p += keeps(s, ax, c.calmMs);
     if (bar) {
       const box = $('whybar');
       box.hidden = false; // hidden, it has no width
