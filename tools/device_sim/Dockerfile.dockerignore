@@ -1,0 +1,9 @@
+*
+!firmware/include
+!firmware/lib
+!firmware/src
+!tools/device_sim
+tools/device_sim/build
+tools/device_sim/.deps
+**/__pycache__
+**/.DS_Store

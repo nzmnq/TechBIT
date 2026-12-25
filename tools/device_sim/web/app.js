@@ -454,7 +454,13 @@ function drawWhy(s) {
 const hm = t => new Date(t).toLocaleTimeString('uk', {hour: '2-digit', minute: '2-digit'});
 async function pollDispatcher() {
   try {
-    const d = await (await fetch('/dispatcher')).json(), v = d.fleet.vehicles[0], a = d.alerts.alerts?.[0];
+    const d = await (await fetch('/dispatcher')).json();
+    if ('sent' in d) { // in Docker: what the panel shows is behind a login
+      $('disp').textContent = d.refused ? `Панель не приймає дані (${d.refused}), кабіна надсилає їх знову.` : d.sent ? `Прийнято записів: ${d.sent}.` : 'Ще нічого: модем шукає мережу.';
+      setTimeout(pollDispatcher, 1500);
+      return;
+    }
+    const v = d.fleet.vehicles[0], a = d.alerts.alerts?.[0];
     app.dispatch = d;
     const place = r => r?.lat ? `, ${num(r.kmh)}\u00a0км/год` : '';
     $('disp').innerHTML = !v || !v.total_records ? '<span class="s">Ще нічого: модем шукає мережу.</span>'
@@ -559,7 +565,13 @@ document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => cmd(`sp
 $('pause').onclick = () => cmd(`pause ${app.s?.paused ? 0 : 1}`);
 $('drive').onclick = () => cmd(`drive ${app.s?.truck.drive ? 'off' : 'on'}`);
 $('engine').onclick = () => cmd(app.s?.truck.eng ? 'ign off' : 'engine on');
-$('restart').onclick = async () => { await fetch('/restart', {method: 'POST'}); };
+$('restart').onclick = async e => {
+  const b = e.currentTarget;
+  b.disabled = true;
+  const r = await fetch('/restart', {method: 'POST'}).catch(() => null);
+  b.disabled = false;
+  b.textContent = r?.ok ? 'Новий рейс' : 'Панель не відповідає, спробуй ще раз';
+};
 
 const ICON = {pause: 'M3 2h4v12H3zM9 2h4v12H9z', play: 'M4 2l10 6-10 6z'};
 function drawTransport(s) {
@@ -599,7 +611,7 @@ async function load() {
   app.hist = t.history;
   app.events = t.events;
   app.road = t.road.segs ? t.road : null;
-  $('displink').href = `http://127.0.0.1:${t.ingest}`;
+  $('displink').href = t.panel;
   roadKey = '';
   if (AXLES[axleOf(app.sel)].slot != null) cmd(`watch ${app.sel}`);
 }
