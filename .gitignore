@@ -71,3 +71,7 @@ freerouting.log
 
 # Heavy local renders and video (kept on Drive)
 /renders/
+
+# AI agent instructions (kept local)
+/AGENTS.md
+/CLAUDE.md

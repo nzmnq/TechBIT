@@ -90,3 +90,9 @@ Once it is merged, ask the person before you replace the old local branch.
 
 - `mvp-v1`: `main` before the reorganization.
 - Tag every ordered board and every flashed firmware release, for example `hw-main-module-v2-revA` or `fw-2.4.0`.
+
+## Progress updates
+
+This applies to all work in this repository, not only git.
+
+Before you start, tell the user in a sentence or two what you plan to do. While you work, give the user a short update alongside your next tool call whenever you start a major new part of the work, change your plan, or launch something slow.
