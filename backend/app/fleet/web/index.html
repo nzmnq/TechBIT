@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="uk" data-theme="night">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>WheelGuard: машини</title>
+<meta name="description" content="Кабінет диспетчера WheelGuard: яку машину зупинити, як подзвонити водію і де вона зараз.">
+<meta name="author" content="TechBIT">
+<meta name="theme-color" content="#1d262d">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="preload" href="fonts/roboto-flex-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="styles.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main" data-action="skip">До головного</a>
+
+<header class="top">
+  <!-- The wordmark of the main site (website/src/components/Wordmark.tsx): the two "e" are wheels on one axle, the second one is hot -->
+  <a class="logo" href="#trucks" aria-label="WheelGuard, до машин"><span aria-hidden="true">wh<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="none" stroke="currentColor" stroke-width="20"/><path d="M10 40h80v20H10z" fill="currentColor"/></svg><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="none" stroke="currentColor" stroke-width="20"/><path d="M10 40h80v20H10z" fill="currentColor"/></svg>lguard</span></a>
+  <nav id="nav" aria-label="Розділи" hidden>
+    <a href="#trucks" data-page="trucks"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.6 17.5H2.5v-12h11v12H9.4M13.5 9h4.2l3.8 4.2v4.3h-2.1M14.6 17.5h-1.1M9.4 17.5a2.4 2.4 0 1 1-4.8 0 2.4 2.4 0 0 1 4.8 0ZM19.4 17.5a2.4 2.4 0 1 1-4.8 0 2.4 2.4 0 0 1 4.8 0Z"/></svg><span>Машини</span></a>
+    <a href="#map" data-page="map"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11ZM14.5 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z"/></svg><span>Карта</span></a>
+    <a href="#alarms" data-page="alarms"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 15 6 10ZM9.8 19.5a2.3 2.3 0 0 0 4.4 0"/></svg><span>Тривоги</span></a>
+  </nav>
+  <span class="fleet" id="fleet"></span>
+</header>
+
+<div class="news" id="news">
+  <a class="urgent" id="urgent" href="#trucks" hidden><b></b> <span>Подивитися</span></a>
+  <p class="strip" id="strip" role="status" hidden></p>
+</div>
+
+<main id="main" tabindex="-1" aria-busy="true">
+  <h1 class="sr">Завантаження</h1>
+  <div class="sk sk-h"></div>
+  <div class="sk sk-card"></div>
+  <div class="sk sk-row"></div>
+  <div class="sk sk-row"></div>
+  <div class="sk sk-row"></div>
+  <noscript><p class="lead">Кабінет працює тільки з увімкненим JavaScript.</p></noscript>
+</main>
+
+<footer id="foot" hidden>
+  <span id="simulated" hidden>Машина з назвою «Симулятор» вигадана.</span>
+  <button type="button" class="quiet" data-action="theme" id="theme">Світлий фон</button>
+  <a class="quiet" href="#engineer" data-page="engineer">Для інженера</a>
+  <button type="button" class="quiet" data-action="logout">Вийти</button>
+</footer>
+
+<!-- The map at night: forests, fields and water melt into the ground, roads and names stay light -->
+<svg class="sr" aria-hidden="true"><filter id="night" color-interpolation-filters="sRGB"><feColorMatrix values=".585 -1.345 0 0 .861  .614 -1.412 0 0 .94  .629 -1.446 0 0 .992  0 0 0 1 0"/></filter></svg>
+
+<p class="sr" id="say" role="alert"></p>
+<p class="toast" id="toast" role="status"></p>
+</body>
+</html>

@@ -52,3 +52,29 @@ def test_data_survives_every_step(empty_database):
         attempts()
     alembic("upgrade", "head")
     assert attempts() == [("Підпис", 0)]
+
+
+def test_made_up_trucks_leave_and_real_ones_stay(empty_database):
+    def alembic(*arguments: str) -> None:
+        environment = os.environ | {"POSTGRES_DB": empty_database.rpartition("/")[2]}
+        subprocess.run([sys.executable, "-m", "alembic", *arguments], cwd=ROOT, check=True, env=environment)
+
+    alembic("upgrade", "d1b86f02c9aa")
+    made_up, real = "CAB_A1B2C3", "CAB_D4E5F6"  # the second one has an id of the demo, but a key of its own
+    with psycopg.connect(empty_database) as connection:
+        for dev_id, key in ((made_up, "demo-dev-key-cab-01"), (real, "a real key")):
+            connection.execute(
+                "INSERT INTO cabs (dev_id, key_hash, key_hint, fleet_name, label, driver_phone, enabled, fw,"
+                " tractor, trailer, severity, moving_with_red, max_delta, hottest_wheel, reason, muted,"
+                " wheels, total_records) VALUES (%s, encode(sha256(%s), 'hex'), '', '', '', '', true, '',"
+                " '', '', 0, false, 0, '', '', false, '[]', 1)",
+                (dev_id, key.encode()),
+            )
+            connection.execute(
+                "INSERT INTO cab_hitches (dev_id, tractor, trailer, since) VALUES (%s, 'T', 'P', now())",
+                (dev_id,),
+            )
+    alembic("upgrade", "head")
+    with psycopg.connect(empty_database) as connection:
+        assert connection.execute("SELECT dev_id, simulated FROM cabs").fetchall() == [(real, False)]
+        assert connection.execute("SELECT dev_id FROM cab_hitches").fetchall() == [(real,)]

@@ -11,6 +11,7 @@ from sqlalchemy import text
 from app.config import Settings, get_settings
 from app.db import make_sessions
 from app.models import Base
+from tests.fleet_tools import run_fleet
 
 ROOT = Path(__file__).parent.parent
 
@@ -54,3 +55,12 @@ def settings(tmp_path) -> Settings:
         site_media_dir=folders["site_media"],
         site_check_url="",
     )
+
+
+@pytest.fixture
+async def fleet(sessions, settings):
+    """The dispatcher panel with one cab, see tests/fleet_tools.py."""
+    settings.place_days = 0  # the cleaning at the start would run against the test
+    async with run_fleet(sessions, settings) as fleet:
+        await fleet.add()
+        yield fleet
