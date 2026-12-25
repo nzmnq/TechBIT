@@ -41,6 +41,9 @@ class Draft(Base):
     slug: Mapped[str | None] = mapped_column(String(100), unique=True)
     published_on: Mapped[date | None]
     error: Mapped[str | None] = mapped_column(Text)
+    # This draft began with a file that came while that one was open, and the author has not said yet
+    # whether the file belongs there. In a deleted draft: everything was added to that one.
+    asks_draft_id: Mapped[int | None] = mapped_column(ForeignKey("drafts.id", ondelete="SET NULL"))
     # When set and due, the Telegram cards of this draft must be redrawn.
     card_due_at: Mapped[datetime | None] = mapped_column(index=True)
     # Move the author's card below the newest message instead of editing it in place.
@@ -102,7 +105,10 @@ class DraftCard(Base):
 
     draft_id: Mapped[int] = mapped_column(ForeignKey("drafts.id", ondelete="CASCADE"), primary_key=True)
     chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    # 0 when the person asked for the card again: the next one is a new message.
     message_id: Mapped[int] = mapped_column(BigInteger)
+    # Which picture of the page the message shows. Empty when the card is only text.
+    picture: Mapped[str | None] = mapped_column(String(64))
 
 
 class DraftEvent(Base):

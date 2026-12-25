@@ -1,4 +1,4 @@
-from sqlalchemy import ForeignKey
+from sqlalchemy import ForeignKey, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -14,3 +14,5 @@ class ChatState(Base):
     open_draft_id: Mapped[int | None] = mapped_column(ForeignKey("drafts.id", ondelete="SET NULL"))
     # The next text message becomes the title of this draft.
     title_draft_id: Mapped[int | None] = mapped_column(ForeignKey("drafts.id", ondelete="SET NULL"))
+    # The next text message becomes the name of a new webhook.
+    naming_webhook: Mapped[bool] = mapped_column(default=False, server_default=false())

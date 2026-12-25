@@ -7,7 +7,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.articles import media
@@ -101,6 +101,13 @@ def _require_admin(actor: User) -> None:
         raise DraftError("Це може лише адміністратор.")
 
 
+def _require_answer(draft: Draft) -> None:
+    if draft.asks_draft_id:
+        raise DraftError(
+            f"Спершу треба вибрати, чи це нова стаття, чи частина чернетки №{draft.asks_draft_id}."
+        )
+
+
 def require_length(length: int) -> None:
     if length > MAX_DRAFT_TEXT:
         raise DraftError(
@@ -189,8 +196,11 @@ def add_media(
 ) -> Block:
     """The file itself comes later: the worker downloads and converts blocks in the pending state."""
     chat_id, message_id = telegram or (None, None)
-    # The caption of an album may be the article text: keep the whole album above it.
-    text = next((b for b in draft.blocks if album and b.album == album and b.kind is BlockKind.TEXT), None)
+    # The caption of an album may be the article text: keep the whole album above it. A text file sent
+    # in the album is not a caption, it has a message of its own.
+    same = [b for b in draft.blocks if album and b.album == album]
+    captioned = {b.telegram_message_id for b in same if b.kind is not BlockKind.TEXT}
+    text = next((b for b in same if b.kind is BlockKind.TEXT and b.telegram_message_id in captioned), None)
     return _append(
         draft,
         Block(
@@ -207,6 +217,94 @@ def add_media(
             file_name=file_name[:255] if file_name else None,
         ),
     )
+
+
+def _move(blocks: list[Block], source: Draft, target: Draft) -> list[str | None]:
+    """To the end of another draft. Returns files to delete after the commit.
+
+    A file lies in the folder of its draft and may be in work right now, so the worker gets it from
+    Telegram once more, for the new draft.
+    """
+    files = [path for block in blocks for path in (block.file_path, block.poster_path)]
+    for block in blocks:
+        source.blocks.remove(block)
+        block.position = None
+        _append(target, block)
+        if block.media_state in (MediaState.PENDING, MediaState.READY):
+            block.media_state, block.media_attempts = MediaState.PENDING, 0
+            block.file_path = block.poster_path = None
+    if blocks:
+        touch(source)
+    return files
+
+
+async def set_apart(
+    session: AsyncSession, draft: Draft, blocks: list[Block]
+) -> tuple[Draft, list[str | None]]:
+    """A new draft for a file that may be another article. Its card asks the author about it.
+
+    `blocks` came together with the file and go there too. The second result is files to delete after
+    the commit.
+    """
+    new = await create(session, author=draft.author)
+    new.asks_draft_id = draft.id
+    return new, _move(blocks, draft, new)
+
+
+def loose_media(draft: Draft) -> list[Block]:
+    """Photos and videos after the last text: a file that comes next may be about them."""
+    if draft.status is not Status.COLLECTING:
+        return []
+    texts = [number for number, block in enumerate(draft.blocks, 1) if block.kind is BlockKind.TEXT]
+    return draft.blocks[max(texts, default=0) :]
+
+
+async def keep_apart(session: AsyncSession, draft: Draft, actor: User) -> None:
+    """One answer: this is an article of its own."""
+    require_open(draft, actor)
+    draft.asks_draft_id = None
+    log(session, draft, "kept_apart", actor)
+    touch(draft)
+
+
+async def take_along(session: AsyncSession, draft: Draft, older: Draft, actor: User) -> list[str | None]:
+    """The same answer, and the photos that came before the file belong to it too.
+
+    Returns files to delete after the commit.
+    """
+    await keep_apart(session, draft, actor)
+    came_after, loose = list(draft.blocks), loose_media(older)
+    files = _move(loose, older, draft)
+    for number, block in enumerate([*loose, *came_after], 1):
+        block.position = number * 10
+    draft.blocks.sort(key=lambda block: block.position)
+    log(session, older, "media_taken", actor, str(draft.id))
+    if not older.blocks and not older.title:
+        await _give_way(session, older, draft)
+    return files
+
+
+async def join(session: AsyncSession, draft: Draft, actor: User) -> None:
+    """The other answer: everything goes to the end of the older draft, in the order in which it came."""
+    require_open(draft, actor)
+    older = await get(session, draft.asks_draft_id, lock=True)
+    if older.status is not Status.COLLECTING:
+        raise DraftError(
+            f"Чернетка №{older.id} вже не пишеться, тому додати до неї не можна. Виберіть нову статтю."
+        )
+    _move(list(draft.blocks), draft, older)
+    log(session, draft, "joined", actor, str(older.id))
+    await _give_way(session, draft, older)
+
+
+async def _give_way(session: AsyncSession, draft: Draft, other: Draft) -> None:
+    """Everything from this draft is in the other one now."""
+    draft.status, draft.asks_draft_id = Status.DELETED, other.id
+    touch(draft)
+    # Another file may ask about the draft that is gone now.
+    for later in await session.scalars(select(Draft).where(Draft.asks_draft_id == draft.id)):
+        later.asks_draft_id = other.id
+        touch(later)
 
 
 async def edit_text(session: AsyncSession, chat_id: int, message_id: int, markdown: str) -> Draft | None:
@@ -229,14 +327,39 @@ async def edit_text(session: AsyncSession, chat_id: int, message_id: int, markdo
     return draft
 
 
-async def remove_last(session: AsyncSession, draft: Draft, actor: User) -> None:
-    _require(draft, Status.COLLECTING)
-    _require_editor(draft, actor)
+async def remove(session: AsyncSession, draft: Draft, actor: User, blocks: list[Block]) -> None:
+    require_open(draft, actor)
+    for block in blocks:
+        draft.blocks.remove(block)
+        log(session, draft, "block_removed", actor, block.kind)
+    touch(draft)
+
+
+async def remove_last(session: AsyncSession, draft: Draft, actor: User) -> Block:
+    require_open(draft, actor)
     if not draft.blocks:
         raise DraftError("Чернетка порожня.")
     last = max(draft.blocks, key=lambda block: block.id)
-    draft.blocks.remove(last)
-    log(session, draft, "block_removed", actor, last.kind)
+    await remove(session, draft, actor, [last])
+    return last
+
+
+def require_open(draft: Draft, actor: User) -> None:
+    """While the author is still writing, and only for those who may change the draft."""
+    _require(draft, Status.COLLECTING)
+    _require_editor(draft, actor)
+
+
+async def swap_photos(session: AsyncSession, draft: Draft, actor: User, first: int, second: int) -> None:
+    """Two photos change places. An album is a part of the place, a caption is a part of the photo."""
+    require_open(draft, actor)
+    for number, block in enumerate(draft.blocks, 1):  # photos of an album may have equal positions
+        block.position = number * 10
+    one, other = (block for block in draft.blocks if block.id in (first, second))
+    one.position, other.position = other.position, one.position
+    one.album, other.album = other.album, one.album
+    draft.blocks.sort(key=lambda block: block.position)
+    log(session, draft, "photos_swapped", actor, f"{first}, {second}")
     touch(draft)
 
 
@@ -255,6 +378,22 @@ async def set_title(session: AsyncSession, draft: Draft, title: str, actor: User
     touch(draft, resend=draft.status is Status.COLLECTING)
 
 
+async def unfinished(session: AsyncSession, user: User, limit: int = 10) -> list[Draft]:
+    """Drafts that wait for something from this person, the newest first."""
+    started = or_(Draft.blocks.any(), Draft.title.is_not(None))
+    wanted = [and_(Draft.author_id == user.id, Draft.status == Status.COLLECTING, started)]
+    waiting = Draft.status.in_((Status.REVIEW, Status.FAILED))
+    wanted.append(waiting if user.is_admin else and_(Draft.author_id == user.id, waiting))
+    query = select(Draft).where(or_(*wanted)).order_by(Draft.id.desc()).limit(limit)
+    return list(await session.scalars(query))
+
+
+async def published(session: AsyncSession, limit: int = 50) -> list[Draft]:
+    """Articles that the bot has put on the site, the newest first."""
+    query = select(Draft).where(Draft.status == Status.PUBLISHED).order_by(Draft.id.desc()).limit(limit)
+    return list(await session.scalars(query))
+
+
 def media_pending(draft: Draft) -> bool:
     return any(block.media_state is MediaState.PENDING for block in draft.blocks)
 
@@ -264,6 +403,7 @@ async def submit(session: AsyncSession, draft: Draft, actor: User | None = None)
     _require(draft, Status.COLLECTING)
     if actor:
         _require_editor(draft, actor)
+    _require_answer(draft)
     draft.status = Status.REVIEW
     log(session, draft, "submitted", actor)
     touch(draft)
@@ -277,6 +417,7 @@ async def approve(session: AsyncSession, draft: Draft, actor: User) -> None:
         raise DraftError(
             "Автор ще може змінити цю чернетку. Надішліть її на перевірку, перегляньте й тоді опублікуйте."
         )
+    _require_answer(draft)
     if media_pending(draft):
         raise DraftError("Фото чи відео ще обробляються, спробуйте за хвилину.")
     draft.status = Status.PUBLISHING
@@ -288,7 +429,7 @@ async def approve(session: AsyncSession, draft: Draft, actor: User) -> None:
 async def delete(session: AsyncSession, draft: Draft, actor: User) -> None:
     _require(draft, Status.COLLECTING, Status.REVIEW)
     _require_editor(draft, actor)
-    draft.status = Status.DELETED
+    draft.status, draft.asks_draft_id = Status.DELETED, None
     log(session, draft, "deleted", actor)
     touch(draft)
 

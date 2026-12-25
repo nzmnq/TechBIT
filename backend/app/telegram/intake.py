@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.articles import media, service
+from app.articles.compose import has_own_title
 from app.articles.models import Block, BlockKind, Draft, MediaState, Status
 from app.articles.service import DraftError
 from app.config import Settings
@@ -29,6 +30,8 @@ TEXT_FILES = (".md", ".txt")
 MAX_VISIBLE_CAPTION = 200
 # Telegram cuts a long text at 4096 characters or at a space a little before that.
 FULL_MESSAGE = 3900
+# The title of a text that has come already. A caption may stand above it.
+OWN_TITLE = re.compile(r"^#[^\S\n]+\S", re.MULTILINE)
 
 UNSUPPORTED = "Такого в статтю додати не можна. Підходять текст, фото, відео, GIF і файли .md або .txt."
 
@@ -50,6 +53,8 @@ class Content:
     text: str
     # The same caption without formatting, for the line under a picture.
     caption: str = ""
+    # A Markdown file that begins with "# Title": it may be a whole new article.
+    titled: bool = False
 
 
 def _too_big(kind: BlockKind, size: int) -> DraftError:
@@ -105,7 +110,8 @@ async def read(message: Message, bot: Bot) -> Content:
         return Content(None, to_markdown(message.text, message.entities))
     caption = to_markdown(message.caption, message.caption_entities) if message.caption else ""
     if (text := await _text_file(message, bot)) is not None:
-        return Content(None, "\n\n".join(part for part in (caption, text) if part))
+        titled = message.document.file_name.lower().endswith(".md") and has_own_title(text)
+        return Content(None, "\n\n".join(part for part in (caption, text) if part), titled=titled)
     file = _media_of(message)
     if file is None:
         raise DraftError(UNSUPPORTED)
@@ -120,6 +126,24 @@ async def state_of(session: AsyncSession, user: User) -> ChatState:
     return state
 
 
+def write_into(state: ChatState, draft_id: int | None) -> None:
+    """The next message goes into this draft, or begins a new one.
+
+    Also when a title or a name was asked for earlier: the person may have forgotten about it.
+    """
+    state.open_draft_id = draft_id
+    state.title_draft_id, state.naming_webhook = None, False
+
+
+async def started(session: AsyncSession, user: User) -> Draft | None:
+    """The draft where the messages of this person go now, if there is anything in it."""
+    state = await session.get(ChatState, user.id)
+    if state is None or state.open_draft_id is None:
+        return None
+    draft = await service.get(session, state.open_draft_id)
+    return draft if draft.status is Status.COLLECTING and (draft.blocks or draft.title) else None
+
+
 async def _open_draft(session: AsyncSession, state: ChatState, author: User) -> Draft:
     if state.open_draft_id:
         draft = await service.get(session, state.open_draft_id, lock=True)
@@ -128,6 +152,22 @@ async def _open_draft(session: AsyncSession, state: ChatState, author: User) -> 
     draft = await service.create(session, author=author)
     state.open_draft_id = draft.id
     return draft
+
+
+async def _place_for(
+    session: AsyncSession, state: ChatState, author: User, content: Content, album: str | None
+) -> tuple[Draft, list[str | None]]:
+    """The draft for what has come. The second result is files to delete after the commit."""
+    draft = await _open_draft(session, state, author)
+    same = [block for block in draft.blocks if album and block.album == album]
+    if any(block.kind is BlockKind.TEXT and OWN_TITLE.search(block.text) for block in same):
+        same = []  # two articles in one album
+    if not content.titled or not (draft.title or len(same) < len(draft.blocks)):
+        return draft, []
+    # A forgotten draft must not take in a new article: they stay apart until the author answers.
+    draft, files = await service.set_apart(session, draft, same)
+    write_into(state, draft.id)
+    return draft, files
 
 
 def _message_length(markdown: str) -> int:
@@ -176,7 +216,8 @@ async def _take_title(session: AsyncSession, state: ChatState, author: User, tit
 def _add(draft: Draft, content: Content, message: Message) -> None:
     source, album = (message.chat.id, message.message_id), message.media_group_id
     if content.media is None:
-        service.add_text(draft, content.text, continues=_continues(draft, message), telegram=source)
+        continues = _continues(draft, message)
+        service.add_text(draft, content.text, album=album, continues=continues, telegram=source)
         return
     caption = content.caption.strip()
     under_picture = (
@@ -198,7 +239,7 @@ def _add(draft: Draft, content: Content, message: Message) -> None:
 
 
 async def accept(message: Message, bot: Bot, sessions: Sessions, settings: Settings, user: User) -> None:
-    content = await read(message, bot)
+    content, left = await read(message, bot), []
     async with sessions() as session:
         # Telegram repeats the last messages when the bot was stopped before confirming them.
         if await _blocks_of(session, message):
@@ -212,10 +253,12 @@ async def accept(message: Message, bot: Bot, sessions: Sessions, settings: Setti
                 await service.require_space(
                     session, settings.media_dir, author=author, incoming=content.media.size
                 )
-            _add(await _open_draft(session, state, author), content, message)
+            draft, left = await _place_for(session, state, author, content, message.media_group_id)
+            _add(draft, content, message)
         else:
             raise DraftError("У цьому файлі немає тексту.")
         await session.commit()
+    media.remove_file(settings.media_dir, *left)
 
 
 def _closed(draft: Draft, user: User) -> str:

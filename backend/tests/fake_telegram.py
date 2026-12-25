@@ -9,6 +9,7 @@ In tests:
     telegram.say(1, "Hello")                    # the person with id 1 writes to the bot
     telegram.press(1, "Опублікувати")           # presses the newest button with this label
     telegram.chat(1)                            # what the chat shows now
+    telegram.add_group(-5)                      # a group with the bot: say(1, "Hello", group=-5)
 
 Standalone, for a run with the real containers:
 
@@ -64,11 +65,19 @@ TAG = re.compile(r"<(?P<close>/?)(?P<name>[a-zA-Z][a-zA-Z-]*)(?P<attributes>(?:\
 
 
 class ApiError(Exception):
-    def __init__(self, description: str, code: int = 400, retry_after: int | None = None):
+    def __init__(
+        self,
+        description: str,
+        code: int = 400,
+        retry_after: int | None = None,
+        migrate_to_chat_id: int | None = None,
+    ):
         prefix = {400: "Bad Request: ", 403: "Forbidden: "}.get(code, "")
         super().__init__(prefix + description)
         self.code = code
-        self.retry_after = retry_after
+        # Hints for the bot, as Telegram adds them to a refusal.
+        hints = {"retry_after": retry_after, "migrate_to_chat_id": migrate_to_chat_id}
+        self.parameters = {name: value for name, value in hints.items() if value}
 
 
 @dataclass
@@ -129,7 +138,12 @@ def check_markup(raw: str | None) -> list[list[dict]]:
     for button in (button for row in rows for button in row):
         if not button.get("text"):
             raise ApiError("BUTTON_TEXT_EMPTY")
-        if url := button.get("url"):
+        if button.get("style", "primary") not in ("primary", "success", "danger"):
+            raise ApiError("BUTTON_STYLE_INVALID")
+        if copied := button.get("copy_text"):
+            if not 1 <= len(copied["text"]) <= 256:
+                raise ApiError("BUTTON_COPY_TEXT_INVALID")
+        elif url := button.get("url"):
             host = urlsplit(url).hostname or ""
             if not url.startswith("tg://") and "." not in host.strip("."):
                 raise ApiError(f"inline keyboard button URL '{url}' is invalid: Wrong HTTP URL")
@@ -143,13 +157,19 @@ class FakeTelegram:
         self.token = token
         self.url = ""
         self.people: dict[int, dict] = {}
+        self.groups: dict[int, dict] = {}  # by the id of the chat, which is negative
         self.chats: dict[int, dict[int, ShownMessage]] = {}
         self.files: dict[str, File] = {}
         self.answers: dict[str, dict] = {}
         self.commands: list[dict] = []
+        self.chat_commands: dict[int, list[dict]] = {}
+        # Names, descriptions and the picture the bot has given itself.
+        self.profile: dict[str, str | bytes] = {}
         # Every accepted or refused call: (method, parameters).
         self.calls: list[tuple[str, dict]] = []
         self.blocked: set[int] = set()  # people who blocked the bot
+        self._topics: dict[int, dict] = {}
+        self._upgraded: dict[int, int] = {}
         self._originals: dict[int, dict] = {}  # messages of people, for edits
         self._failures: dict[tuple[str, int | None], list[ApiError]] = {}
         self._updates: list[dict] = []
@@ -195,11 +215,24 @@ class FakeTelegram:
         self.files[file_id] = File(data, name, len(data) if size is None else size)
         return file_id
 
+    def add_group(self, chat_id: int, *, topic: int | None = None) -> None:
+        """A group with the bot. With `topic` it is a supergroup where all messages are in this topic."""
+        kind = {"type": "supergroup", "is_forum": True} if topic else {"type": "group"}
+        self.groups[chat_id] = {"id": chat_id, "title": "Механіки"} | kind
+        self._topics[chat_id] = {"message_thread_id": topic, "is_topic_message": True} if topic else {}
+
+    def upgrade_group(self, chat_id: int, new_id: int) -> None:
+        """The group becomes a supergroup: it gets a new id, and the old one takes no messages."""
+        self.groups[new_id] = self.groups.pop(chat_id) | {"id": new_id, "type": "supergroup"}
+        self._topics[new_id] = {}
+        self._upgraded[chat_id] = new_id
+
     def say(
         self,
         user_id: int,
         text: str | None = None,
         *,
+        group: int | None = None,
         caption: str | None = None,
         attachment: dict | None = None,
         album: str | None = None,
@@ -212,13 +245,14 @@ class FakeTelegram:
             self.people[user_id] = {"id": user_id, "is_bot": False, "first_name": name or f"Person {user_id}"}
         if username:
             self.people[user_id]["username"] = username
-        message = self._new_message(user_id)
+        chat_id = group or user_id
+        message = self._new_message(chat_id) | {"from": self.people[user_id]}
         self._fill(message, text, caption, attachment, entities)
         if album:
             message["media_group_id"] = album
         self._originals[message["message_id"]] = message
         shown = ShownMessage(message["message_id"], False, text or caption or "")
-        self.chats.setdefault(user_id, {})[shown.id] = shown
+        self.chats.setdefault(chat_id, {})[shown.id] = shown
         self._push(message=message)
         return shown.id
 
@@ -241,28 +275,32 @@ class FakeTelegram:
         entities: list[dict] | None = None,
     ) -> None:
         message = dict(self._originals[message_id])
-        assert message["chat"]["id"] == user_id
+        chat_id = message["chat"]["id"]
+        assert message["from"]["id"] == user_id
         message.pop("caption", None)
         message.pop("entities", None)
         self._fill(message, text, caption, attachment, entities)
         message["edit_date"] = int(time.time())
         self._originals[message_id] = message
-        self.chats[user_id][message_id].text = text or caption or ""
+        self.chats[chat_id][message_id].text = text or caption or ""
         self._push(edited_message=message)
 
-    def press(self, user_id: int, label: str, message_id: int | None = None) -> str:
+    def press(
+        self, user_id: int, label: str, message_id: int | None = None, *, group: int | None = None
+    ) -> str:
         """Press the newest button with this label. Returns the id for `answers`."""
-        shown = self.chats.get(user_id, {})
+        shown = self.chats.get(group or user_id, {})
         candidates = [shown[message_id]] if message_id else reversed(shown.values())
         for message in candidates:
             for button in (button for row in message.buttons for button in row):
                 if button["text"] == label:
-                    return self._press(user_id, message, button["callback_data"])
-        raise LookupError(f"no button {label!r} in chat {user_id}: {self.chat(user_id)}")
+                    return self._press(user_id, message, button["callback_data"], group)
+        chat_id = group or user_id
+        raise LookupError(f"no button {label!r} in chat {chat_id}: {self.chat(chat_id)}")
 
-    def press_data(self, user_id: int, message_id: int, data: str) -> str:
+    def press_data(self, user_id: int, message_id: int, data: str, *, group: int | None = None) -> str:
         """Press a button that the chat no longer shows, as on a phone without a connection."""
-        return self._press(user_id, ShownMessage(message_id, True), data)
+        return self._press(user_id, ShownMessage(message_id, True), data, group)
 
     def delete(self, user_id: int, message_id: int) -> None:
         del self.chats[user_id][message_id]
@@ -284,11 +322,16 @@ class FakeTelegram:
 
     # Inside
 
+    def _where(self, chat_id: int) -> dict:
+        """The chat of a message, and its topic if there is one."""
+        if chat_id in self.groups:
+            return {"chat": self.groups[chat_id]} | self._topics[chat_id]
+        first_name = self.people[chat_id]["first_name"]
+        return {"chat": {"id": chat_id, "type": "private", "first_name": first_name}}
+
     def _new_message(self, chat_id: int) -> dict:
         self._last_message += 1
-        person = self.people[chat_id]
-        chat = {"id": chat_id, "type": "private", "first_name": person["first_name"]}
-        return {"message_id": self._last_message, "date": int(time.time()), "chat": chat, "from": person}
+        return {"message_id": self._last_message, "date": int(time.time())} | self._where(chat_id)
 
     def _fill(
         self,
@@ -334,10 +377,12 @@ class FakeTelegram:
         # Telegram repeats an animation as a document for old clients.
         return {type: info, "document": info} if type == "animation" else {type: info}
 
-    def _press(self, user_id: int, message: ShownMessage, data: str) -> str:
+    def _press(self, user_id: int, message: ShownMessage, data: str, group: int | None = None) -> str:
         self._last_callback += 1
         callback_id = str(self._last_callback)
-        base = {"chat": {"id": user_id, "type": "private"}, "from": BOT, "date": int(time.time())}
+        base = self._where(group or user_id) | {"from": BOT, "date": int(time.time())}
+        if message.buttons:
+            base["reply_markup"] = {"inline_keyboard": message.buttons}
         self._push(
             callback_query={
                 "id": callback_id,
@@ -375,13 +420,15 @@ class FakeTelegram:
             if chat_id is not None:
                 if chat_id in self.blocked:
                     raise ApiError("bot was blocked by the user", 403)
-                if chat_id not in self.people:
+                if new_id := self._upgraded.get(chat_id):
+                    raise ApiError("group chat was upgraded to a supergroup chat", migrate_to_chat_id=new_id)
+                if chat_id not in self.people and chat_id not in self.groups:
                     raise ApiError("chat not found")
             result = await method(parameters)
         except ApiError as error:
             answer = {"ok": False, "error_code": error.code, "description": str(error)}
-            if error.retry_after:
-                answer["parameters"] = {"retry_after": error.retry_after}
+            if error.parameters:
+                answer["parameters"] = error.parameters
             return web.json_response(answer, status=error.code)
         return web.json_response({"ok": True, "result": result})
 
@@ -419,7 +466,44 @@ class FakeTelegram:
         return True
 
     async def _api_setMyCommands(self, parameters: dict) -> bool:
-        self.commands = json.loads(parameters["commands"])
+        commands = json.loads(parameters["commands"])
+        scope = json.loads(parameters.get("scope") or "{}")
+        if "chat_id" in scope:
+            self.chat_commands[scope["chat_id"]] = commands
+        else:
+            self.commands = commands
+        return True
+
+    async def _api_getMyName(self, parameters: dict) -> dict:
+        return {"name": self.profile.get("name", "Fake bot")}
+
+    async def _api_setMyName(self, parameters: dict) -> bool:
+        return self._set_profile("name", parameters["name"], 64)
+
+    async def _api_getMyShortDescription(self, parameters: dict) -> dict:
+        return {"short_description": self.profile.get("short_description", "")}
+
+    async def _api_setMyShortDescription(self, parameters: dict) -> bool:
+        return self._set_profile("short_description", parameters["short_description"], 120)
+
+    async def _api_getMyDescription(self, parameters: dict) -> dict:
+        return {"description": self.profile.get("description", "")}
+
+    async def _api_setMyDescription(self, parameters: dict) -> bool:
+        return self._set_profile("description", parameters["description"], 512)
+
+    def _set_profile(self, key: str, value: str, limit: int) -> bool:
+        if len(value) > limit:
+            raise ApiError(f"{key} is too long")
+        self.profile[key] = value
+        return True
+
+    async def _api_getUserProfilePhotos(self, parameters: dict) -> dict:
+        return {"total_count": int("photo" in self.profile), "photos": []}
+
+    async def _api_setMyProfilePhoto(self, parameters: dict) -> bool:
+        photo = json.loads(parameters["photo"])["photo"]
+        self.profile["photo"] = parameters[photo.removeprefix("attach://")]
         return True
 
     def _show(self, parameters: dict, text: str, **extra: object) -> dict:
@@ -454,7 +538,7 @@ class FakeTelegram:
         if not data:
             raise ApiError("file must be non-empty")
         file_id = self.add_file(data, kind)
-        message = self._show(parameters, caption, media=kind, file=data)
+        message = self._show(parameters, caption, media=kind, file=data, raw=parameters.get("caption", ""))
         return message | self._attachment(kind, file_id)
 
     async def _api_sendPhoto(self, parameters: dict) -> dict:
@@ -463,25 +547,53 @@ class FakeTelegram:
     async def _api_sendVideo(self, parameters: dict) -> dict:
         return await self._send_file("video", parameters)
 
-    async def _api_editMessageText(self, parameters: dict) -> dict:
-        chat_id, message_id = int(parameters["chat_id"]), int(parameters["message_id"])
-        shown = self.chats.get(chat_id, {}).get(message_id)
+    def _editable(self, parameters: dict) -> ShownMessage:
+        shown = self.chats.get(int(parameters["chat_id"]), {}).get(int(parameters["message_id"]))
         if shown is None:
             raise ApiError("message to edit not found")
-        if not shown.from_bot or shown.media:
+        if not shown.from_bot:
             raise ApiError("message can't be edited")
+        return shown
+
+    async def _api_editMessageText(self, parameters: dict) -> dict:
+        shown = self._editable(parameters)
+        if shown.media:
+            raise ApiError("there is no text in the message to edit")
         text = self._visible(parameters, "text", MAX_TEXT)
         if not text:
             raise ApiError("message text is empty")
+        return self._change(parameters, shown, text, parameters["text"]) | {"text": text}
+
+    async def _api_editMessageCaption(self, parameters: dict) -> dict:
+        shown = self._editable(parameters)
+        if not shown.media:
+            raise ApiError("there is no caption in the message to edit")
+        caption = self._visible(parameters, "caption", MAX_CAPTION)
+        return self._change(parameters, shown, caption, parameters.get("caption", ""))
+
+    async def _api_editMessageMedia(self, parameters: dict) -> dict:
+        shown, media = self._editable(parameters), json.loads(parameters["media"])
+        caption = self._visible(media, "caption", MAX_CAPTION)
+        data = parameters.get(media["media"].removeprefix("attach://"))
+        if not data:
+            raise ApiError("file must be non-empty")
+        shown.media, shown.file, shown.raw = media["type"], data, ""
+        return self._change(parameters, shown, caption, media.get("caption", ""))
+
+    async def _api_editMessageReplyMarkup(self, parameters: dict) -> dict:
+        shown = self._editable(parameters)
+        return self._change(parameters, shown, shown.text, shown.raw)
+
+    def _change(self, parameters: dict, shown: ShownMessage, text: str, raw: str) -> dict:
         buttons = check_markup(parameters.get("reply_markup"))
-        if (shown.raw, shown.buttons) == (parameters["text"], buttons):
+        if (shown.raw, shown.buttons) == (raw, buttons):
             raise ApiError(
                 "message is not modified: specified new message content and reply markup are exactly "
                 "the same as a current content and reply markup of the message"
             )
-        shown.text, shown.raw, shown.buttons = text, parameters["text"], buttons
-        chat = {"id": chat_id, "type": "private"}
-        return {"message_id": message_id, "date": int(time.time()), "chat": chat, "from": BOT, "text": text}
+        shown.text, shown.raw, shown.buttons = text, raw, buttons
+        where = self._where(int(parameters["chat_id"]))
+        return {"message_id": shown.id, "date": int(time.time()), "from": BOT} | where
 
     async def _api_deleteMessage(self, parameters: dict) -> bool:
         if self.chats.get(int(parameters["chat_id"]), {}).pop(int(parameters["message_id"]), None) is None:

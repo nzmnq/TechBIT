@@ -1,19 +1,33 @@
 # Shared by every machine. compose.override.yaml adds what only the local Mac needs.
 name: techbit
 
+# An outage writes hundreds of megabytes an hour, and Docker itself never deletes old lines.
+x-logs: &logs
+  driver: json-file
+  options: { max-size: 20m, max-file: "5" }
+
 x-backend: &backend
   image: ${BACKEND_IMAGE:-techbit-backend:local}
   restart: unless-stopped
   init: true
+  logging: *logs
+  stop_grace_period: 10s # an open page of the panel holds a stop for up to 8 s
   security_opt: ["no-new-privileges:true"]
   environment: &backend-env
     POSTGRES_HOST: db
     POSTGRES_USER: techbit
     POSTGRES_DB: techbit
     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
-    API_URL: ${API_URL:-http://localhost:8000}
-    SITE_URL: ${SITE_URL:-http://localhost:3000}
+    API_URL: ${API_URL:-http://api.localhost}
+    PANEL_URL: ${PANEL_URL:-http://panel.localhost}
+    SITE_URL: ${SITE_URL:-http://dev.localhost}
     SITE_CHECK_URL: ${SITE_CHECK_URL:-}
+    ALARM_CHAT_ID: ${ALARM_CHAT_ID:-}
+    PLACE_DAYS: ${PLACE_DAYS:-365}
+    # Whose X-Forwarded-For uvicorn believes: the networks of Docker. Only `door` lets people in, and it
+    # writes the header itself. So never open a port of api or panel: a made-up address would get around
+    # the limit of failed logins.
+    FORWARDED_ALLOW_IPS: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
   volumes:
     - media:/data/media
 
@@ -21,6 +35,7 @@ services:
   db:
     image: postgres:17
     restart: unless-stopped
+    logging: *logs
     environment:
       POSTGRES_USER: techbit
       POSTGRES_DB: techbit
@@ -41,16 +56,24 @@ services:
       db:
         condition: service_healthy
 
+  # Webhooks for articles.
   api:
     <<: *backend
-    depends_on:
+    depends_on: &migrated
       migrate:
         condition: service_completed_successfully
-    healthcheck:
+    healthcheck: &answers
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
       interval: 10s
       timeout: 4s
       retries: 6
+
+  # The dispatcher panel and the records from cabs. Exactly one instance: it keeps the queue of cabs in memory.
+  panel:
+    <<: *backend
+    command: ["uvicorn", "app.panel:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "8"]
+    depends_on: *migrated
+    healthcheck: *answers
 
   # Exactly one instance: Telegram gives updates to a single reader per bot token.
   bot:
@@ -61,9 +84,34 @@ services:
       # Only here: the other containers do not need the token.
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_API_URL: ${TELEGRAM_API_URL:-https://api.telegram.org}
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
+    depends_on: *migrated
+
+  # The only way in. The names are in door/Caddyfile.
+  door:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    logging: *logs
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./door:/etc/caddy:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 10s
+      timeout: 4s
+      retries: 6
+
+  # Cloudflare Tunnel for a server at home: COMPOSE_PROFILES=tunnel in .env. It opens no ports.
+  tunnel:
+    profiles: ["tunnel"]
+    image: cloudflare/cloudflared:2026.12.2
+    restart: unless-stopped
+    logging: *logs
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on: [door]
 
 volumes:
   db:

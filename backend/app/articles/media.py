@@ -161,10 +161,8 @@ async def convert(kind: BlockKind, source: Path, media_dir: Path, stem: str) -> 
 
 
 def remove_files(media_dir: Path, draft_id: int) -> None:
-    try:
-        shutil.rmtree(media_dir / str(draft_id))
-    except FileNotFoundError:
-        pass
+    """A converter may be writing into the folder right now. The worker removes the rest after it."""
+    shutil.rmtree(media_dir / str(draft_id), ignore_errors=True)
 
 
 def remove_file(media_dir: Path, *paths: str | None) -> None:

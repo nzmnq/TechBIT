@@ -63,6 +63,58 @@ async def test_blocks_keep_order_and_album_stays_above_its_text(sessions, people
         assert draft.card_due_at and draft.card_resend
 
 
+async def test_photos_with_one_position_change_places(sessions, people):
+    """Photos of an album that come after its text have the same position."""
+    admin, _ = people
+    async with sessions() as session:
+        draft = await service.create(session, author=await session.merge(admin))
+        service.add_media(draft, BlockKind.PHOTO, album="a", telegram=(1, 1), telegram_file_id="1")
+        service.add_text(draft, "Текст альбому", album="a", telegram=(1, 1))
+        for number in (2, 3):
+            source = {"telegram": (1, number), "telegram_file_id": str(number)}
+            service.add_media(draft, BlockKind.PHOTO, album="a", **source)
+        service.add_media(draft, BlockKind.PHOTO, telegram=(1, 4), telegram_file_id="4")
+        await session.commit()
+        ids = {block.telegram_file_id: block.id for block in draft.blocks}
+        draft_id = draft.id
+    async with sessions() as session:
+        draft = await service.get(session, draft_id)
+        assert [b.telegram_file_id for b in draft.blocks] == ["1", "2", "3", None, "4"]
+        assert draft.blocks[1].position == draft.blocks[2].position
+        await service.swap_photos(session, draft, admin, ids["2"], ids["4"])
+        await session.commit()
+        seen = [(b.telegram_file_id, b.album) for b in draft.blocks]
+    async with sessions() as session:
+        draft = await service.get(session, draft_id)
+        # An album is a part of the place.
+        assert [(b.telegram_file_id, b.album) for b in draft.blocks] == seen
+        assert seen == [("1", "a"), ("4", "a"), ("3", "a"), (None, "a"), ("2", None)]
+
+
+async def test_drafts_that_do_not_fit_together_stay_apart(sessions, people, monkeypatch):
+    admin, _ = people
+    monkeypatch.setattr(service, "MAX_BLOCKS", 3)
+    async with sessions() as session:
+        older = await service.create(session, author=await session.merge(admin))
+        newer, _ = await service.set_apart(session, older, [])
+        for draft in (older, newer):
+            service.add_text(draft, "Перший")
+            service.add_text(draft, "Другий")
+        await session.commit()
+        ids = older.id, newer.id
+    async with sessions() as session:
+        with pytest.raises(DraftError, match="до 3 частин"):
+            await service.join(session, await service.get(session, ids[1]), admin)
+    async with sessions() as session:
+        older, newer = [await service.get(session, draft_id) for draft_id in ids]
+        assert [len(draft.blocks) for draft in (older, newer)] == [2, 2]
+        assert (newer.status, newer.asks_draft_id) == (Status.COLLECTING, older.id)
+        with pytest.raises(DraftError, match="Спершу треба вибрати"):
+            await service.approve(session, newer, admin)
+        await service.keep_apart(session, newer, admin)
+        await service.submit(session, newer, admin)
+
+
 async def test_pending_media_blocks_publishing(sessions, people):
     admin, _ = people
     async with sessions() as session:

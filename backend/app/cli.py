@@ -2,16 +2,22 @@
 
 import argparse
 import asyncio
+import getpass
+import secrets
 import sys
 import uuid
 from datetime import datetime
+from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.articles.rules import SITE_AUTHORS
 from app.config import get_settings
 from app.db import make_sessions
+from app.fleet import auth
+from app.fleet import service as fleet
+from app.fleet.models import Dispatcher
 from app.hooks import service as hooks
 from app.users.models import Role, User
 
@@ -140,6 +146,45 @@ async def webhook_revoke(session: AsyncSession, args: argparse.Namespace) -> Non
     print(f"Вебхук «{webhook.name}» вимкнено. Його адреса більше не працює.")
 
 
+def _ask_password() -> str:
+    if not sys.stdin.isatty():
+        return sys.stdin.readline().rstrip("\r\n")
+    password = getpass.getpass(f"Пароль, від {auth.MIN_PASSWORD} знаків (на екрані його не видно): ")
+    if getpass.getpass("Ще раз: ") != password:
+        raise CliError("Паролі не збігаються.")
+    return password
+
+
+async def dispatcher_add(session: AsyncSession, args: argparse.Namespace) -> None:
+    created = await auth.set_password(session, args.login, _ask_password())
+    done = "може входити в панель" if created else "має новий пароль, попередні входи завершено"
+    print(f"{args.login.strip()} {done}: {get_settings().panel_url.rstrip('/')}/panel/")
+
+
+async def dispatcher_list(session: AsyncSession, args: argparse.Namespace) -> None:
+    people = list(await session.scalars(select(Dispatcher).order_by(Dispatcher.login)))
+    if not people:
+        print("Диспетчерів ще немає.")
+    for person in people:
+        print(person.login, f"створено {_time(person.created_at)}", sep="  ")
+
+
+async def dispatcher_remove(session: AsyncSession, args: argparse.Namespace) -> None:
+    login = args.login.strip()
+    removed = await session.execute(delete(Dispatcher).where(Dispatcher.login == login))
+    if not removed.rowcount:
+        raise CliError("Такого диспетчера немає. Усіх показує команда dispatcher list.")
+    print(f"{login} більше не може входити в панель.")
+
+
+async def simulator(session: AsyncSession, args: argparse.Namespace) -> None:
+    key = secrets.token_hex(16)
+    await fleet.add_simulator(session, args.dev_id, key)
+    await session.commit()  # before the file: with a key from it the simulator can start at once
+    args.key_file.write_text(key)
+    print(f"Екран {args.dev_id} симулятора має новий ключ.")
+
+
 def parse(argv: list[str] | None = None) -> argparse.Namespace:
     argparse._ = lambda phrase: PHRASES.get(phrase, phrase)
     parser = argparse.ArgumentParser(prog="python -m app.cli", description="Керування бекендом TechBIT.")
@@ -161,6 +206,22 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
 
     command = commands.add_parser("users", help="показати всіх користувачів")
     command.set_defaults(run=users)
+
+    dispatcher = commands.add_parser("dispatcher", help="люди, які входять у панель диспетчера")
+    actions = dispatcher.add_subparsers(metavar="дія", dest="action", required=True)
+    command = actions.add_parser("add", help="додати людину або дати їй новий пароль")
+    command.add_argument("login", help="логін для входу")
+    command.set_defaults(run=dispatcher_add)
+    command = actions.add_parser("list", help="показати всіх")
+    command.set_defaults(run=dispatcher_list)
+    command = actions.add_parser("remove", help="забрати доступ")
+    command.add_argument("login", help="логін з команди dispatcher list")
+    command.set_defaults(run=dispatcher_remove)
+
+    command = commands.add_parser("simulator", help="дати симулятору екран і новий ключ (запускає Docker)")
+    command.add_argument("key_file", type=Path, help="куди записати ключ")
+    command.add_argument("--dev-id", default="CAB_C30001", help="id екрана в tools/device_sim")
+    command.set_defaults(run=simulator)
 
     webhook = commands.add_parser("webhook", help="адреси, на які програми надсилають дописи")
     actions = webhook.add_subparsers(metavar="дія", dest="action", required=True)
@@ -188,5 +249,5 @@ async def run(args: argparse.Namespace) -> None:
 if __name__ == "__main__":
     try:
         asyncio.run(run(parse()))
-    except (CliError, hooks.HookError) as error:
+    except (CliError, hooks.HookError, auth.AuthError, fleet.FleetError) as error:
         sys.exit(f"Помилка: {error}")
