@@ -302,8 +302,9 @@ async def test_broken_sensor_on_a_weak_radio_is_one_alarm(fleet):
 
 async def test_cab_with_erased_memory_counts_from_the_beginning_again(fleet):
     await fleet.send(record("1-7", ts=ago(days=30)))
-    for _ in range(2):  # the second one is a real repeat
-        assert (await fleet.send(alarm("1-7", ts=ago(minutes=1))))["ack"] == ["1-7"]
+    repeated = alarm("1-7", ts=ago(minutes=1))  # made once: a new second would make it another record
+    for _ in range(2):
+        assert (await fleet.send(repeated))["ack"] == ["1-7"]
     assert (await fleet.truck())["severity"] == 3
     assert len(await fleet.alerts()) == 1
 
