@@ -224,6 +224,8 @@ void CabState::init(uint32_t cabId24, uint32_t bootCount, const char* fwVersion)
     settingsDirty_      = false;
     pairingDirty_       = false;
     selftestRequested_  = false;
+    savedRed_           = SavedRedAlarms{};
+    savedRedMs_         = 0U;
     lastStateRecordMs_  = 0U;
     lastUpdateMs_       = 0U;
 
@@ -330,6 +332,8 @@ void CabState::setDemoMode(bool enabled) {
         rebuildWheelGrid();
     }
     screen_ = pairing_.isTractorBound() ? SCR_MAIN : SCR_UNCONFIGURED;
+    const SavedRedAlarms saved = savedRed_; // The demo was no answer to a real alarm
+    restoreRedAlarms(saved);
 }
 
 void CabState::setPairedTractor(uint32_t moduleId24, const char* assetId) {
@@ -949,6 +953,9 @@ void CabState::refreshHeldAlarm(const UnitTelemetryState& u, bool isTrailer, Hel
         for (int k = 0; k < kMaxWheelsPerUnit; ++k) {
             if (!yellow && (still & wheelBit(base + k)) == 0U) held.vibReason[k] = 0U;
         }
+    } else if (((held.redWheelMask | heldRedMask_ | calmingMask_ | checkBearingMask_) & unitMask) != 0U) {
+        // Not heard since power-on: an alarm from flash goes on until the module or the driver says something
+        holdRedAlarms(unitMask, held.redWheelMask, held.redWheelMask, held);
     } else {
         held = HeldAlarmInfo{};
     }
@@ -1808,6 +1815,88 @@ bool CabState::consumeSelftestRequest() {
     const bool v = selftestRequested_;
     selftestRequested_ = false;
     return v;
+}
+
+SavedRedAlarms CabState::collectRedAlarms() const {
+    SavedRedAlarms s{};
+    const uint16_t danger = moduleRedMask() & ~ackedRedMask_;
+    const uint16_t waits  = danger | heldRedMask_;
+    if (waits == 0U) return s;
+    s.version     = SavedRedAlarms::kVersion;
+    s.shownWheel  = activeRedWheelIdx_;
+    s.waitsMask   = waits;
+    s.dangerMask  = danger;
+    s.tractorId24 = tractor_.moduleId24;
+    s.trailerId24 = trailer_.moduleId24;
+    for (int i = 0; i < kMaxTotalWheels; ++i) {
+        if ((waits & wheelBit(i)) == 0U) continue;
+        const HeldAlarmInfo&   held = (i >= kMaxWheelsPerUnit) ? heldTrailer_ : heldTractor_;
+        const int              k    = i % kMaxWheelsPerUnit;
+        SavedRedAlarms::Wheel& w    = s.wheels[i];
+        if (held.wheelTempValid[k]) {
+            w.flags      = SavedRedAlarms::kTempValid;
+            w.tempDeciC  = static_cast<int16_t>(std::lround(held.wheelTempC[k] * 10.0f));
+            w.deltaDeciC = static_cast<int16_t>(std::lround(held.wheelDeltaC[k] * 10.0f));
+        }
+        if (held.partnerSeen[k]) w.flags |= SavedRedAlarms::kPartner;
+        w.vibRmsX100 = static_cast<uint16_t>(std::lround(held.wheelVibRms[k] * 100.0f));
+        w.alarmId    = held.redAlarmId[k];
+        w.reason     = held.redReason[k];
+        w.vibReason  = held.vibReason[k];
+    }
+    return s;
+}
+
+bool CabState::consumeRedAlarmsDirty(SavedRedAlarms& out, uint32_t nowMs) {
+    if (demoMode_) return false; // The real alarm stays in flash until the demo is over
+    out = collectRedAlarms();
+    if (std::memcmp(&out, &savedRed_, sizeof(out)) == 0) return false;
+    bool isNews = out.waitsMask != savedRed_.waitsMask || out.dangerMask != savedRed_.dangerMask ||
+                  out.tractorId24 != savedRed_.tractorId24 || out.trailerId24 != savedRed_.trailerId24;
+    for (int i = 0; i < kMaxTotalWheels; ++i) {
+        const SavedRedAlarms::Wheel& a = out.wheels[i];
+        const SavedRedAlarms::Wheel& b = savedRed_.wheels[i];
+        // The first word about vibration cannot wait: "check the bearing" depends on it
+        isNews = isNews || a.alarmId != b.alarmId || (a.vibReason != 0U) != (b.vibReason != 0U);
+    }
+    if (!isNews && nowMs - savedRedMs_ < kRedFiguresSaveMs) return false; // Flash wears out
+    savedRed_   = out;
+    savedRedMs_ = nowMs;
+    return true;
+}
+
+void CabState::restoreRedAlarms(const SavedRedAlarms& saved) {
+    savedRed_ = saved; // What is dropped below is then cleared in flash too
+    if (saved.version != SavedRedAlarms::kVersion) return;
+    bool any = false;
+    for (int i = 0; i < kMaxTotalWheels; ++i) {
+        const bool     isTrailer = (i >= kMaxWheelsPerUnit);
+        const uint32_t ours      = isTrailer ? trailer_.moduleId24 : tractor_.moduleId24;
+        const uint32_t owner     = isTrailer ? saved.trailerId24 : saved.tractorId24;
+        if ((saved.waitsMask & wheelBit(i)) == 0U || ours == 0U || ours != owner) continue;
+        const SavedRedAlarms::Wheel& w    = saved.wheels[i];
+        HeldAlarmInfo&               held = isTrailer ? heldTrailer_ : heldTractor_;
+        const int                    k    = i % kMaxWheelsPerUnit;
+        held.wheelTempValid[k] = (w.flags & SavedRedAlarms::kTempValid) != 0U;
+        held.partnerSeen[k]    = (w.flags & SavedRedAlarms::kPartner) != 0U;
+        held.wheelTempC[k]     = static_cast<float>(w.tempDeciC) * 0.1f;
+        held.wheelDeltaC[k]    = static_cast<float>(w.deltaDeciC) * 0.1f;
+        held.wheelVibRms[k]    = static_cast<float>(w.vibRmsX100) * 0.01f;
+        held.redAlarmId[k]     = w.alarmId;
+        held.redReason[k]      = w.reason;
+        held.vibReason[k]      = w.vibReason;
+        if ((saved.dangerMask & wheelBit(i)) != 0U) {
+            held.redWheelMask |= wheelBit(i); // The last word was "danger", so the siren sounds until there is a better one
+        } else {
+            heldRedMask_ |= wheelBit(i);
+        }
+        any = true;
+    }
+    if (!any) return;
+    if (saved.shownWheel >= 0 && saved.shownWheel < kMaxTotalWheels) activeRedWheelIdx_ = saved.shownWheel;
+    rebuildWheelGrid();
+    evaluateAlarmsAndBuzzer(lastUpdateMs_);
+    stoppedDuringRed_ = true; // The screen goes dark with the engine: driving off counts as "drove off with a red alarm"
 }
 
 blelr2::CabPayloadV3 CabState::buildCabPayload(uint32_t nowMs) const {

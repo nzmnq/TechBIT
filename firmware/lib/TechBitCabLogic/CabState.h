@@ -38,6 +38,7 @@ static constexpr uint16_t kMaxPlausibleSpeedX10   = 2200U;   // 220 km/h, the sa
 static constexpr uint8_t  kUnboundRecordBurst     = 6U;      // Alarms of other trucks: this many at once...
 static constexpr uint8_t  kSensorRecordBurst      = 4U;      // Cut and repaired sensors: this many at once...
 static constexpr uint32_t kRecordRefillMs         = 60000U;  // ...and then one a minute
+static constexpr uint32_t kRedFiguresSaveMs       = 60000U;  // New figures of a saved red alarm go to flash this often
 
 enum WheelVisualState : uint8_t {
     WHL_NO_SENSOR   = 0, // Axle without sensors, e.g. the lift axle of a trailer (thin outline, no text)
@@ -227,6 +228,34 @@ struct CabSnapshot {
     uint32_t          snapshotMs;
 };
 
+// The red alarms that wait for the driver's "heard", as flash keeps them while the screen has no power. All zeros: none.
+struct SavedRedAlarms {
+    static constexpr uint8_t kVersion   = 1U;
+    static constexpr uint8_t kTempValid = 0x01U;
+    static constexpr uint8_t kPartner   = 0x02U;
+
+    struct Wheel {
+        int16_t  tempDeciC;
+        int16_t  deltaDeciC; // -10 = not measured
+        uint16_t vibRmsX100;
+        uint16_t alarmId;
+        uint8_t  reason;
+        uint8_t  vibReason;
+        uint8_t  flags;
+        uint8_t  reserved;
+    };
+
+    uint8_t  version;
+    int8_t   shownWheel;  // The one on the screen
+    uint16_t waitsMask;   // Wheels that wait for "heard"
+    uint16_t dangerMask;  // ...and those of them that were still red by the last word of their module
+    uint16_t reserved;
+    uint32_t tractorId24; // The alarm belongs to the module, not to the place in the scheme
+    uint32_t trailerId24;
+    Wheel    wheels[kMaxTotalWheels];
+};
+static_assert(sizeof(SavedRedAlarms) == 208U, "The layout is stored in flash: change kVersion together with it");
+
 // The modem task stamps GNSS with its own millis(), often a few ms after the caller took nowMs.
 // A plain unsigned age would wrap around to 2^32 then, so updates up to 1 s "in the future"
 // count as fresh while updates older than 10 s are rejected as stale.
@@ -290,6 +319,12 @@ public:
     bool consumeSettingsDirty();
     bool consumePairingDirty();
     bool consumeSelftestRequest();
+
+    // A red alarm that nobody has answered outlives a restart of the cab. Returns true when `out` has to go to flash:
+    // at once when an alarm comes, calms down or is answered, once a minute when only its figures change.
+    bool consumeRedAlarmsDirty(SavedRedAlarms& out, uint32_t nowMs);
+    // After power-on, when the pairing is known. Alarms of modules that are not ours any more are dropped.
+    void restoreRedAlarms(const SavedRedAlarms& saved);
 
     const PairingManager& pairing() const { return pairing_; }
     // UTC from fresh GNSS or the network, 0 when unknown
@@ -357,6 +392,7 @@ private:
     uint16_t moduleRedMask() const { return heldTractor_.redWheelMask | heldTrailer_.redWheelMask; }
     void showWheelAlarm(int8_t wheelIdx, uint8_t severity);
     void closeRedAlarm();
+    SavedRedAlarms collectRedAlarms() const;
 
     struct PreDemoBackup {
         bool     valid;
@@ -468,6 +504,8 @@ private:
     bool                settingsDirty_;
     bool                pairingDirty_;
     bool                selftestRequested_;
+    SavedRedAlarms      savedRed_;             // What flash has
+    uint32_t            savedRedMs_;
     uint32_t            lastStateRecordMs_;
     uint32_t            lastUpdateMs_;
 
