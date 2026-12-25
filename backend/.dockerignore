@@ -7,3 +7,4 @@ backups
 **/*.sql
 **/*.sql.gz
 **/__pycache__
+**/.DS_Store

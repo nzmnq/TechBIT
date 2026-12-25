@@ -151,7 +151,7 @@ async def test_unsafe_address_is_refused(site, settings, tmp_path, slug):
 
 def test_not_configured(settings):
     assert make_publisher(settings.model_copy(update={"site_media_dir": None})) is None
-    assert page_url(settings, "one") == "http://localhost:3000/statti/one/"
+    assert page_url(settings, "one") == "http://dev.localhost/statti/one/"
 
 
 # Publishing

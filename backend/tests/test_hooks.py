@@ -403,7 +403,7 @@ async def test_webhook_names_and_revoking(sessions):
         webhook, url = await hooks.create_webhook(session, "  Мій   бот ", None)
         token = url.rpartition("/")[2]
         assert webhook.name == "Мій бот"
-        assert url == f"http://localhost:8000/api/webhooks/{webhook.id}/{token}"
+        assert url == f"http://api.localhost/api/webhooks/{webhook.id}/{token}"
         assert token not in webhook.token_hash and len(webhook.token_hash) == 64
         assert await hooks.list_active(session) == [webhook]
         await hooks.revoke(session, webhook.id)

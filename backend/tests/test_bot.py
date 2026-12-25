@@ -316,7 +316,7 @@ async def test_article_with_album_and_video(telegram, people, sessions, settings
     assert not list((settings.media_dir / "1").glob("in-*"))
 
     await admin.send("Опублікувати")
-    page = await admin.sees("http://localhost:3000/statti/", buttons=["Зняти з сайту"])
+    page = await admin.sees("http://dev.localhost/statti/", buttons=["Зняти з сайту"])
     slug = page.text.rstrip("/").rsplit("/", 1)[-1]
     article = (settings.site_articles_dir / f"{slug}.md").read_text()
     assert TITLE in article and "Датчик на колесі" in article

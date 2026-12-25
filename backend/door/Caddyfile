@@ -1,0 +1,42 @@
+# The only door to the containers: one port, a name for each part. DOMAIN is localhost on the Mac.
+# A server gets https from Cloudflare Tunnel, so the names here are plain http.
+{
+	auto_https off
+	servers {
+		# The tunnel names the real client in this header. Without it all people would share one
+		# address, and ten wrong passwords of a stranger would lock out everybody.
+		trusted_proxies static private_ranges
+		client_ip_headers Cf-Connecting-Ip
+	}
+}
+
+(to) {
+	reverse_proxy {args[0]} {
+		header_up X-Forwarded-For {client_ip}
+	}
+}
+
+http://panel.{$DOMAIN:localhost} {
+	import to panel:8000
+}
+
+http://api.{$DOMAIN:localhost} {
+	import to api:8000
+}
+
+http://site.{$DOMAIN:localhost} {
+	import to site:8787
+}
+
+# Only on the Mac: through the tunnel nobody can ask for a name that ends with .localhost.
+http://dev.localhost {
+	import to site-dev:3000
+}
+
+http://sim.localhost {
+	import to simulator:8790
+}
+
+http://localhost {
+	redir http://panel.localhost{$DOOR_SUFFIX}/
+}

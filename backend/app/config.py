@@ -34,8 +34,8 @@ class Settings(BaseSettings):
     site_media_dir: Path | None = None
 
     # What people see in links.
-    site_url: str = "http://localhost:3000"
-    api_url: str = "http://localhost:8000"  # webhooks
+    site_url: str = "http://dev.localhost"
+    api_url: str = "http://api.localhost"  # webhooks
     panel_url: str = "http://panel.localhost"  # also for the screens in cabs
     # How the bot itself reaches the site; empty = do not check that the page opened.
     site_check_url: str = ""

@@ -1,5 +1,9 @@
 # Local development: images are built from this folder and the site runs next to the backend.
-# On a server, start only compose.yaml: docker compose -f compose.yaml up -d
+# On a server only compose.yaml is used: COMPOSE_FILE in .env, see README.md
+x-logs: &logs
+  driver: json-file
+  options: { max-size: 20m, max-file: "5" }
+
 services:
   migrate:
     build: &build
@@ -8,12 +12,14 @@ services:
 
   api:
     build: *build
-    ports: ["127.0.0.1:8000:8000"]
+
+  panel:
+    build: *build
 
   bot:
     build: *build
     environment:
-      SITE_CHECK_URL: http://site:3000
+      SITE_CHECK_URL: http://site-dev:3000
       SITE_ARTICLES_DIR: /site/articles
       SITE_MEDIA_DIR: /site/media
     volumes:
@@ -23,9 +29,32 @@ services:
   db:
     ports: ["127.0.0.1:5432:5432"]
 
+  door:
+    environment:
+      DOOR_SUFFIX: ${DOOR_PORT:+:${DOOR_PORT}}
+    ports: ["127.0.0.1:${DOOR_PORT:-80}:80"]
+
+  # The site as people get it: built, with the headers and the addresses of Cloudflare.
   site:
+    build: ./site
+    image: techbit-site:local
+    init: true
+    logging: *logs
+    volumes:
+      - ../website:/source:ro
+      - site_build:/work
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5m # the first start installs packages and builds everything
+
+  # The site while it is being written: a change is seen at once.
+  site-dev:
     image: node:22-slim
     init: true
+    logging: *logs
     working_dir: /site
     environment:
       NEXT_TELEMETRY_DISABLED: "1"
@@ -37,11 +66,50 @@ services:
           npm ci --no-audit --no-fund && cp package-lock.json node_modules/.installed-lock
         fi
         exec npx next dev --turbopack -H 0.0.0.0 -p 3000
-    ports: ["127.0.0.1:3000:3000"]
     volumes:
       - ../website:/site
       - site_modules:/site/node_modules
       - site_next:/site/.next
+
+  # A made-up truck with the real firmware. Its records take the same way as the ones from a cab.
+  # Starts only when asked: docker compose --profile sim up -d --build simulator
+  simulator:
+    profiles: ["sim"]
+    build:
+      context: ..
+      dockerfile: tools/device_sim/Dockerfile
+    image: techbit-simulator:local
+    init: true
+    logging: *logs
+    security_opt: ["no-new-privileges:true"]
+    command: ["--backend", "http://panel:8000", "--panel", "${PANEL_URL:-http://panel.localhost}", "--key-file", "/key/key"]
+    volumes:
+      - simulator_key:/key:ro
+    depends_on:
+      simulator-key:
+        condition: service_completed_successfully
+      panel:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8790/', timeout=3)"]
+      interval: 10s
+      timeout: 4s
+      retries: 6
+
+  # Registers the screen of the simulator and gives it a new key, then ends.
+  simulator-key:
+    profiles: ["sim"]
+    build: *build
+    image: ${BACKEND_IMAGE:-techbit-backend:local}
+    command: ["python", "-m", "app.cli", "simulator", "/data/simulator/key"]
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+    volumes:
+      - simulator_key:/data/simulator
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
 
   test:
     profiles: ["test"]
@@ -65,3 +133,5 @@ services:
 volumes:
   site_modules:
   site_next:
+  site_build:
+  simulator_key:
