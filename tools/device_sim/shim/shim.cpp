@@ -1,4 +1,5 @@
 // Linked into every firmware image: the parts of Arduino, FreeRTOS and Bluedroid that need state.
+#include <algorithm>
 #include <deque>
 #include <vector>
 

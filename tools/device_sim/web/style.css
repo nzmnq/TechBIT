@@ -22,7 +22,8 @@ a:hover,.link:hover{text-decoration:underline;text-underline-offset:3px}
 .hot{color:#9a3412}.warn{color:var(--warn)}.stop{color:var(--stop)}
 
 .stage{position:relative;overflow:clip}
-.top{position:absolute;left:32px;top:20px;right:32px;display:flex;align-items:center;gap:20px;z-index:4}
+.top{position:absolute;left:32px;top:20px;right:32px;display:flex;align-items:center;gap:20px;z-index:4;pointer-events:none}
+.top button{pointer-events:auto}
 .logo{font-size:27px;font-weight:800;line-height:1;letter-spacing:.005em;white-space:nowrap}
 .logo svg{width:.54em;height:.54em;margin:0 .015em;vertical-align:-.015em}
 .logo svg+svg{color:var(--heat)}
@@ -37,7 +38,8 @@ a:hover,.link:hover{text-decoration:underline;text-underline-offset:3px}
 .rig:not(.ready):not(.flat) #tags{visibility:hidden}
 .rig canvas,.rig svg{position:absolute;inset:0;width:100%;height:100%}
 .rig svg{pointer-events:none}
-#truck{cursor:grab;touch-action:pan-y;outline-offset:-4px}
+#truck{cursor:grab;outline-offset:-4px}
+#truck,.rig.ready .tag{touch-action:pan-y}
 .tag{position:absolute;left:0;top:0;padding:2px 6px;font-size:15px;display:flex;gap:5px;align-items:baseline;z-index:2;background:#dbe5ebd9;will-change:transform}
 .tag small{font-size:13px;color:#4a5a64}
 .tag:hover,.tag.hov{background:#fff}
@@ -75,7 +77,7 @@ input[type=range]::-moz-range-thumb{width:10px;height:20px;background:var(--ink)
 .dock .row h2{margin-bottom:10px}
 .dock .link{font-size:14px}
 .cab{position:relative;border-radius:6px;overflow:hidden;background:#000}
-.cab canvas{display:block;width:100%;cursor:ns-resize}
+.cab canvas{display:block;width:100%}
 #dim{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .25s ease-out}
 .ctrl{display:grid;grid-template-columns:34px 64px 34px minmax(0,1fr);gap:8px;align-items:center;margin-top:10px;-webkit-user-select:none;user-select:none}
 .ctrl button{display:grid;place-items:center;height:40px;border:1px solid #aebbc3;font-size:14px}
@@ -102,7 +104,7 @@ input[type=range]::-moz-range-thumb{width:10px;height:20px;background:var(--ink)
 .rule td:nth-child(2){text-align:right}
 .rule td:last-child{text-align:right;color:#5b6870;width:92px}
 .rule .yes .m,.rule .yes td:last-child{color:#9a3412}
-#whybar svg{display:block;width:100%;margin-top:22px;overflow:visible}
+#whybar svg{display:block;width:100%;height:34px;margin-top:22px;overflow:visible}
 #whybar text{font-size:13px}
 #disp{margin-bottom:8px}
 #disp time,#disp .s{color:#5b6870}

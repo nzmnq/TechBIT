@@ -284,23 +284,25 @@ export async function createRig(canvas, {onPick, onHover, onTurn, onDraw}) {
     return best;
   }
 
+  // The wheel labels lie above the canvas, so the box around both listens: the truck turns and zooms under them too
+  const box = canvas.parentElement;
   const at = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   const fingers = new Map();
   let start = null, moved = false, pinch = 0;
-  canvas.addEventListener('pointerdown', e => {
-    if (e.button) return;
+  box.addEventListener('pointerdown', e => {
+    if (e.button || e.ctrlKey) return; // Ctrl+click is the right click of a Mac: the menu opens and no release follows
     fingers.set(e.pointerId, at(e));
-    canvas.setPointerCapture(e.pointerId);
+    e.target.setPointerCapture(e.pointerId);
     if (fingers.size === 1) { start = [...at(e), e.timeStamp]; moved = false; vel.az = 0; } else pinch = spread();
   });
   const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]); };
-  canvas.addEventListener('pointermove', e => {
+  box.addEventListener('pointermove', e => {
     const p = at(e), was = fingers.get(e.pointerId);
-    if (!was) { const h = pick(...p); if (h !== st.hover) { st.hover = h; dirty = true; canvas.style.cursor = h >= 0 ? 'pointer' : 'grab'; onHover?.(h); } return; }
+    if (!was) { if (e.target !== canvas) return; const h = pick(...p); if (h !== st.hover) { st.hover = h; dirty = true; canvas.style.cursor = h >= 0 ? 'pointer' : 'grab'; onHover?.(h); } return; }
     fingers.set(e.pointerId, p);
     if (fingers.size === 2) { const s = spread(); zoom(s / (pinch || s)); pinch = s; moved = true; return; }
     if (!moved && Math.hypot(p[0] - start[0], p[1] - start[1]) < 5) return;
-    if (!moved) { moved = dragging = true; canvas.style.cursor = 'grabbing'; onTurn?.(); }
+    if (!moved) { moved = dragging = true; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; onTurn?.(); } // captured here, a turn never ends as a click on a label
     const da = -(p[0] - was[0]) * .0065, dt = Math.max(1, e.timeStamp - start[2]) / 1000;
     start[2] = e.timeStamp;
     goal.az += da;
@@ -309,15 +311,15 @@ export async function createRig(canvas, {onPick, onHover, onTurn, onDraw}) {
   });
   const up = e => {
     if (!fingers.delete(e.pointerId)) return;
-    if (e.type === 'pointerup' && !moved) { const w = pick(...at(e)); if (w >= 0) onPick(w); }
+    if (e.type === 'pointerup' && !moved && e.target === canvas) { const w = pick(...at(e)); if (w >= 0) onPick(w); }
     if (e.timeStamp - (start?.[2] ?? 0) > 80) vel.az = 0; // the hand stopped before it let go
     if (!fingers.size) { dragging = false; canvas.style.cursor = 'grab'; }
   };
-  canvas.addEventListener('pointerup', up);
-  canvas.addEventListener('pointercancel', up);
+  box.addEventListener('pointerup', up);
+  box.addEventListener('pointercancel', up);
   canvas.addEventListener('pointerleave', () => { if (st.hover >= 0) { st.hover = -1; dirty = true; } });
   const zoom = k => { goal.zoom = clamp(goal.zoom * k, .8, 3.4); };
-  canvas.addEventListener('wheel', e => { if (innerWidth <= 980 && !e.ctrlKey) return; e.preventDefault(); zoom(Math.exp(-clamp(e.deltaY, -60, 60) * .004)); onTurn?.(); }, {passive: false});
+  box.addEventListener('wheel', e => { if (innerWidth <= 980 && !e.ctrlKey) return; e.preventDefault(); zoom(Math.exp(-clamp(e.deltaY, -60, 60) * .004)); onTurn?.(); }, {passive: false});
   canvas.addEventListener('dblclick', e => { if (pick(...at(e)) < 0) home(); });
   canvas.addEventListener('keydown', e => {
     const k = {ArrowLeft: ['az', -.2], ArrowRight: ['az', .2], ArrowUp: ['el', .1], ArrowDown: ['el', -.1]}[e.key];

@@ -2,6 +2,9 @@
 """The «Дорога» sandbox: runs device_sim, the real cab_ingest server and the page, all on this computer.
 
     python3 server.py            then open http://127.0.0.1:8790
+
+With --backend the records go to the panel of backend/ instead of cab_ingest, the way a real cab sends them.
+Docker starts it like that, see Dockerfile.
 """
 from __future__ import annotations
 
@@ -19,7 +22,8 @@ import sys
 import tempfile
 import threading
 import time
-from urllib.request import urlopen
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 if sys.version_info < (3, 11):
     sys.exit("Потрібен Python 3.11 або новіший, як і для tools/cab_ingest. Він є в PlatformIO: запустіть run.sh")
@@ -31,6 +35,8 @@ SIM = HERE / "build" / "device_sim"
 DEVICE_KEY = "sim-test-device-key-0001"  # the same test key core/main.cpp types into the cab; opens nothing real
 START = ["warm 15", "drive on"]
 OUR_AXLES = ("tr", "tl")
+CAB = "CAB_C30001"
+PAST = 2 * 3600  # with --backend a trip starts so long ago: there is time to drive at x10 without records from the future
 
 
 def read_frames(stream):
@@ -57,8 +63,9 @@ def compact(h: dict) -> dict:
 class Trip:
     """One running simulation and everything it has produced so far."""
 
-    def __init__(self, ingest_port: int, epoch: float, publish) -> None:
+    def __init__(self, ingest_port: int, epoch: float, publish, backend: Backend | None = None) -> None:
         self.publish = publish
+        self.backend = backend
         self.history: list[dict] = []
         self.events: deque = deque(maxlen=4000)
         self.log: list[tuple[float, str]] = []  # what the user did and when, for a replay
@@ -75,6 +82,8 @@ class Trip:
         for kind, data in read_frames(self.proc.stdout):
             if kind == "J":
                 self.state = data
+                if self.backend:
+                    self._keep_time(json.loads(data))
                 self.publish("state", data)
             elif kind == "S":
                 self.screen, self.screen_seq = data, self.screen_seq + 1
@@ -93,6 +102,12 @@ class Trip:
                 self.events.append(e)
                 self.publish("log", data)
 
+    def _keep_time(self, state: dict) -> None:
+        """The panel refuses a time from the future, so a fast trip slows down when it reaches the present."""
+        self.backend.now = self.epoch + state["t"]
+        if state["speed"] > 1 and self.backend.now >= time.time():
+            self.send("speed 1")
+
     def send(self, line: str) -> None:
         with self.lock:
             self.proc.stdin.write(line.encode() + b"\n")
@@ -107,25 +122,31 @@ class Trip:
 
 
 class Sandbox:
-    def __init__(self, ingest_port: int, data_dir: Path) -> None:
+    def __init__(self, ingest_port: int, data_dir: Path, backend: Backend | None = None) -> None:
         self.ingest_port = ingest_port
+        self.backend = backend
+        self.restarting = threading.Lock()
         self.clients: list[queue.Queue] = []
         self.clients_lock = threading.Lock()
-        self.ingest = start_ingest(ingest_port, data_dir)
+        self.ingest = start_relay(ingest_port, backend) if backend else start_ingest(ingest_port, data_dir)
         self.trip = self._new_trip()
         self.replay_lock = threading.Lock()
 
     def _new_trip(self) -> Trip:
-        trip = Trip(self.ingest_port, time.time(), self.publish)
+        if self.backend:
+            self.backend.forget_trip()
+        trip = Trip(self.ingest_port, time.time() - (PAST if self.backend else 0), self.publish, self.backend)
         for line in START:
             trip.send(line)
         trip.send("speed 10")
         return trip
 
     def restart(self) -> None:
-        old = self.trip
-        old.close()
-        self.trip = self._new_trip()
+        with self.restarting:
+            if self.backend:
+                self.backend.ask("GET", "/health")  # raises: the old trip goes on when there is nobody to erase it
+            self.trip.close()
+            self.trip = self._new_trip()
         self.publish("restart", b"{}")
 
     def publish(self, name: str, data: bytes) -> None:
@@ -137,6 +158,8 @@ class Sandbox:
                 q.put(msg)
 
     def dispatcher(self) -> dict:
+        if self.backend:
+            return {"sent": self.backend.sent, "refused": self.backend.refused}
         out = {}
         for k in ("fleet", "alerts"):
             with urlopen(f"http://127.0.0.1:{self.ingest_port}/api/{k}", timeout=3) as r:
@@ -184,6 +207,72 @@ class Sandbox:
         yield {"hist": hist, "events": events}
 
 
+class Backend:
+    """The panel of backend/, asked with the key of the simulated cab."""
+
+    def __init__(self, url: str, panel: str, key_file: Path) -> None:
+        self.url, self.panel, self.key_file = url.rstrip("/"), panel.rstrip("/"), key_file
+        self.sent, self.refused = 0, ""
+        self.now = 0.0  # the time on the road; until the cab has found the time itself, the panel needs it
+
+    def ask(self, method: str, path: str, body: bytes = b"", timeout: float = 2.5) -> tuple[int, bytes]:
+        # The key is read every time: docker compose up may have given the cab a new one.
+        headers = {"Content-Type": "application/json", "X-Device-Id": CAB, "X-Device-Key": self.key_file.read_text().strip(),
+                   "X-Simulator-Time": str(int(self.now))}
+        try:
+            with urlopen(Request(self.url + path, body if method == "POST" else None, headers, method=method), timeout=timeout) as r:
+                return r.status, r.read()
+        except HTTPError as exc:
+            return exc.code, exc.read()
+
+    def ingest(self, body: bytes) -> tuple[int, bytes]:
+        try:
+            status, answer = self.ask("POST", "/api/ingest", body)
+        except OSError:
+            status, answer = 502, b"{}"
+        if status == 200:
+            self.sent += len(json.loads(answer)["ack"])
+        self.refused = "" if status == 200 else str(status)
+        return status, answer
+
+    def forget_trip(self) -> None:
+        """Trips start in the past, so two of them would lie on top of each other. Waits until the old one is erased."""
+        while True:
+            try:
+                status, answer = self.ask("POST", "/api/simulator/reset", timeout=30)
+                if status == 200:
+                    self.sent = 0
+                    return
+                reason = f"{status} {answer.decode(errors='replace')}"
+            except OSError as exc:
+                reason = str(exc)
+            print(f"Панель ще не стерла попередній рейс: {reason}", flush=True)
+            time.sleep(3)
+
+
+def start_relay(port: int, backend: Backend):
+    """core/main.cpp sends only to this computer. The body goes on as the firmware made it, only the key changes."""
+
+    class Relay(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *_args) -> None:
+            pass
+
+        def do_POST(self) -> None:
+            status, answer = backend.ingest(self.rfile.read(int(self.headers["Content-Length"])))
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(answer)))
+            self.end_headers()
+            self.wfile.write(answer)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", port), Relay)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
 def start_ingest(port: int, data_dir: Path):
     """tools/cab_ingest as it is, with its own empty database and no Telegram."""
     sys.path.insert(0, str(REPO))
@@ -192,10 +281,13 @@ def start_ingest(port: int, data_dir: Path):
 
     data_dir.mkdir(parents=True, exist_ok=True)
     cfg = ServerConfig(host="127.0.0.1", port=port, data_dir=data_dir, allow_demo_keys=False,
-                       devices={"CAB_C30001": DeviceRecord("CAB_C30001", DEVICE_KEY, "Симулятор", "Віртуальна фура")})
+                       devices={CAB: DeviceRecord(CAB, DEVICE_KEY, "Симулятор", "Віртуальна фура")})
     srv = create_server(cfg)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
+
+
+LOCAL = re.compile(r"127\.0\.0\.1|(\w+\.)?localhost")  # sim.localhost in Docker: no other site can have such a name
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -210,15 +302,18 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
 
     def _local(self) -> bool:
         """Only this computer's own page may talk to the simulator."""
-        host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+        host = re.sub(r":\d+$", "", self.headers.get("Host") or "")
         origin = self.headers.get("Origin")
-        ok = host in ("127.0.0.1", "localhost") and (origin is None or re.fullmatch(r"http://(127\.0\.0\.1|localhost):\d+", origin))
+        ok = LOCAL.fullmatch(host) and (origin is None or LOCAL.fullmatch(re.sub(r"^http://|:\d+$", "", origin)))
         if not ok:
+            self.close_connection = True  # the body was not read: a proxy must not take it for the next request
             self._send(b"{}", code=403)
         return bool(ok)
 
@@ -232,7 +327,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/screen":
             return self._send(trip.screen, "application/octet-stream")
         if path == "/trip":
-            body = {"road": json.loads(trip.road), "history": trip.history, "events": list(trip.events), "ingest": self.box.ingest_port}
+            body = {"road": json.loads(trip.road), "history": trip.history, "events": list(trip.events),
+                    "panel": self.box.backend.panel if self.box.backend else f"http://127.0.0.1:{self.box.ingest_port}"}
             return self._send(json.dumps(body).encode())
         if path == "/dispatcher":
             try:
@@ -271,14 +367,21 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if not self._local():
             return
-        body = self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 65536))
+        size = int(self.headers.get("Content-Length") or 0)
+        if size > 65536:
+            self.close_connection = True
+            return self._send(b"{}", code=413)
+        body = self.rfile.read(size)
         if self.path == "/cmd":
             for line in body.decode("utf-8", "replace").splitlines():
                 if line.strip():
                     self.box.trip.send(line.strip())
             return self._send(b"{}")
         if self.path == "/restart":
-            self.box.restart()
+            try:
+                self.box.restart()
+            except OSError:
+                return self._send(b"{}", code=502)
             return self._send(b"{}")
         if self.path == "/replay":
             self.send_response(200)
@@ -300,14 +403,24 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Пісочниця WheelGuard «Дорога»")
     ap.add_argument("--port", type=int, default=8790)
     ap.add_argument("--no-build", action="store_true", help="не перевіряти, чи змінилась прошивка")
+    ap.add_argument("--host", default="127.0.0.1", help="0.0.0.0 лише в Docker, де порт відкрито тільки для Caddy")
+    ap.add_argument("--backend", metavar="АДРЕСА", help="слати дані в панель із backend/ замість cab_ingest")
+    ap.add_argument("--panel", metavar="АДРЕСА", default="http://panel.localhost", help="адреса панелі для посилання на сторінці")
+    ap.add_argument("--key-file", type=Path, help="файл із ключем екрана, потрібен разом із --backend")
     args = ap.parse_args()
+    if args.backend and not args.key_file:
+        ap.error("--backend потребує --key-file")
     if not args.no_build and subprocess.run([sys.executable, str(HERE / "build.py")]).returncode:
         return 1
     with tempfile.TemporaryDirectory(prefix="device_sim_") as data:
-        Handler.box = Sandbox(args.port + 1, Path(data))
-        srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+        backend = Backend(args.backend, args.panel, args.key_file) if args.backend else None
+        Handler.box = Sandbox(args.port + 1, Path(data), backend)
+        srv = ThreadingHTTPServer((args.host, args.port), Handler)
         srv.daemon_threads = True
-        print(f"Пісочниця:   http://127.0.0.1:{args.port}\nДиспетчерська: http://127.0.0.1:{args.port + 1}\nЗупинити: Ctrl+C", flush=True)
+        if backend:
+            print(f"Порт {args.port}, дані йдуть у панель {args.panel}", flush=True)
+        else:
+            print(f"Пісочниця:   http://127.0.0.1:{args.port}\nДиспетчерська: http://127.0.0.1:{args.port + 1}\nЗупинити: Ctrl+C", flush=True)
         try:
             srv.serve_forever()
         except KeyboardInterrupt:

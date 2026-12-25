@@ -360,7 +360,8 @@ function holdable(b, what, wait) {
   dial.onpointerup = dial.onpointercancel = () => { from = null; d.release(); };
   dial.addEventListener('keydown', e => { const n = {ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1}[e.key]; if (n) { e.preventDefault(); turnKnob(n); } });
   let roll = 0;
-  for (const n of [dial, $('cab')]) n.addEventListener('wheel', e => {
+  dial.addEventListener('wheel', e => {
+    if (!e.cancelable) return; // the page already scrolls with this roll, it began above the knob
     e.preventDefault();
     if (Math.abs(e.deltaY) >= 50) return turnKnob(Math.sign(e.deltaY)); // one notch of a mouse
     roll += e.deltaY;
@@ -376,14 +377,14 @@ function drawCab(s) {
   $('tip').innerHTML = !c.on || !f ? 'Кабіна без живлення.'
     : f.off ? `Екран погас: фура стоїть понад 5 хвилин. Перший рух лише будить його.`
     : dark ? 'Прилад вмикається.'
-    : f.screen === SCR.red ? (f.acked ? 'Крути ручку, щоб побачити схему. Кнопка відкриває меню.' : 'Натисни ручку: «почув», і звук замовкне.')
+    : f.screen === SCR.red ? (f.acked ? 'Крути ручку, щоб побачити схему. Кнопка відкриває меню.' : `Натисни ручку: «почув», і ${f.held ? '«Стій» згасне' : 'звук замовкне'}.`)
     : f.screen === SCR.menu ? (f.cur === 6 ? 'Тримай ручку 3 секунди, щоб зайти в сервіс.' : 'Крути й натискай ручку. Кнопка повертає назад.')
     : f.screen === SCR.trailer || f.screen === SCR.service || f.screen === SCR.tractor ? 'Крути й натискай ручку. Кнопка повертає назад.'
     : f.screen === SCR.axles ? 'Натисни ручку, щоб змінити схему осей. Кнопка повертає назад.'
     : f.screen === SCR.self ? 'Самоперевірка закриється сама за 4 секунди.'
     : f.screen === SCR.none ? 'Прилад не налаштовано. Натисни кнопку.'
     : f.screen !== SCR.main ? 'Кнопка повертає назад.'
-    : f.prompt && f.sel < 0 && f.sev < 2 ? 'Крути ручку, щоб вибрати «Так» чи «Ні», тоді натисни.'
+    : f.prompt && f.sel < 0 && (f.sev < 2 || f.held) ? 'Крути ручку, щоб вибрати «Так» чи «Ні», тоді натисни.'
     : f.sel >= 0 ? (f.pin ? 'Колесо закріплено на хвилину. Кнопка знімає вибір.' : 'Натисни ручку, щоб закріпити колесо. Кнопка знімає вибір.')
     : 'Крути ручку, щоб вибрати колесо. Кнопка відкриває меню.';
   // The driver walks the wheels with the knob: the truck shows the same one
@@ -395,9 +396,20 @@ const buzzing = s => { // ten times faster than life the pattern is a blur, so t
   const f = s.dev.cab.fw, on = s.dev.cab.buz || s.dev.cab.buzUs > buzUs && buzUs > 0;
   buzUs = s.dev.cab.buzUs;
   if (s.paused && !s.slow) return false;
-  return s.speed > 1 && !s.slow && f?.sev >= 3 && !f.acked ? performance.now() % 600 < 250 : on;
+  return s.speed > 1 && !s.slow && f?.sev >= 3 && !f.acked && !f.held ? performance.now() % 600 < 250 : on;
 };
 
+// Who keeps the alarm on when the numbers are already below the limits, and for how long
+function keeps(s, ax, calmMs) {
+  const f = s.dev.cab.fw, red = f.sev >= 3, wait = red && !f.acked ? 'кабіна триматиме «Стій», доки водій не натисне «почув»' : '';
+  if (f.held) return red ? ` Модуль уже спокійний, але ${wait}.` : ' Кабіна нагадує «Перевір підшипник» до кінця рейсу або до команди relearn.';
+  if (!(red ? ax.r : ax.y)) return ''; // the next packet will tell the cab
+  const calm = red ? ax.rCalm : ax.yCalm; // near a limit the signs come and go every second or two
+  if (calm < 5000) return ` Модуль зніме тривогу, коли ознак не буде ${num(calmMs / 1000)} с поспіль.`;
+  // A parked wheel says nothing about its bearing, so there the module counts more slowly
+  const slow = s.truck.kmh < 5 && !/TEMP|HOT/.test(f.reason);
+  return ` Ознаки зникли. Модуль зніме тривогу ${slow ? 'не раніше ніж ' : ''}через ${num(Math.ceil((calmMs - calm) / 1000))} с${wait && `, а ${wait}`}.`;
+}
 function drawWhy(s) {
   const hot = alarmWheel(s), i = hot >= 0 ? hot : app.sel, a = AXLES[axleOf(i)], ax = fwAxle(s, i), m = moduleOf(s, i), c = m?.fw?.cfg, sev = s.dev.cab.fw?.sev ?? 0;
   $('whyh').textContent = sev >= 3 ? 'Чому «Стій»' : sev >= 2 ? 'Чому «Увага»' : 'Чому тривоги немає';
@@ -406,7 +418,7 @@ function drawWhy(s) {
   else if (!m.fw) p = `Модуль без живлення: ${num(m.vin, 1)} В.`;
   else if (!ax) p = `${a.name}: датчиків немає, прошивка цієї осі не знає.`;
   else {
-    const [l, r] = ax.w, d = l.t - r.t, open = isOpen(s, i) || isOpen(s, i ^ 1), why = ax.reason;
+    const [l, r] = ax.w, d = l.t - r.t, open = isOpen(s, i) || isOpen(s, i ^ 1), why = hot >= 0 ? s.dev.cab.fw.reason : ax.reason;
     // The other axle of the same module; the hotter the wheels, the larger the gap the firmware allows
     const mean = x => (x.w[0].t + x.w[1].t) / 2, other = m.fw.axles.find(x => x !== ax && !(x.flags & 0x30));
     const need = (base, cool) => base + c.gapK * Math.max(0, cool - c.gapFrom), cool = Math.min(l.t, r.t), top = Math.max(l.t, r.t);
@@ -441,9 +453,17 @@ function drawWhy(s) {
       if (sev < 2 && ax.yMs > 0) p += ` Ще ${num(Math.max(0, (c.yMs - ax.yMs) / 1000))} с, і буде «Увага».`;
       else if (sev < 2 && !l.ready) p += ` Модуль ще вчиться: ${l.n} зі ${c.blMin} с руху.`;
     }
+    if (alarm) p += keeps(s, ax, c.calmMs);
     if (bar) {
-      const [v, warn, crit, from] = lim, max = Math.max(40, crit * 1.15), x = v => Math.max(0, Math.min(288, (v - from) / (max - from) * 288));
-      $('whybar').innerHTML = `<svg viewBox="0 0 288 34" role="img" aria-label="${num(v)} градусів, межі ${num(warn)} і ${num(crit)}"><rect width="288" height="10" fill="#e4eaee"/><rect width="${x(v)}" height="10" fill="${v >= crit ? '#dc2626' : v >= warn ? '#d97706' : '#5b6870'}"/><path d="M${x(warn)} -4V16M${x(crit)} -4V16" stroke="#121212" stroke-width="2"/><text x="${x(warn)}" y="32" text-anchor="middle">Увага ${num(warn)}°</text><text x="${x(crit)}" y="32" text-anchor="middle">Стій ${num(crit)}°</text></svg>`;
+      const box = $('whybar');
+      box.hidden = false; // hidden, it has no width
+      const [v, warn, crit, from] = lim, W = box.clientWidth, max = Math.max(40, crit * 1.15), x = v => Math.max(0, Math.min(W, (v - from) / (max - from) * W));
+      box.innerHTML = `<svg role="img" aria-label="${num(v)} градусів, межі ${num(warn)} і ${num(crit)}"><rect width="${W}" height="10" fill="#e4eaee"/><rect width="${x(v)}" height="10" fill="${v >= crit ? '#dc2626' : v >= warn ? '#d97706' : '#5b6870'}"/><path d="M${x(warn)} -4V16M${x(crit)} -4V16" stroke="#121212" stroke-width="2"/><text y="32">Увага ${num(warn)}°</text><text y="32">Стій ${num(crit)}°</text></svg>`;
+      // Each word stands under its mark. Close marks push the words apart, the ends of the bar hold them inside
+      const [a, b] = box.querySelectorAll('text'), [la, lb] = [a, b].map(t => t.getComputedTextLength());
+      const mid = Math.max(la + 4, Math.min(W - lb - 4, (x(warn) + x(crit)) / 2));
+      a.setAttribute('x', Math.max(0, Math.min(mid - 4 - la, x(warn) - la / 2)));
+      b.setAttribute('x', Math.min(W - lb, Math.max(mid + 4, x(crit) - lb / 2)));
     }
   }
   $('whyp').innerHTML = p;
@@ -454,7 +474,13 @@ function drawWhy(s) {
 const hm = t => new Date(t).toLocaleTimeString('uk', {hour: '2-digit', minute: '2-digit'});
 async function pollDispatcher() {
   try {
-    const d = await (await fetch('/dispatcher')).json(), v = d.fleet.vehicles[0], a = d.alerts.alerts?.[0];
+    const d = await (await fetch('/dispatcher')).json();
+    if ('sent' in d) { // in Docker: what the panel shows is behind a login
+      $('disp').textContent = d.refused ? `Панель не приймає дані (${d.refused}), кабіна надсилає їх знову.` : d.sent ? `Прийнято записів: ${d.sent}.` : 'Ще нічого: модем шукає мережу.';
+      setTimeout(pollDispatcher, 1500);
+      return;
+    }
+    const v = d.fleet.vehicles[0], a = d.alerts.alerts?.[0];
     app.dispatch = d;
     const place = r => r?.lat ? `, ${num(r.kmh)}\u00a0км/год` : '';
     $('disp').innerHTML = !v || !v.total_records ? '<span class="s">Ще нічого: модем шукає мережу.</span>'
@@ -559,7 +585,13 @@ document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => cmd(`sp
 $('pause').onclick = () => cmd(`pause ${app.s?.paused ? 0 : 1}`);
 $('drive').onclick = () => cmd(`drive ${app.s?.truck.drive ? 'off' : 'on'}`);
 $('engine').onclick = () => cmd(app.s?.truck.eng ? 'ign off' : 'engine on');
-$('restart').onclick = async () => { await fetch('/restart', {method: 'POST'}); };
+$('restart').onclick = async e => {
+  const b = e.currentTarget;
+  b.disabled = true;
+  const r = await fetch('/restart', {method: 'POST'}).catch(() => null);
+  b.disabled = false;
+  b.textContent = r?.ok ? 'Новий рейс' : 'Панель не відповідає, спробуй ще раз';
+};
 
 const ICON = {pause: 'M3 2h4v12H3zM9 2h4v12H9z', play: 'M4 2l10 6-10 6z'};
 function drawTransport(s) {
@@ -599,7 +631,7 @@ async function load() {
   app.hist = t.history;
   app.events = t.events;
   app.road = t.road.segs ? t.road : null;
-  $('displink').href = `http://127.0.0.1:${t.ingest}`;
+  $('displink').href = t.panel;
   roadKey = '';
   if (AXLES[axleOf(app.sel)].slot != null) cmd(`watch ${app.sel}`);
 }

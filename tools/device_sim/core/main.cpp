@@ -5,6 +5,7 @@
 //
 // Frames on stdout: u32 length, one type byte, payload.
 //   J state (JSON, 10 per second), S cab screen (480x320 RGB565), L event (JSON), H history point (JSON), R road (JSON)
+#include <algorithm>
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
