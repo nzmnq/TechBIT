@@ -97,6 +97,7 @@ struct TrackedAxleNode {
     bool              rightIsHotSide;
     char              lastReason[32];
     uint32_t          activityWindowMs; // Time accumulated in the current activity window
+    float             lastRoadRange;    // How strongly the road shook the axle in the window before it
 
     // An alarm goes out only after a stretch of calm, never the second its condition drops
     uint32_t          redCalmMs;

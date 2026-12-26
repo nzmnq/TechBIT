@@ -479,6 +479,117 @@ void test_uncoupled_sensor_is_reported_once_and_never_raises_a_wheel_alarm(void)
     }
 }
 
+// One axle of a two-axle module: both wheels have a sensor of their own
+static can2::AxleTelemetry axleFrame(uint32_t nodeId, float left, float right) {
+    can2::AxleTelemetry t = wheelFrame(nodeId, left, 4.5f, 0.70f);
+    t.vibRmsRight = right;
+    t.statusFlags = can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OK;
+    return t;
+}
+
+static constexpr float kCutWireNoise = 0.23f; // What an input without a sensor shows, wherever the wheel goes
+
+struct TwoAxles {
+    rules::RuleEngine engine;
+    uint32_t          t = 5000U;
+    int               second = 0;
+    char              told[64] = "";   // Wheels reported as SENSOR_WEAK_SIGNAL, in order
+    uint8_t           worst = rules::SEV_GREEN;
+
+    TwoAxles() {
+        engine.init();
+        engine.assignNodeSlot(0xAA0051U, rules::SLOT_TRACTOR_A1, rules::SIDE_BOTH);
+        engine.assignNodeSlot(0xAA0052U, rules::SLOT_TRACTOR_A2, rules::SIDE_BOTH);
+    }
+    // "Cut" wheels: bit 0 = T1-L, 1 = T1-R, 2 = T2-L, 3 = T2-R. "axles": bit 0 = the first one is on the air, 1 = the second
+    void drive(int seconds, uint8_t cut, uint8_t axles = 3U, float road = 0.0f, float leftShare = 1.05f) {
+        for (int i = 0; i < seconds; ++i, ++second) {
+            t += 1000U;
+            const float r = (road > 0.0f) ? road : roadLevel(second);
+            auto wheel = [&](int bit, float share) { return ((cut >> bit) & 1U) ? kCutWireNoise : r * share; };
+            if (axles & 1U) engine.onAxleTelemetry(axleFrame(0xAA0051U, wheel(0, leftShare), wheel(1, 2.0f - leftShare)), false, t);
+            if (axles & 2U) engine.onAxleTelemetry(axleFrame(0xAA0052U, wheel(2, 1.02f), wheel(3, 0.98f)), false, t);
+            const auto evt = engine.update(t);
+            worst = std::max<uint8_t>(worst, engine.indicator().driverSeverity);
+            if (evt.triggered && std::strcmp(evt.reason, "SENSOR_WEAK_SIGNAL") == 0) {
+                TEST_ASSERT_EQUAL_UINT8(rules::SEV_SHADOW, evt.severity);
+                std::strncat(told, evt.wheelCode, sizeof(told) - std::strlen(told) - 1U);
+                std::strncat(told, " ", sizeof(told) - std::strlen(told) - 1U);
+            }
+        }
+    }
+    uint8_t silent() const {
+        uint8_t bits = 0U;
+        for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+            const auto& n = engine.nodes()[i];
+            if (!n.used) continue;
+            const int shift = (n.slot == rules::SLOT_TRACTOR_A1) ? 0 : 2;
+            bits |= static_cast<uint8_t>((n.baseLeft.silent ? 1U : 0U) | (n.baseRight.silent ? 2U : 0U)) << shift;
+        }
+        return bits;
+    }
+};
+
+void test_both_cut_sensors_of_an_axle_are_found_with_the_help_of_the_other_axle(void) {
+    TwoAxles m;
+    m.drive(200, 0x0U);
+    TEST_ASSERT_EQUAL_HEX8(0x0U, m.silent());
+    m.drive(400, 0xCU);                                          // Both wires of the second axle are torn off
+    TEST_ASSERT_EQUAL_HEX8(0xCU, m.silent());
+    TEST_ASSERT_EQUAL_STRING("T2-L T2-R ", m.told);              // Each wheel once
+    m.drive(130, 0x0U);                                          // Repaired: the marks go out by themselves
+    TEST_ASSERT_EQUAL_HEX8(0x0U, m.silent());
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, m.worst);          // A broken sensor is no danger at the wheel
+}
+
+// The modules of the first version wake up one by one, so their two-minute windows never end together
+void test_both_cut_sensors_are_found_when_the_axles_did_not_start_together(void) {
+    for (const uint8_t first : {1U, 2U}) {
+        for (const int apart : {3, 40, 60, 80, 117}) {
+            TwoAxles m;
+            m.drive(apart, 0xCU, first);
+            m.drive(500, 0xCU);
+            TEST_ASSERT_EQUAL_HEX8_MESSAGE(0xCU, m.silent(), first == 1U ? "cut axle woke up later" : "cut axle woke up first");
+        }
+    }
+}
+
+void test_three_cut_sensors_of_two_axles_are_all_found(void) {
+    TwoAxles m;
+    m.drive(1000, 0x7U);
+    TEST_ASSERT_EQUAL_HEX8(0x7U, m.silent());
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, m.worst);
+}
+
+void test_quiet_sensors_are_not_blamed_without_a_witness(void) {
+    TwoAxles parked;
+    parked.drive(1200, 0x0U, 3U, 0.28f);                         // Everything is quiet: the truck stands still
+    TEST_ASSERT_EQUAL_HEX8(0x0U, parked.silent());
+
+    // One loud wheel of the other axle is no proof: it can be a fault of its own
+    TwoAxles knock;
+    for (int i = 0; i < 230; ++i) {
+        knock.t += 1000U;
+        knock.engine.onAxleTelemetry(axleFrame(0xAA0051U, (i % 9 == 0) ? 1.8f : 0.4f, 0.30f), false, knock.t);
+        knock.engine.onAxleTelemetry(axleFrame(0xAA0052U, 0.28f, 0.29f), false, knock.t);
+        knock.engine.update(knock.t);
+    }
+    TEST_ASSERT_EQUAL_HEX8(0x0U, knock.silent());
+    for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+        const auto& n = knock.engine.nodes()[i];
+        if (n.used && n.slot == rules::SLOT_TRACTOR_A2) TEST_ASSERT_EQUAL_UINT8(0U, n.baseLeft.silentWindows);
+    }
+}
+
+// A silent axle used to pull the average down, so the healthy one looked twice as loud as "the others"
+void test_a_silent_axle_does_not_make_the_healthy_one_look_bad(void) {
+    TwoAxles m;
+    m.drive(600, 0xCU);
+    TEST_ASSERT_EQUAL_HEX8(0xCU, m.silent());
+    m.drive(300, 0xCU, 3U, 7.0f, 1.15f);                         // Cobbles, the left side a little harder
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, m.worst);
+}
+
 void test_fault_on_one_wheel_of_a_pair_is_still_caught_after_the_norm_is_learned_on_the_move(void) {
     rules::RuleEngine engine;
     engine.init();
@@ -6223,6 +6334,11 @@ int main(int argc, char** argv) {
     RUN_TEST(test_single_sensor_pair_falls_back_to_lone_wheel_when_partner_is_offline);
     RUN_TEST(test_norm_is_not_learned_while_parked_and_a_healthy_drive_stays_green);
     RUN_TEST(test_uncoupled_sensor_is_reported_once_and_never_raises_a_wheel_alarm);
+    RUN_TEST(test_both_cut_sensors_of_an_axle_are_found_with_the_help_of_the_other_axle);
+    RUN_TEST(test_both_cut_sensors_are_found_when_the_axles_did_not_start_together);
+    RUN_TEST(test_three_cut_sensors_of_two_axles_are_all_found);
+    RUN_TEST(test_quiet_sensors_are_not_blamed_without_a_witness);
+    RUN_TEST(test_a_silent_axle_does_not_make_the_healthy_one_look_bad);
     RUN_TEST(test_fault_on_one_wheel_of_a_pair_is_still_caught_after_the_norm_is_learned_on_the_move);
     RUN_TEST(test_knock_sensor_calibrated_pothole_guard_and_baseline_learning);
     RUN_TEST(test_symmetric_rough_asphalt_never_triggers_ml_bearing_impulse);
