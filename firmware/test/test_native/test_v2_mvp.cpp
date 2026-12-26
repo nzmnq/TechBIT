@@ -5891,6 +5891,244 @@ void test_cab_every_wheel_that_only_the_cab_holds_is_marked(void) {
     ASSERT_ALARM(t.snap(), rules::SEV_YELLOW, "T1-R", true);
 }
 
+// ============================================================================
+// The screen loses its power while a red alarm waits for the driver
+// ============================================================================
+
+// An AlarmTrip whose cab has a flash memory, as the firmware uses it
+struct FlashTrip : AlarmTrip {
+    cab::SavedRedAlarms flash{};
+    int                 writes = 0;
+
+    void drive(uint32_t seconds) {
+        for (uint32_t i = 0U; i < seconds; ++i) {
+            run(1U);
+            save();
+        }
+    }
+
+    void save() {
+        cab::SavedRedAlarms out{};
+        if (!st.consumeRedAlarmsDirty(out, now)) return;
+        flash = out;
+        ++writes;
+    }
+
+    // Everything but the flash is gone and millis() starts again
+    void restart(uint32_t trailerId = 0x200042U) {
+        st.init(0xA1B2C3U, 6U, "3.2.0");
+        st.setPairedTractor(0x100001U, "TR_001");
+        st.setPairedTrailer(trailerId, "TL_042");
+        st.restoreRedAlarms(flash);
+        now = 1000U;
+        std::memset(recs, 0, sizeof(recs));
+    }
+};
+
+void test_cab_unanswered_red_survives_a_restart(void) {
+    FlashTrip t;
+    t.tractor = alarmBody("T1-R", rules::SEV_RED, blelr2::REASON_ML_BEARING_IMPULSE, 5U);
+    t.drive(5U);
+    t.tractor = kCalmTractor; // Only the cab holds it now
+    t.drive(60U);
+    const cab::CabSnapshot before = t.snap();
+    ASSERT_ALARM(before, rules::SEV_RED, "T1-R", true);
+
+    t.speedX10 = 0U;
+    t.restart();
+    cab::CabSnapshot s = t.snap(); // The very first picture, no module has spoken yet
+    ASSERT_ALARM(s, rules::SEV_RED, "T1-R", true);
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_RED_FULL, s.screen);
+    TEST_ASSERT_FALSE(s.redAcked);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_OFF, s.buzzerPattern); // The danger is over, the siren stays silent
+    TEST_ASSERT_EQUAL_UINT8(before.alarmReasonCode, s.alarmReasonCode);
+    TEST_ASSERT_EQUAL_UINT16(5U, s.alarmId);
+    TEST_ASSERT_TRUE(s.alarmTempValid);
+    TEST_ASSERT_FLOAT_WITHIN(0.06f, before.alarmTempC, s.alarmTempC);
+    TEST_ASSERT_FLOAT_WITHIN(0.06f, before.alarmDeltaC, s.alarmDeltaC);
+    TEST_ASSERT_FLOAT_WITHIN(0.006f, before.alarmVibRmsMmS, s.alarmVibRmsMmS);
+
+    // The server never hears that all is well
+    t.drive(5U);
+    ASSERT_ALARM(t.snap(), rules::SEV_RED, "T1-R", true);
+    TEST_ASSERT_EQUAL_INT(1, t.recs[cab::REC_STATE]);
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, t.last[cab::REC_STATE].alarmSev);
+    TEST_ASSERT_EQUAL_STRING("T1-R", t.last[cab::REC_STATE].alarmWheelCode);
+    TEST_ASSERT_EQUAL_UINT8(3U, t.last[cab::REC_STATE].wheels[1].sev);
+
+    // He starts at once, long before the 30 s of a stop: still "drove off with a red alarm"
+    const uint32_t beeps = t.snap().buzzerTriggerSeq;
+    t.speedX10 = 300U;
+    t.drive(1U);
+    TEST_ASSERT_EQUAL_INT(1, t.recs[cab::REC_MOVING_WITH_RED]);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_RED_REMINDER, t.snap().buzzerPattern);
+    TEST_ASSERT_EQUAL_UINT32(beeps + 1U, t.snap().buzzerTriggerSeq);
+    t.drive(60U);
+    TEST_ASSERT_EQUAL_INT(1, t.recs[cab::REC_MOVING_WITH_RED]);
+
+    // It waits through any number of restarts, and the answer ends it for good
+    t.restart();
+    t.drive(3U);
+    ASSERT_ALARM(t.snap(), rules::SEV_RED, "T1-R", true);
+    ASSERT_ALARM(t.press(), rules::SEV_YELLOW, "T1-R", true); // "Check the bearing", as without the restart
+    t.save();
+    TEST_ASSERT_EQUAL_UINT16(0U, t.flash.waitsMask);
+    t.restart();
+    t.drive(3U);
+    ASSERT_ALARM(t.snap(), rules::SEV_GREEN, "OK", false);
+}
+
+void test_cab_red_that_calms_down_while_the_screen_is_dark(void) {
+    { // The module has nothing to report any more when the screen comes back
+        FlashTrip t;
+        t.trailer = alarmBody("P3-L", rules::SEV_RED, blelr2::REASON_TEMP_CRITICAL_BRAKE, 9U);
+        t.drive(5U);
+        t.restart();
+        ASSERT_ALARM(t.snap(), rules::SEV_RED, "P3-L", false);
+        TEST_ASSERT_EQUAL_UINT8(cab::BUZ_RED_CONTINUOUS, t.snap().buzzerPattern); // The last word was "danger"
+        t.trailer = kCalmTrailer;
+        t.drive(1U);
+        ASSERT_ALARM(t.snap(), rules::SEV_RED, "P3-L", true);
+        TEST_ASSERT_NOT_EQUAL(cab::BUZ_RED_CONTINUOUS, t.snap().buzzerPattern);
+        ASSERT_ALARM(t.press(), rules::SEV_GREEN, "OK", false); // It was only about heat
+    }
+    { // It is still red: one alarm, not two
+        FlashTrip t;
+        t.trailer = alarmBody("P3-L", rules::SEV_RED, blelr2::REASON_TEMP_CRITICAL_BRAKE, 9U);
+        t.drive(5U);
+        t.speedX10 = 0U;
+        t.restart();
+        const uint32_t beeps = t.snap().buzzerTriggerSeq;
+        t.drive(5U);
+        ASSERT_ALARM(t.snap(), rules::SEV_RED, "P3-L", false);
+        TEST_ASSERT_EQUAL_UINT32(beeps, t.snap().buzzerTriggerSeq);
+        TEST_ASSERT_TRUE(t.press().redAcked);
+        t.save();
+        TEST_ASSERT_EQUAL_UINT16(0U, t.flash.waitsMask);
+        t.trailer = kCalmTrailer;
+        t.drive(1U);
+        ASSERT_ALARM(t.snap(), rules::SEV_GREEN, "OK", false);
+    }
+    { // The module never speaks again: the siren does not give up, the answer still works
+        FlashTrip t;
+        t.trailer = alarmBody("P3-L", rules::SEV_RED, blelr2::REASON_TEMP_CRITICAL_BRAKE, 9U);
+        t.drive(5U);
+        t.trailerOnAir = false;
+        t.restart();
+        t.drive(130U);
+        TEST_ASSERT_EQUAL_UINT8(cab::MOD_LINK_LOST, t.snap().trailer.link);
+        ASSERT_ALARM(t.snap(), rules::SEV_RED, "P3-L", false);
+        TEST_ASSERT_EQUAL_UINT8(cab::BUZ_RED_CONTINUOUS, t.snap().buzzerPattern);
+        TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, t.last[cab::REC_MODULE_LOST].alarmSev);
+        ASSERT_ALARM(t.press(), rules::SEV_GREEN, "OK", false);
+        t.save();
+        TEST_ASSERT_EQUAL_UINT16(0U, t.flash.waitsMask);
+    }
+    { // The same for one that was calm already: heard before the module has said a word
+        FlashTrip t;
+        t.tractor = alarmBody("T1-R", rules::SEV_RED, blelr2::REASON_ML_BEARING_IMPULSE, 5U);
+        t.drive(5U);
+        t.tractor = kCalmTractor;
+        t.drive(2U);
+        t.tractorOnAir = false;
+        t.restart();
+        t.drive(3U);
+        ASSERT_ALARM(t.press(), rules::SEV_YELLOW, "T1-R", true);
+        t.tractorOnAir = true;
+        t.drive(5U);
+        ASSERT_ALARM(t.snap(), rules::SEV_YELLOW, "T1-R", true);
+    }
+}
+
+void test_cab_restart_brings_back_every_waiting_wheel(void) {
+    FlashTrip t;
+    t.tractor = alarmBody("T1-R", rules::SEV_RED, blelr2::REASON_TEMP_CRITICAL_BRAKE, 5U);
+    t.drive(2U);
+    t.trailer = alarmBody("P2-L", rules::SEV_RED, blelr2::REASON_ML_BEARING_IMPULSE, 9U);
+    t.drive(2U);
+    t.tractor = kCalmTractor;
+    t.trailer = kCalmTrailer;
+    t.drive(2U);
+    const cab::CabSnapshot before = t.snap();
+    t.restart();
+    t.drive(2U);
+    ASSERT_ALARM(t.snap(), rules::SEV_RED, before.alarmWheelCode, true); // The same wheel is on the screen
+    const bool tractorFirst = before.alarmWheelCode[0] == 'T';
+    ASSERT_ALARM(t.press(), rules::SEV_RED, tractorFirst ? "P2-L" : "T1-R", true);
+    ASSERT_ALARM(t.press(), rules::SEV_YELLOW, "P2-L", true); // Heat leaves nothing, vibration leaves "check the bearing"
+}
+
+void test_cab_restart_drops_an_alarm_that_is_not_ours(void) {
+    { // Another trailer: its wheels have nothing to do with the old alarm
+        FlashTrip t;
+        t.redAndCalm("P2-L", blelr2::REASON_TEMP_CRITICAL_BRAKE, 9U);
+        t.save();
+        TEST_ASSERT_NOT_EQUAL(0U, t.flash.waitsMask);
+        t.restart(0x200099U);
+        t.drive(2U);
+        ASSERT_ALARM(t.snap(), rules::SEV_GREEN, "OK", false);
+        TEST_ASSERT_EQUAL_UINT16(0U, t.flash.waitsMask); // ...and it does not come back with the old trailer
+    }
+    { // Answered while the module still reported it, or never red at all: nothing to keep
+        FlashTrip t;
+        t.tractor = alarmBody("T1-R", rules::SEV_YELLOW, blelr2::REASON_TEMP_DELTA_HIGH, 4U);
+        t.drive(5U);
+        TEST_ASSERT_EQUAL_INT(0, t.writes);
+        t.tractor = alarmBody("T1-R", rules::SEV_RED, blelr2::REASON_TEMP_CRITICAL_BRAKE, 5U);
+        t.drive(5U);
+        t.press();
+        t.save();
+        TEST_ASSERT_EQUAL_UINT16(0U, t.flash.waitsMask);
+    }
+    { // Flash of another firmware
+        FlashTrip t;
+        t.redAndCalm("T1-R", blelr2::REASON_TEMP_CRITICAL_BRAKE, 5U);
+        t.save();
+        t.flash.version    = cab::SavedRedAlarms::kVersion + 1U;
+        t.flash.shownWheel = 100;
+        t.restart();
+        t.drive(2U);
+        ASSERT_ALARM(t.snap(), rules::SEV_GREEN, "OK", false);
+    }
+    { // The demo is no answer: neither when the power ends it, nor the command
+        FlashTrip t;
+        t.redAndCalm("T1-R", blelr2::REASON_TEMP_CRITICAL_BRAKE, 5U);
+        t.save();
+        const int writes = t.writes;
+        cab::DemoScript demo;
+        demo.resetLoop(t.st, t.now);
+        for (int i = 0; i < 100; ++i) {
+            t.now += 1000U;
+            demo.stepLoop(t.st, t.now);
+            t.save();
+        }
+        TEST_ASSERT_EQUAL_INT(writes, t.writes);
+        t.st.setDemoMode(false);
+        ASSERT_ALARM(t.snap(), rules::SEV_RED, "T1-R", true);
+        t.restart();
+        ASSERT_ALARM(t.snap(), rules::SEV_RED, "T1-R", true);
+    }
+}
+
+void test_cab_long_red_alarm_spares_the_flash(void) {
+    FlashTrip t;
+    t.drive(600U);
+    TEST_ASSERT_EQUAL_INT(0, t.writes);
+    for (int i = 0; i < 600; ++i) { // The wheel gets hotter with every packet
+        t.tractor = alarmBody("T1-R", rules::SEV_RED, blelr2::REASON_TEMP_CRITICAL_BRAKE, 5U);
+        t.tractor.wheels[1].tempDeciC = static_cast<int16_t>(1250 + i);
+        t.drive(1U);
+        if (i == 0) TEST_ASSERT_EQUAL_INT(1, t.writes); // The alarm itself does not wait
+    }
+    TEST_ASSERT_LESS_OR_EQUAL_INT(11, t.writes);
+    t.tractor = kCalmTractor;
+    t.drive(1U); // The last figures go to flash together with the end of the danger
+    TEST_ASSERT_EQUAL_INT16(1849, t.flash.wheels[1].tempDeciC);
+    const int writes = t.writes;
+    t.drive(3600U);
+    TEST_ASSERT_LESS_OR_EQUAL_INT(writes + 1, t.writes);
+}
+
 // 49.7 days after power-on millis() starts from 0 again
 // The radio stamps a packet when it arrives. When its turn comes, the screen can be a few ms further.
 void test_cab_packet_older_than_the_last_update_upsets_no_timer(void) {
@@ -6094,5 +6332,10 @@ int main(int argc, char** argv) {
     RUN_TEST(test_cab_every_wheel_that_only_the_cab_holds_is_marked);
     RUN_TEST(test_cab_packet_older_than_the_last_update_upsets_no_timer);
     RUN_TEST(test_cab_held_alarm_survives_the_restart_of_millis);
+    RUN_TEST(test_cab_unanswered_red_survives_a_restart);
+    RUN_TEST(test_cab_red_that_calms_down_while_the_screen_is_dark);
+    RUN_TEST(test_cab_restart_brings_back_every_waiting_wheel);
+    RUN_TEST(test_cab_restart_drops_an_alarm_that_is_not_ours);
+    RUN_TEST(test_cab_long_red_alarm_spares_the_flash);
     return UNITY_END();
 }

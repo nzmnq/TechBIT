@@ -243,6 +243,11 @@ void loadNvs() {
         g_prefs.getBytes("rx_cnt", &g_counters, sizeof(g_counters)) != sizeof(g_counters)) {
         g_counters = blelr2::ReplayCounters{};
     }
+    // After the pairing: an unanswered red alarm belongs to a module
+    cab::SavedRedAlarms red{};
+    if (g_prefs.getBytesLength("red") == sizeof(red) && g_prefs.getBytes("red", &red, sizeof(red)) == sizeof(red)) {
+        g_state.restoreRedAlarms(red);
+    }
     g_cliLock.setPin(g_prefs.getString("pin", "").c_str(), 0U);
     g_cliLock.lock();
 
@@ -252,6 +257,16 @@ void loadNvs() {
 void saveCounters(const blelr2::ReplayCounters& c) {
     g_prefs.begin("tb_cab3", false);
     g_prefs.putBytes("rx_cnt", &c, sizeof(c));
+    g_prefs.end();
+}
+
+void saveRedAlarms(const cab::SavedRedAlarms& red) {
+    g_prefs.begin("tb_cab3", false);
+    if (red.waitsMask == 0U) {
+        g_prefs.remove("red");
+    } else if (g_prefs.putBytes("red", &red, sizeof(red)) != sizeof(red)) {
+        Serial.println("[CAB] ERR the red alarm is not saved, a restart would lose it.");
+    }
     g_prefs.end();
 }
 
@@ -670,6 +685,8 @@ void uiTask(void* /*arg*/) {
         bool pairingDirty  = false;
         bool selftestReq   = false;
         bool countersDirty = false;
+        bool redDirty      = false;
+        static cab::SavedRedAlarms redCopy{};
         blelr2::ReplayCounters countersCopy{};
         cab::CabSettings settingsCopy{};
 
@@ -698,12 +715,14 @@ void uiTask(void* /*arg*/) {
             pairingDirty  = g_state.consumePairingDirty();
             selftestReq   = g_state.consumeSelftestRequest();
             settingsCopy  = g_state.settings();
+            redDirty      = g_state.consumeRedAlarmsDirty(redCopy, nowMs);
             countersDirty = g_countersDirty;
             if (countersDirty) countersCopy = g_counters;
             g_countersDirty = false;
         }
         xSemaphoreGive(g_stateMutex);
 
+        if (redDirty) saveRedAlarms(redCopy); // First: the power can go at any moment
         if (settingsDirty) saveSettingsToNvs(settingsCopy);
         if (pairingDirty && !g_uiSnap.demoMode) savePairingToNvs(g_uiSnap);
         if (countersDirty) saveCounters(countersCopy);
