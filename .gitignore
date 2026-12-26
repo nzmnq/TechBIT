@@ -56,6 +56,7 @@ fp-lib-table~
 .plans/techbit-context.md
 .plans/custdev-*
 .plans/marketing-lecture-*
+.plans/tutorial-video-spec.md
 
 # Python
 __pycache__/
@@ -75,3 +76,9 @@ freerouting.log
 # AI agent instructions (kept local)
 /AGENTS.md
 /CLAUDE.md
+
+# AI tools: local settings and skills
+/.agent/
+/.agents/
+/.claude/
+/.impeccable/
