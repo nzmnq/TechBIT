@@ -119,6 +119,8 @@ for (const f of outFiles) {
   if (size > 25 * 1024 * 1024) fail(`File over 25 MiB: ${f.name}`);
 }
 
+const sitemapXml = fs.readFileSync(path.join(OUT_DIR, 'sitemap.xml'), 'utf8');
+
 // 2. Verify all HTML routes
 for (const { route, lang, expectHreflang } of EXPECTED_ROUTES) {
   const relFile = route === '/' ? 'index.html' : path.join(route.slice(1), 'index.html');
@@ -150,9 +152,16 @@ for (const { route, lang, expectHreflang } of EXPECTED_ROUTES) {
     fail(`${route}: missing or too short meta description`);
   }
 
-  // Check canonical link
-  if (!/<link\s+rel="canonical"\s+href="https?:\/\/[^"]+"/i.test(html)) {
-    fail(`${route}: missing canonical link`);
+  // Check that the page can be indexed: canonical points to itself, no noindex, listed in the sitemap
+  const canonical = /<link\s+rel="canonical"\s+href="([^"]+)"/i.exec(html)?.[1];
+  if (canonical !== `https://wheelguard.pp.ua${route}`) {
+    fail(`${route}: canonical must be the page itself, got ${canonical ?? 'none'}`);
+  }
+  if (/<meta\s+name="(robots|googlebot|bingbot)"\s+content="[^"]*noindex/i.test(html)) {
+    fail(`${route}: noindex on a public page`);
+  }
+  if (!sitemapXml.includes(`<loc>https://wheelguard.pp.ua${route}</loc>`)) {
+    fail(`${route}: not in sitemap.xml`);
   }
 
   // Check <link rel="alternate" hreflang="..."> strictly inside <head>
@@ -236,7 +245,12 @@ if (!robotsTxt.includes('OAI-SearchBot') || !robotsTxt.includes('GPTBot') || !ro
   fail('robots.txt missing expected AI search/training bot directives or wheelguard.pp.ua sitemap URL');
 }
 
-const sitemapXml = fs.readFileSync(path.join(OUT_DIR, 'sitemap.xml'), 'utf8');
+// IndexNow (Bing): one key file in the root, its name and its text are the key
+const keyFiles = fs.readdirSync(OUT_DIR).filter((name) => /^[0-9a-f]{32}\.txt$/.test(name));
+if (keyFiles.length !== 1 || fs.readFileSync(path.join(OUT_DIR, keyFiles[0]), 'utf8') !== path.parse(keyFiles[0]).name) {
+  fail(`IndexNow needs exactly one <key>.txt with the key inside, found: ${keyFiles.join(', ') || 'none'}`);
+}
+
 const locCount = (sitemapXml.match(/<loc>/g) || []).length;
 if (locCount !== EXPECTED_ROUTES.length) {
   fail(`sitemap.xml expected ${EXPECTED_ROUTES.length} <loc> entries, found ${locCount}`);

@@ -9,7 +9,8 @@
     "start": "node scripts/preview-server.mjs",
     "preview": "node scripts/preview-server.mjs",
     "typecheck": "tsc --noEmit",
-    "verify": "node scripts/verify-site.mjs"
+    "verify": "node scripts/verify-site.mjs",
+    "indexnow": "node scripts/indexnow.mjs"
   },
   "dependencies": {
     "gray-matter": "^4.0.3",

@@ -16,6 +16,10 @@
 /llms.txt
   Content-Type: text/plain; charset=utf-8
 
+# Cloudflare also serves the site and its previews on workers.dev. Keep those copies out of search.
+https://:version.:subdomain.workers.dev/*
+  X-Robots-Tag: noindex
+
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
