@@ -43,6 +43,7 @@ SCENARIOS = {  # name: (seconds, script)
     "open_wire": (500, RUN + "135 wheel 1 tccut 1\n200 wheel 7 tccut 1\n400 wheel 1 tccut 0\n"),
     "loose_wire": (380, RUN + flapping(60)),
     "late_trailer": (450, RUN + "0 ble cut 1\n135 wheel 1 knockcut 1\n300 ble cut 0\n"),
+    "deaf_axle": (640, RUN + "135 wheel 0 knockcut 1\n135 wheel 1 knockcut 1\n420 road cobble\n"),
     "strangers": (320, RUN + "65 cli cab set tractor A10F01\n65 cli cab set trailer B20200\n"  # the cab has never heard these two
                   "130 cli cab set tractor A10F00\n195 cli cab set trailer B20100\n"),
     "no_sky": (250, RUN + "0 gnss off\n90 gnss on\n150 gnss off\n"),
@@ -299,6 +300,13 @@ class Vibration(unittest.TestCase):
         self.assertEqual({w["sev"] for _, r in o.recs() for w in r["wheels"]}, {0})
         self.assertIsNone(o.sev(1))
         self.assertFalse([r["id"] for _, r in OUT["normal"].recs() for w in r["wheels"] if "silent" in w])
+
+    def test_both_cut_knock_sensors_of_an_axle_are_reported(self):
+        o = OUT["deaf_axle"]
+        marks = [[w["mute"] for a in h["tr"]["axles"] for w in a["w"]] for h in o.hist if h["tr"]]
+        self.assertEqual([m for m, _ in groupby(marks)], [[0, 0, 0, 0], [1, 1, 0, 0]])
+        self.assertEqual([w["w"] for w in o.recs()[-1][1]["wheels"] if w.get("silent")], ["T1-L", "T1-R"])
+        self.assertIsNone(o.sev(1))  # not even on cobbles, where the other axle has nobody to be compared with
 
     def test_first_pits_are_felt_but_wake_nobody(self):
         o = OUT["bearing_early"]
