@@ -578,7 +578,7 @@ bool buildAndSealModulePacketV3(uint32_t nowMs, uint8_t outWire[blelr2::kModuleW
         if (b.ready)                 wf |= blelr2::WHL_FLAG_BASE_READY;
         if (!g_rules.config().silentPilotMode &&
             (ax->yellowLatched || ax->redLatched) &&
-            (ax->rightIsHotSide == right || ax->thermalAxleLatched)) { // a whole hot axle marks both its wheels
+            (ax->rightIsHotSide == right || ax->thermalAxleLatched || ax->thermalAllLatched)) { // a hot axle or all-hot unit marks both wheels
             wf |= blelr2::WHL_FLAG_ALARM_HOT;
             if (ax->redLatched) {
                 wf |= blelr2::WHL_FLAG_ALARM_RED;

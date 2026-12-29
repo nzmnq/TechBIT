@@ -6318,6 +6318,105 @@ void test_cab_held_alarm_survives_the_restart_of_millis(void) {
     ASSERT_ALARM(silent.press(), rules::SEV_YELLOW, "T1-R", true);
 }
 
+void test_all_wheels_hot_held_when_both_thermocouples_open_and_acked(void) {
+    // All 4 wheels reach 145 C -> ALL_WHEELS_HOT RED with thermalAllLatched set on both axles.
+    rules::RuleEngine e;
+    e.init();
+    e.config().vehicleClass     = rules::VEHICLE_TRUCK;
+    e.config().tempRulesEnabled = true;
+    const uint32_t kAx1 = 0x550000U;
+    const uint32_t kAx2 = 0x550001U;
+    e.assignNodeSlot(kAx1, rules::SLOT_TRAILER_A2, rules::SIDE_BOTH);
+    e.assignNodeSlot(kAx2, rules::SLOT_TRAILER_A3, rules::SIDE_BOTH);
+
+    uint32_t tMs = 1000U;
+    auto pushSec = [&](float t1L, float t1R, float t2L, float t2R, uint8_t flags1, uint8_t flags2) {
+        can2::AxleTelemetry a1{};
+        a1.nodeId = kAx1; a1.tempLeftC = t1L; a1.tempRightC = t1R;
+        a1.vibRmsLeft = a1.vibRmsRight = 1.4f;
+        a1.crestLeft = a1.crestRight = 1.5f;
+        a1.kurtosisLeft = a1.kurtosisRight = 3.0f;
+        a1.statusFlags = flags1;
+        can2::AxleTelemetry a2{};
+        a2.nodeId = kAx2; a2.tempLeftC = t2L; a2.tempRightC = t2R;
+        a2.vibRmsLeft = a2.vibRmsRight = 1.4f;
+        a2.crestLeft = a2.crestRight = 1.5f;
+        a2.kurtosisLeft = a2.kurtosisRight = 3.0f;
+        a2.statusFlags = flags2;
+        e.onAxleTelemetry(a1, true, tMs);
+        e.onAxleTelemetry(a2, true, tMs);
+        e.update(tMs);
+        tMs += 1000U;
+    };
+
+    const uint8_t kBothOk   = can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OK;
+    const uint8_t kBothOpen = can2::FLAG_LEFT_OPEN | can2::FLAG_RIGHT_OPEN;
+
+    for (int i = 0; i < 10; ++i) pushSec(145.0f, 144.0f, 143.0f, 145.0f, kBothOk, kBothOk);
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, e.indicator().driverSeverity);
+    TEST_ASSERT_EQUAL_STRING("ALL_WHEELS_HOT", e.nodes()[0].lastReason);
+    TEST_ASSERT_TRUE(e.nodes()[0].thermalAllLatched);
+    TEST_ASSERT_TRUE(e.nodes()[1].thermalAllLatched);
+
+    // Both thermocouples on axle 1 and axle 2 burn open during ALL_WHEELS_HOT: RED must stay held past 60 s!
+    for (int i = 0; i < 80; ++i) pushSec(0.0f, 0.0f, 0.0f, 0.0f, kBothOpen, kBothOpen);
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, e.indicator().driverSeverity);
+
+    // Driver acknowledgment clears the held open-TC alarm cleanly.
+    TEST_ASSERT_TRUE(e.acknowledgeHeldAlarms());
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, e.indicator().driverSeverity);
+}
+
+void test_cab_all_wheels_hot_acks_all_unit_wheels_at_once(void) {
+    // When all 4 trailer wheels report RED with REASON_ALL_WHEELS_HOT, one press of "Почув"
+    // confirms all 4 trailer wheels at once without touching an independent tractor RED alarm.
+    AlarmTrip t;
+    t.trailer = kCalmTrailer;
+    t.trailer.driverSeverity = rules::SEV_RED;
+    t.trailer.alarmId        = 42U;
+    t.trailer.reasonCode     = blelr2::REASON_ALL_WHEELS_HOT;
+    std::snprintf(t.trailer.wheelCode, sizeof(t.trailer.wheelCode), "P2-L");
+    for (int i = 0; i < 4; ++i) {
+        t.trailer.wheels[i].tempDeciC  = 1450;
+        t.trailer.wheels[i].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_MOVING |
+                                         blelr2::WHL_FLAG_ALARM_HOT | blelr2::WHL_FLAG_ALARM_RED;
+    }
+    t.run(5U);
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_RED_FULL, t.snap().screen);
+    TEST_ASSERT_FALSE(t.snap().redAcked);
+    TEST_ASSERT_EQUAL_UINT8(blelr2::REASON_ALL_WHEELS_HOT, t.snap().alarmReasonCode);
+
+    // Single press acknowledges all 4 trailer wheels together (no 3 extra presses required!)
+    t.press();
+    TEST_ASSERT_TRUE(t.snap().redAcked);
+    TEST_ASSERT_EQUAL_UINT8(cab::BUZ_OFF, t.snap().buzzerPattern);
+
+    // Once the trailer cools back to calm, no unacknowledged trailer wheels remain held
+    t.trailer = kCalmTrailer;
+    t.run(2U);
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, t.snap().highestSeverity);
+    TEST_ASSERT_EQUAL_UINT8(cab::SCR_MAIN, t.snap().screen);
+
+    // Verify independent tractor RED alarm is NOT dismissed by acking trailer ALL_WHEELS_HOT
+    t.trailer.driverSeverity = rules::SEV_RED;
+    t.trailer.alarmId        = 43U;
+    t.trailer.reasonCode     = blelr2::REASON_ALL_WHEELS_HOT;
+    std::snprintf(t.trailer.wheelCode, sizeof(t.trailer.wheelCode), "P2-L");
+    for (int i = 0; i < 4; ++i) {
+        t.trailer.wheels[i].tempDeciC  = 1460;
+        t.trailer.wheels[i].wheelFlags = blelr2::WHL_FLAG_TEMP_OK | blelr2::WHL_FLAG_MOVING |
+                                         blelr2::WHL_FLAG_ALARM_HOT | blelr2::WHL_FLAG_ALARM_RED;
+    }
+    t.tractor = alarmBody("T1-R", rules::SEV_RED, blelr2::REASON_TEMP_CRITICAL_BRAKE, 44U);
+    t.run(3U);
+    // First press acks whichever unit is shown; the other unit must still remain unacked RED
+    t.press();
+    TEST_ASSERT_FALSE(t.snap().redAcked);
+    // Second press acks the remaining unit
+    t.press();
+    TEST_ASSERT_TRUE(t.snap().redAcked);
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_c3_edge_dsp_256pt_fft_1000hz_sine);
@@ -6453,5 +6552,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_cab_restart_brings_back_every_waiting_wheel);
     RUN_TEST(test_cab_restart_drops_an_alarm_that_is_not_ours);
     RUN_TEST(test_cab_long_red_alarm_spares_the_flash);
+    RUN_TEST(test_all_wheels_hot_held_when_both_thermocouples_open_and_acked);
+    RUN_TEST(test_cab_all_wheels_hot_acks_all_unit_wheels_at_once);
     return UNITY_END();
 }

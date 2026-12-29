@@ -59,6 +59,7 @@ void clearAlarmState(TrackedAxleNode& n) {
     n.thermalDeltaLatched = false;
     n.thermalOddLatched   = false;
     n.thermalAxleLatched  = false;
+    n.thermalAllLatched   = false;
     n.vibAlarmLatched     = false;
     n.mayAcknowledge      = false;
     n.redLatchOrder       = 0U;
@@ -874,10 +875,13 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
               hotZScore >= kZScoreShadowSupport && hotHfEnergy >= kShadowHfEnergyMin));
 
         // Hold an already-latched thermal alarm if the hot wheel's thermocouple opens — or if a
-        // ΔT-based thermal alarm loses either real thermocouple on the axle (ignores mirrored right!).
+        // ΔT-based thermal alarm loses either real thermocouple on the axle, or if ALL_WHEELS_HOT
+        // loses every live thermocouple on the axle (ignores mirrored right!).
         const bool hotTempOpen   = n.rightIsHotSide ? rightRealOpen : leftTempOpen;
-        const bool tcLossHold    = tempActive && n.thermalOddLatched &&
-                                   (hotTempOpen || (n.thermalDeltaLatched && pairTempOpen));
+        const bool allTcOpen     = leftTempOpen && (!rightMeasured || rightRealOpen);
+        const bool tcLossHold    = tempActive &&
+                                   ((n.thermalOddLatched && (hotTempOpen || (n.thermalDeltaLatched && pairTempOpen))) ||
+                                    (n.thermalAllLatched && allTcOpen));
 
         // What a latched alarm rests on. The plain limits count as "seen on its own" and survive the
         // loss of the partner sensor, the comparisons do not.
@@ -889,6 +893,7 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
                     n.thermalDeltaLatched = true;
                 }
                 if (hot.axleWarn && !hot.pairWarn) n.thermalAxleLatched = true;
+                if (hot.evenWarn || hot.evenCrit) n.thermalAllLatched = true;
             }
             if (vibWarnCond) n.vibAlarmLatched = true;
         };
@@ -1054,6 +1059,7 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
             partner->thermalDeltaLatched = n.thermalDeltaLatched;
             partner->thermalOddLatched   = n.thermalOddLatched;
             partner->thermalAxleLatched  = n.thermalAxleLatched;
+            partner->thermalAllLatched   = n.thermalAllLatched;
             partner->vibAlarmLatched     = n.vibAlarmLatched;
             partner->mayAcknowledge      = n.mayAcknowledge;
             partner->redCalmMs           = n.redCalmMs;
@@ -1126,8 +1132,10 @@ bool RuleEngine::acknowledgeHeldAlarms() {
         const bool rightRealOpen = rightMeasured && tempChannelOpen(t.statusFlags, true);
         const bool hotTempOpen   = n.rightIsHotSide ? rightRealOpen : leftOpen;
         const bool pairTempOpen  = leftOpen || rightRealOpen;
-        const bool heldByOpenTc  = cfg_.tempRulesEnabled && n.thermalOddLatched &&
-                                   (hotTempOpen || (n.thermalDeltaLatched && pairTempOpen));
+        const bool allTcOpen     = leftOpen && (!rightMeasured || rightRealOpen);
+        const bool heldByOpenTc  = cfg_.tempRulesEnabled &&
+                                   ((n.thermalOddLatched && (hotTempOpen || (n.thermalDeltaLatched && pairTempOpen))) ||
+                                    (n.thermalAllLatched && allTcOpen));
 
         // Do NOT clear an online node whose remaining working thermocouple is still actively hot
         const bool liveTempStillHot = cfg_.tempRulesEnabled &&
