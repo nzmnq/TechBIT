@@ -16,6 +16,7 @@ import time
 import unittest
 from datetime import datetime, timedelta, timezone
 
+import client_report as crep
 import drive_logger as dl
 import live_server as ls
 import report as rep
@@ -412,10 +413,13 @@ class DriveLoggerTest(unittest.TestCase):
         self.assertEqual(health["nodes"]["C3_9F6FE8"]["offlineSec"], 2)
         self.assertEqual(summary["nodes"]["C3_9F6FE8"]["offline_sec"], 2)
 
-        # Verify report.md created automatically AND copied to share_dir
+        # Verify report.md AND client_report.html created automatically and copied to share_dir
         report_path = os.path.join(sess_dir, "report.md")
+        client_path = os.path.join(sess_dir, "client_report.html")
         self.assertTrue(os.path.isfile(report_path))
+        self.assertTrue(os.path.isfile(client_path))
         self.assertTrue(os.path.isfile(os.path.join(h.share, name, "report.md")))
+        self.assertTrue(os.path.isfile(os.path.join(h.share, name, "client_report.html")))
         with open(report_path, encoding="utf-8") as f:
             md = f.read()
         self.assertIn("Звіт поїздки TechBIT", md)
@@ -733,6 +737,229 @@ class LiveStreamServerTest(unittest.TestCase):
         self.assertEqual(stats["reason_counts"].get("SENSOR_WEAK_SIGNAL"), 1)
         # No crash on "inf" in can_rx
         self.assertEqual(stats["nodes"]["C3_1"]["can_rx"], 11)
+
+
+class ClientReportTest(unittest.TestCase):
+    def setUp(self):
+        self.h = Harness(share=True)
+        self.addCleanup(self.h.cleanup)
+
+    def test_vibration_only_silent_run_honest_disclosure_and_no_jargon(self):
+        h = self.h
+        for i in range(8):
+            n = 1 + i * 3
+            t_ms = (i + 1) * 1000
+            m_obj = {
+                "type": "techbit_s3_master", "n": n, "boot": 31, "tMs": t_ms, "utc": 1798588800 + i,
+                "timeSet": True, "fw": "2.4.0-mvp", "deviceId": "S3_5BCA80",
+                "vehicleClass": "truck", "tractorId": "DAF_XF_105",
+                "severity": "GREEN", "wheelCode": "OK", "activeNodes": 2, "nodes": [],
+            }
+            a1 = {
+                "type": "techbit_axle", "n": n + 1, "boot": 31, "tMs": t_ms, "id": "C3_111111",
+                "slot": 4, "side": "B", "paired": False, "online": True, "seq": i + 1, "flags": 0x03, "up": 50 + i,
+                "tL": 0.0, "tR": 0.0, "vL": 1.10, "vR": 1.20, "pkL": 2.4, "pkR": 2.5,
+                "crL": 2.2, "crR": 2.2, "fL": 140, "fR": 145, "kL": 3.0, "kR": 3.1,
+                "hfL": 0.25, "hfR": 0.27, "tonL": 2.0, "tonR": 2.0, "lowL": 0.5, "lowR": 0.5,
+                "zL": 0.3, "zR": 0.4, "bL": True, "bR": True, "mvL": True, "mvR": True,
+                "silL": False, "silR": False, "yMs": 0, "rMs": 0, "yLatch": False, "rLatch": False,
+                "reason": "POTHOLE_GUARD" if i == 4 else "NORMAL",
+                "rx": i + 1, "lost": 0, "resync": 0,
+            }
+            a2 = dict(a1)
+            a2.update({"n": n + 2, "id": "C3_222222", "slot": 5, "vL": 1.05, "vR": 1.12, "reason": "NORMAL"})
+            h.feed(json.dumps(m_obj))
+            if i == 0:
+                h.logger.note_command("pilot silent on")
+            h.feed(json.dumps(a1))
+            h.feed(json.dumps(a2))
+            h.advance(1.0)
+        h.logger.close()
+
+        sess_dir = os.path.join(h.out, h.sessions()[0])
+        stats = rep.analyze_session(sess_dir)
+        self.assertFalse(stats["temp_active"])
+        self.assertTrue(stats["silent_mode"])
+        self.assertEqual(stats["pothole_events"], 1)
+        out_html = os.path.join(h.tmp, "polonne_client.html")
+        rc = dl.main([
+            "client-report", sess_dir, "--out", out_html,
+            "--fleet", "АТП Полонне",
+            "--vehicle", "DAF XF 105 + Schmitz",
+            "--route", "Полонне — Шепетівка (58 км)",
+            "--notes", "Тестове встановлення на 2-гу та 3-тю осі причепа",
+            "--contact", "Матвій · wheelguard.pp.ua",
+        ])
+        self.assertEqual(rc, 0)
+        with open(out_html, encoding="utf-8") as f:
+            doc = f.read()
+
+        self.assertIn("УСІ КОЛЕСА В НОРМІ", doc)
+        self.assertIn("АТП Полонне", doc)
+        self.assertIn("DAF XF 105 + Schmitz", doc)
+        self.assertIn("НАПІВПРИЧІП", doc)
+        self.assertIn("підйомна", doc)
+        self.assertIn("датчики температури ступиць не підключались", doc)
+        self.assertIn("в тихому режимі збору даних", doc)
+        self.assertIn("відфільтрувала дорожні удари / ями (1 епізод)", doc)
+        # Temperature column MUST be hidden when temp sensors were not connected
+        self.assertNotIn("<th>Температура (пік)</th>", doc)
+        # Zero engineering / internal jargon leakage
+        for forbidden in (
+            "kurtosis", "hf_energy", "POTHOLE_GUARD", "ML_BEARING_IMPULSE",
+            "TEMP_CRITICAL_BRAKE", "CAN bus-off", "ESP32", "RuleEngine",
+            "z_score", "студент", "курсова",
+        ):
+            self.assertNotIn(forbidden, doc)
+
+    def test_red_alarm_with_temperature_imbalance_and_xss_escaping(self):
+        h = self.h
+        pkt = json.dumps({
+            "type": "techbit_main_v2", "n": 1, "boot": 42, "tMs": 5000, "fw": "2.4.0-mvp",
+            "deviceId": "M2_112233", "role": "trailer", "asset": "TL_042",
+            "axleTotal": 3, "ax1": 2, "ax2": 3, "severity": "RED", "wheelCode": "P3-L",
+            "axles": [
+                {"slot": 4, "tL": 41.0, "tR": 42.0, "vL": 1.1, "vR": 1.2,
+                 "kL": 3.0, "kR": 3.1, "hfL": 0.22, "hfR": 0.24, "zL": 0.4, "zR": 0.5,
+                 "flags": 3, "reason": "NORMAL"},
+                {"slot": 5, "tL": 104.5, "tR": 44.0, "vL": 7.1, "vR": 1.1,
+                 "kL": 6.4, "kR": 3.0, "hfL": 0.85, "hfR": 0.21, "zL": 8.2, "zR": 0.3,
+                 "flags": 3, "reason": "TEMP_CRITICAL_BRAKE"},
+            ],
+        })
+        h.feed(pkt)
+        h.advance(1.0)
+        h.logger.close()
+
+        sess_dir = os.path.join(h.out, h.sessions()[0])
+        doc = crep.generate_client_report_html(
+            sess_dir,
+            fleet='<script>alert("xss")</script>',
+            notes='" onclick="evil()',
+        )
+        self.assertIn("ПОТРІБНА ПЕРЕВІРКА", doc)
+        self.assertIn("<th>Температура (пік)</th>", doc)
+        self.assertIn("104 °C", doc)
+        self.assertIn("критичний перегрів гальма або ступиці", doc)
+        self.assertIn("ліве сильніше", doc)
+        # XSS payloads MUST be escaped
+        self.assertNotIn("<script>alert", doc)
+        self.assertIn("&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;", doc)
+        self.assertNotIn('" onclick="evil()', doc)
+        self.assertIn("&quot; onclick=&quot;evil()", doc)
+
+    def test_empty_session_and_missing_dir_handled_cleanly(self):
+        empty_dir = os.path.join(self.h.tmp, "empty_client_sess")
+        os.makedirs(empty_dir)
+        with open(os.path.join(empty_dir, "wheels.csv"), "w", newline="", encoding="utf-8") as f:
+            csv.DictWriter(f, fieldnames=dl.CSV_COLUMNS).writeheader()
+        doc = crep.generate_client_report_html(empty_dir)
+        self.assertIn("НЕДОСТАТНЬО ДАНИХ", doc)
+        self.assertEqual(dl.main(["client-report", os.path.join(self.h.tmp, "nope")]), 1)
+
+    def test_sd_card_root_auto_detects_newest_s3_master_v1_1_csv_without_clock(self):
+        sd_root = os.path.join(self.h.tmp, "fake_sd")
+        log_dir = os.path.join(sd_root, "techbit", "log_000")
+        os.makedirs(log_dir)
+
+        s3_hdr = (
+            "utc_iso,uptime_ms,severity,wheel_code,node_id,slot,from_trailer,"
+            "temp_l_c,temp_r_c,vib_l_mms,vib_r_mms,freq_l_hz,freq_r_hz,flags,"
+            "side,crest_l,crest_r,kurt_l,kurt_r,hf_l,hf_r,z_l,z_r,"
+            "moving_l,moving_r,silent_l,silent_r,reason\n"
+        )
+        # Older boot 10
+        with open(os.path.join(log_dir, "telemetry_b00010.csv"), "w", encoding="utf-8") as f:
+            f.write(s3_hdr)
+            f.write("1970-01-01T00:00:00Z,1000,GREEN,OK,C3_111111,4,1,0.0,0.0,1.00,1.05,120,120,0x03,B,2.1,2.1,3.0,3.0,0.2,0.2,0.2,0.2,1,1,0,0,NORMAL\n")
+
+        # Newer boot 42 (v1.1 dual-wheel node on P2, unset 1970 clock, 120s uptime span, SHADOW + pothole)
+        boot42 = os.path.join(log_dir, "telemetry_b00042.csv")
+        with open(boot42, "w", encoding="utf-8") as f:
+            f.write(s3_hdr)
+            for idx in range(5):
+                up = 10000 + idx * 30000  # 10s -> 130s = 120s duration
+                sev = "SHADOW" if idx == 2 else "GREEN"
+                reason = "POTHOLE_GUARD" if idx == 3 else "NORMAL"
+                f.write(
+                    f"1970-01-01T00:00:00Z,{up},{sev},OK,C3_222222,4,1,"
+                    f"0.0,0.0,1.10,1.20,140,145,0x03,B,2.2,2.3,3.0,3.1,0.25,0.26,0.3,0.4,1,1,0,0,{reason}\n"
+                )
+            # Simulate a power-loss truncated final line when ignition turns off
+            f.write("1970-01-01T00:00:00Z,131000,GR")
+
+        # Passing the SD card root directory auto-selects newest boot 42 and writes both reports beside it
+        rc = dl.main(["report", sd_root])
+        self.assertEqual(rc, 0)
+        md_path = os.path.join(log_dir, "telemetry_b00042_report.md")
+        html_path = os.path.join(log_dir, "telemetry_b00042_client_report.html")
+        self.assertTrue(os.path.isfile(md_path))
+        self.assertTrue(os.path.isfile(html_path))
+
+        stats = rep.analyze_session(sd_root)
+        self.assertEqual(stats["source"], "sd_s3_master")
+        self.assertEqual(stats["boot"], 42)
+        self.assertAlmostEqual(stats["duration_s"], 120.0, places=1)
+        self.assertFalse(stats["temp_active"])
+        self.assertTrue(stats["silent_mode"])
+        self.assertEqual(stats["pothole_events"], 1)
+
+        with open(md_path, encoding="utf-8") as f:
+            md = f.read()
+        self.assertIn("microSD (s3_master)", md)
+        self.assertIn("`P2-L`", md)
+        self.assertIn("`P2-R`", md)
+
+        with open(html_path, encoding="utf-8") as f:
+            doc = f.read()
+        self.assertIn("УСІ КОЛЕСА В НОРМІ", doc)
+        self.assertIn("2 хв", doc)
+        self.assertNotIn("1970", doc)
+        self.assertNotIn("<th>Температура (пік)</th>", doc)
+
+    def test_sd_s3_master_v1_single_sensor_nodes_pair_left_and_right_from_l_column(self):
+        csv_path = os.path.join(self.h.tmp, "telemetry_b00015.csv")
+        with open(csv_path, "w", encoding="utf-8") as f:
+            f.write(
+                "utc_iso,uptime_ms,severity,wheel_code,node_id,slot,from_trailer,"
+                "temp_l_c,temp_r_c,vib_l_mms,vib_r_mms,freq_l_hz,freq_r_hz,flags,"
+                "side,crest_l,crest_r,kurt_l,kurt_r,hf_l,hf_r,z_l,z_r,"
+                "moving_l,moving_r,silent_l,silent_r,reason\n"
+            )
+            # v1 single-sensor left (1.0 mm/s) + right (2.5 mm/s stored in *_l, mirrored/noise in *_r)
+            for i in range(6):
+                up = (i + 1) * 1000
+                f.write(f"2026-12-30T09:00:0{i}Z,{up},GREEN,OK,C3_LEFT01,1,0,0.0,0.0,1.00,9.99,120,120,0xA1,L,2.1,2.1,3.0,3.0,0.2,0.2,0.3,0.0,1,0,0,0,NORMAL\n")
+                f.write(f"2026-12-30T09:00:0{i}Z,{up},YELLOW,T1-R,C3_RGHT02,1,0,0.0,0.0,2.50,0.10,160,160,0xA1,R,2.8,2.1,4.2,3.0,0.4,0.2,2.1,0.0,1,0,0,0,VIB_ASYMMETRY\n")
+
+        stats = rep.analyze_session(csv_path)
+        self.assertEqual(set(stats["wheels"].keys()), {"T1-L", "T1-R"})
+        self.assertAlmostEqual(stats["wheels"]["T1-L"]["rms"]["p50"], 1.00, places=2)
+        self.assertAlmostEqual(stats["wheels"]["T1-R"]["rms"]["p50"], 2.50, places=2)
+        self.assertAlmostEqual(stats["axles"]["T1"]["vib_ratio"]["p50"], 2.50, places=2)
+        self.assertEqual(stats["axles"]["T1"]["louder_side"], "R")
+
+    def test_sd_main_module_v2_csv_parses_temperature_and_red_alarm(self):
+        csv_path = os.path.join(self.h.tmp, "telemetry_v2_b00077.csv")
+        with open(csv_path, "w", encoding="utf-8") as f:
+            f.write(
+                "utc_iso,uptime_ms,vin_v,cjc_l_c,cjc_r_c,severity,wheel_code,node_id,slot,from_trailer,"
+                "temp_l_c,temp_r_c,vib_l_mms,vib_r_mms,freq_l_hz,freq_r_hz,flags,"
+                "crest_l,crest_r,kurt_l,kurt_r,hf_l,hf_r,z_l,z_r,moving_l,moving_r,silent_l,silent_r,reason\n"
+            )
+            f.write("2026-12-30T11:00:00Z,1000,24.2,28.0,28.1,GREEN,OK,M2_AABBCC,5,1,42.0,43.0,1.10,1.15,140,140,0x03,2.2,2.2,3.0,3.0,0.2,0.2,0.3,0.3,1,1,0,0,NORMAL\n")
+            f.write("2026-12-30T11:15:00Z,901000,24.1,29.0,29.2,RED,P3-L,M2_AABBCC,5,1,108.0,44.0,6.40,1.10,220,140,0x03,4.1,2.2,6.2,3.0,0.8,0.2,7.5,0.3,1,1,0,0,TEMP_CRITICAL_BRAKE\n")
+
+        stats = rep.analyze_session(csv_path)
+        self.assertEqual(stats["source"], "sd_main_v2")
+        self.assertTrue(stats["temp_active"])
+        self.assertEqual(stats["alarms"][-1]["severity"], "RED")
+        self.assertEqual(stats["alarms"][-1]["wheel"], "P3-L")
+
+        doc = crep.generate_client_report_html(csv_path)
+        self.assertIn("ПОТРІБНА ПЕРЕВІРКА", doc)
+        self.assertIn("108 °C", doc)
+        self.assertIn("критичний перегрів гальма або ступиці", doc)
 
 
 if __name__ == "__main__":
