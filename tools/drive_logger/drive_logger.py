@@ -33,9 +33,11 @@ import time
 from datetime import datetime
 
 try:
+    from . import client_report as client_report_mod
     from . import live_server as live_server_mod
     from . import report as report_mod
 except ImportError:
+    import client_report as client_report_mod
     import live_server as live_server_mod
     import report as report_mod
 
@@ -311,6 +313,8 @@ class Session:
         self.commands = []
         self.report_path = None
         self.report_error = None
+        self.client_report_path = None
+        self.client_report_error = None
 
     def write_raw(self, t_iso, line, kind="line"):
         self.raw.write(json.dumps({"t": t_iso, kind: line}, ensure_ascii=False) + "\n")
@@ -462,6 +466,10 @@ class Session:
             self.report_path = report_mod.write_report(self.dir)
         except Exception as exc:
             self.report_error = str(exc)
+        try:
+            self.client_report_path = client_report_mod.write_client_report(self.dir)
+        except Exception as exc:
+            self.client_report_error = str(exc)
 
 
 class DriveLogger:
@@ -715,6 +723,8 @@ class DriveLogger:
         s.close()
         if s.report_error:
             self.say("Не вдалося збудувати report.md: %s" % s.report_error)
+        if s.client_report_error:
+            self.say("Не вдалося збудувати client_report.html: %s" % s.client_report_error)
         self.closed_sessions.append(s.dir)
         shared = self._share(s)
         self.say("Запис закрито: %s%s" % (s.dir, (" -> " + shared) if shared else ""))
@@ -1190,18 +1200,49 @@ def rebuild(args):
 
 
 def report_cmd(args):
-    """Build or refresh report.md for any existing recorded session directory."""
+    """Build or refresh report.md (and client_report.html) for a USB session dir or microSD CSV."""
     src = os.path.abspath(os.path.expanduser(args.session))
-    if not os.path.isdir(src):
-        print("Немає теки запису: %s" % src)
+    resolved = report_mod.resolve_input_source(src)
+    if not resolved:
+        print("Не знайдено даних поїздки у: %s (очікується тека USB-логера з wheels.csv або файл/тека microSD telemetry_*.csv)" % src)
         return 1
-    csv_path = os.path.join(src, "wheels.csv")
-    sess_path = os.path.join(src, "session.json")
-    if not os.path.isfile(csv_path) and not os.path.isfile(sess_path):
-        print("У теці %s немає wheels.csv чи session.json (спершу виконай rebuild із raw.jsonl)" % src)
-        return 1
-    written = report_mod.write_report(src, out_path=getattr(args, "out", None))
+    src_kind = "microSD" if resolved["kind"] == "sd" else "USB-логер"
+    print("Джерело (%s): %s" % (src_kind, resolved["path"]))
+    out_md = getattr(args, "out", None)
+    written = report_mod.write_report(resolved["path"], out_path=out_md)
     print("Звіт збережено: %s" % written)
+    if not out_md and not getattr(args, "no_client", False):
+        client_written = client_report_mod.write_client_report(
+            resolved["path"],
+            fleet=getattr(args, "fleet", None),
+            vehicle=getattr(args, "vehicle", None),
+            route=getattr(args, "route", None),
+            notes=getattr(args, "notes", None),
+            contact=getattr(args, "contact", None),
+        )
+        print("Клієнтський звіт збережено: %s" % client_written)
+    return 0
+
+
+def client_report_cmd(args):
+    """Build a standalone 1-page Ukrainian client report (HTML/PDF) from USB dir or microSD CSV."""
+    src = os.path.abspath(os.path.expanduser(args.session))
+    resolved = report_mod.resolve_input_source(src)
+    if not resolved:
+        print("Не знайдено даних поїздки у: %s (очікується тека USB-логера з wheels.csv або файл/тека microSD telemetry_*.csv)" % src)
+        return 1
+    src_kind = "microSD" if resolved["kind"] == "sd" else "USB-логер"
+    print("Джерело (%s): %s" % (src_kind, resolved["path"]))
+    written = client_report_mod.write_client_report(
+        resolved["path"],
+        out_path=getattr(args, "out", None),
+        fleet=getattr(args, "fleet", None),
+        vehicle=getattr(args, "vehicle", None),
+        route=getattr(args, "route", None),
+        notes=getattr(args, "notes", None),
+        contact=getattr(args, "contact", None),
+    )
+    print("Клієнтський звіт збережено: %s" % written)
     return 0
 
 
@@ -1210,8 +1251,9 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command")
 
     p_run = sub.add_parser("run", help="записувати (типова команда)")
-    p_reb = sub.add_parser("rebuild", help="перебудувати wheels.csv, session.json і report.md із raw.jsonl")
-    p_rep = sub.add_parser("report", help="збудувати або оновити report.md для наявного запису")
+    p_reb = sub.add_parser("rebuild", help="перебудувати wheels.csv, session.json і звіти із raw.jsonl")
+    p_rep = sub.add_parser("report", help="збудувати або оновити report.md і client_report.html для запису")
+    p_cli = sub.add_parser("client-report", help="збудувати 1-сторінковий клієнтський звіт (HTML/PDF) для власника парку")
     for p in (parser, p_run):
         p.add_argument("--out", default="~/TechBIT-drives", help="куди писати під час поїздки")
         p.add_argument("--share-dir", default=None,
@@ -1226,14 +1268,25 @@ def main(argv=None):
         p.add_argument("--quiet", action="store_true", help="без звуків")
     p_reb.add_argument("session", help="тека запису")
     p_reb.add_argument("--out", default=None, help="куди покласти результат")
-    p_rep.add_argument("session", help="тека запису")
-    p_rep.add_argument("--out", default=None, help="куди зберегти report.md (типово всередину теки запису)")
+    p_rep.add_argument("session", help="тека запису USB-логера, файл telemetry_*.csv або корінь microSD-картки")
+    p_rep.add_argument("--out", default=None, help="куди зберегти report.md (типово поруч із записом)")
+    p_rep.add_argument("--no-client", action="store_true", help="не генерувати client_report.html")
+    for p in (p_rep, p_cli):
+        p.add_argument("--fleet", default=None, help="назва автопарку для шапки клієнтського звіту")
+        p.add_argument("--vehicle", default=None, help="назва / номер авто або зчіпки")
+        p.add_argument("--route", default=None, help="маршрут або опис пробного заїзду")
+        p.add_argument("--notes", default=None, help="додаткова примітка механіка або інженера")
+        p.add_argument("--contact", default=None, help="контактний підпис у нижній стрічці звіту")
+    p_cli.add_argument("session", help="тека запису USB-логера, файл telemetry_*.csv або корінь microSD-картки")
+    p_cli.add_argument("--out", default=None, help="куди зберегти client_report.html (типово поруч із записом)")
 
     args = parser.parse_args(argv)
     if args.command == "rebuild":
         return rebuild(args)
     if args.command == "report":
         return report_cmd(args)
+    if args.command == "client-report":
+        return client_report_cmd(args)
     return run(args)
 
 
