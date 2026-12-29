@@ -829,8 +829,10 @@ void CabState::noteAlarmReasons(const UnitTelemetryState& u, int base, uint16_t 
             // The module names one wheel, and its heat before its hits. What it leaves out is in the numbers.
             held.vibReason[k] = blelr2::REASON_ML_BEARING_IMPULSE;
         }
-        // A hot axle is one alarm about both its wheels. A red wheel that no packet has named takes what there is.
-        const bool isAbout = k == named || (u.reasonCode == blelr2::REASON_AXLE_TEMP_HIGH && k == (named ^ 1));
+        // A hot axle is one alarm about both its wheels; ALL_WHEELS_HOT covers every red wheel of this unit.
+        const bool isAbout = k == named ||
+                             (u.reasonCode == blelr2::REASON_AXLE_TEMP_HIGH && k == (named ^ 1)) ||
+                             u.reasonCode == blelr2::REASON_ALL_WHEELS_HOT;
         if ((redMask & bit) != 0U && (isAbout || (held.redWheelMask & bit) == 0U)) {
             held.redReason[k]  = u.reasonCode;
             held.redAlarmId[k] = u.alarmId;
@@ -1364,6 +1366,15 @@ void CabState::onKnobPress(uint32_t nowMs) {
                     uint16_t bit = static_cast<uint16_t>(1U << activeRedWheelIdx_);
                     if (alarmReasonCode_ == blelr2::REASON_AXLE_TEMP_HIGH) {
                         bit |= static_cast<uint16_t>(1U << (activeRedWheelIdx_ ^ 1)); // One alarm about both wheels
+                    } else if (alarmReasonCode_ == blelr2::REASON_ALL_WHEELS_HOT) {
+                        const int unitBase = (activeRedWheelIdx_ >= kMaxWheelsPerUnit) ? kMaxWheelsPerUnit : 0;
+                        for (int k = 0; k < kMaxWheelsPerUnit; ++k) {
+                            const int idx = unitBase + k;
+                            const uint16_t wBit = static_cast<uint16_t>(1U << idx);
+                            if (wheels_[idx].severity == rules::SEV_RED || (heldRedMask_ & wBit) != 0U) {
+                                bit |= wBit; // One alarm about every hot wheel of this unit
+                            }
+                        }
                     }
                     ackedRedMask_ |= bit;
                     if (curUnitLost) {

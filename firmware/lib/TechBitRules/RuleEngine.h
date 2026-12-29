@@ -105,6 +105,7 @@ struct TrackedAxleNode {
     bool              vibAlarmLatched;     // Latched from vibration -> calm is only evidence while the wheel rolls
     bool              thermalOddLatched;   // Latched because this wheel or axle is hotter than the others (not even heat)
     bool              thermalAxleLatched;  // Latched from axle-vs-axle only
+    bool              thermalAllLatched;   // Latched from even heat across all wheels (ALL_WHEELS_HOT)
     bool              mayAcknowledge;      // Readings are calm again: only the clear-out time keeps the alarm up
     uint32_t          evenHotMs;           // How long every wheel has been evenly above tempCritC
 };
