@@ -24,6 +24,26 @@ static const char* sevName(rules::AlertSeverity s) {
     }
 }
 
+static std::vector<std::string> splitCsvLine(const char* raw) {
+    std::vector<std::string> out;
+    if (!raw) return out;
+    std::string line(raw);
+    while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
+        line.pop_back();
+    }
+    size_t start = 0;
+    while (start <= line.size()) {
+        const size_t comma = line.find(',', start);
+        if (comma == std::string::npos) {
+            out.emplace_back(line.substr(start));
+            break;
+        }
+        out.emplace_back(line.substr(start, comma - start));
+        start = comma + 1;
+    }
+    return out;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::fprintf(stderr, "usage: replay rows.csv [cfg-json]\n");
@@ -37,12 +57,16 @@ int main(int argc, char** argv) {
 
     rules::RuleEngine engine;
     engine.init();
-    if (argc >= 3 && !rules::applyJsonConfigUpdate(argv[2], engine.config())) {
+    if (argc >= 3 && argv[2][0] != '\0' && !rules::applyJsonConfigUpdate(argv[2], engine.config())) {
         std::fprintf(stderr, "config JSON changed nothing: %s\n", argv[2]);
     }
 
     char line[1024];
-    std::fgets(line, sizeof(line), f); // header
+    if (!std::fgets(line, sizeof(line), f)) {
+        std::fclose(f);
+        std::printf("---\nevents: 0 | seconds by driver state:\n");
+        return 0;
+    }
     std::map<uint32_t, bool> mapped;
     uint32_t curMs = 0;
     bool have = false;
@@ -66,11 +90,7 @@ int main(int argc, char** argv) {
     };
 
     while (std::fgets(line, sizeof(line), f)) {
-        std::vector<std::string> c;
-        char* save = nullptr;
-        for (char* tok = strtok_r(line, ",\r\n", &save); tok; tok = strtok_r(nullptr, ",\r\n", &save)) {
-            c.emplace_back(tok);
-        }
+        const std::vector<std::string> c = splitCsvLine(line);
         if (c.size() < 24) continue;
         const uint32_t tMs = static_cast<uint32_t>(std::strtoul(c[0].c_str(), nullptr, 10));
         if (have && tMs != curMs) step();
@@ -99,7 +119,8 @@ int main(int argc, char** argv) {
         t.hfEnergyLeft = fl(18);  t.hfEnergyRight = fl(19);
         t.tonalityLeft = fl(20);  t.tonalityRight = fl(21);
         t.bandLowLeft = fl(22);   t.bandLowRight = fl(23);
-        engine.onAxleTelemetry(t, false, tMs);
+        const bool fromTrailer = (slot >= 3);
+        engine.onAxleTelemetry(t, fromTrailer, tMs);
     }
     if (have) step();
     std::fclose(f);
