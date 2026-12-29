@@ -6417,6 +6417,76 @@ void test_cab_all_wheels_hot_acks_all_unit_wheels_at_once(void) {
     TEST_ASSERT_TRUE(t.snap().redAcked);
 }
 
+void test_s3_single_and_dual_channel_node_norm_export_import_roundtrip(void) {
+    // Both single-channel v1 pairs (SIDE_LEFT + SIDE_RIGHT) and dual-channel v1.1 nodes (SIDE_BOTH)
+    // must export and restore learned wheel norms across power cycles.
+    rules::RuleEngine src;
+    src.init();
+    src.config().vehicleClass     = rules::VEHICLE_TRUCK;
+    src.config().tempRulesEnabled = false;
+    const uint32_t kLeftId  = 0xAA0001U;
+    const uint32_t kRightId = 0xAA0002U;
+    const uint32_t kDualId  = 0xBB0001U;
+    src.assignNodeSlot(kLeftId,  rules::SLOT_TRACTOR_A1, rules::SIDE_LEFT);
+    src.assignNodeSlot(kRightId, rules::SLOT_TRACTOR_A1, rules::SIDE_RIGHT);
+    src.assignNodeSlot(kDualId,  rules::SLOT_TRACTOR_A2, rules::SIDE_BOTH);
+
+    uint32_t tMs = 1000U;
+    auto push = [&](rules::RuleEngine& eng, float rms) {
+        can2::AxleTelemetry l{};
+        l.nodeId = kLeftId; l.vibRmsLeft = l.vibRmsRight = rms;
+        l.crestLeft = l.crestRight = 1.5f; l.kurtosisLeft = l.kurtosisRight = 3.0f;
+        l.statusFlags = can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OPEN | can2::FLAG_RIGHT_MIRROR;
+        can2::AxleTelemetry r{};
+        r.nodeId = kRightId; r.vibRmsLeft = r.vibRmsRight = rms;
+        r.crestLeft = r.crestRight = 1.5f; r.kurtosisLeft = r.kurtosisRight = 3.0f;
+        r.statusFlags = can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OPEN | can2::FLAG_RIGHT_MIRROR;
+        can2::AxleTelemetry d{};
+        d.nodeId = kDualId; d.vibRmsLeft = d.vibRmsRight = rms;
+        d.crestLeft = d.crestRight = 1.5f; d.kurtosisLeft = d.kurtosisRight = 3.0f;
+        d.statusFlags = can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OK;
+        eng.onAxleTelemetry(l, false, tMs);
+        eng.onAxleTelemetry(r, false, tMs);
+        eng.onAxleTelemetry(d, false, tMs);
+        eng.update(tMs);
+        tMs += 1000U;
+    };
+
+    // Establish idle floor then drive 150 s so all three nodes become baseline-ready
+    for (int i = 0; i < 15; ++i) push(src, 0.25f);
+    for (int i = 0; i < 150; ++i) push(src, 1.30f + 0.05f * static_cast<float>(i % 3));
+
+    rules::SavedAxleNorm normL{}, normR{}, normD{};
+    TEST_ASSERT_TRUE(src.exportNorm(kLeftId, normL));
+    TEST_ASSERT_TRUE(src.exportNorm(kRightId, normR));
+    TEST_ASSERT_TRUE(src.exportNorm(kDualId, normD));
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32(120U, normL.wheel[0].samples);
+    TEST_ASSERT_EQUAL_UINT32(0U, normL.wheel[1].samples);
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32(120U, normR.wheel[0].samples);
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32(120U, normD.wheel[0].samples);
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32(120U, normD.wheel[1].samples);
+
+    // Fresh engine after reboot restores norms immediately as ready
+    rules::RuleEngine dst;
+    dst.init();
+    dst.config().vehicleClass     = rules::VEHICLE_TRUCK;
+    dst.config().tempRulesEnabled = false;
+    dst.assignNodeSlot(kLeftId,  rules::SLOT_TRACTOR_A1, rules::SIDE_LEFT);
+    dst.assignNodeSlot(kRightId, rules::SLOT_TRACTOR_A1, rules::SIDE_RIGHT);
+    dst.assignNodeSlot(kDualId,  rules::SLOT_TRACTOR_A2, rules::SIDE_BOTH);
+    TEST_ASSERT_TRUE(dst.importNorm(kLeftId, normL));
+    TEST_ASSERT_TRUE(dst.importNorm(kRightId, normR));
+    TEST_ASSERT_TRUE(dst.importNorm(kDualId, normD));
+
+    const auto* nodes = dst.nodes();
+    TEST_ASSERT_TRUE(nodes[0].baseLeft.ready);
+    TEST_ASSERT_TRUE(nodes[1].baseLeft.ready);
+    TEST_ASSERT_TRUE(nodes[2].baseLeft.ready);
+    TEST_ASSERT_TRUE(nodes[2].baseRight.ready);
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, normL.wheel[0].meanRms, nodes[0].baseLeft.meanRms);
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, normD.wheel[1].meanRms, nodes[2].baseRight.meanRms);
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_c3_edge_dsp_256pt_fft_1000hz_sine);
@@ -6554,5 +6624,6 @@ int main(int argc, char** argv) {
     RUN_TEST(test_cab_long_red_alarm_spares_the_flash);
     RUN_TEST(test_all_wheels_hot_held_when_both_thermocouples_open_and_acked);
     RUN_TEST(test_cab_all_wheels_hot_acks_all_unit_wheels_at_once);
+    RUN_TEST(test_s3_single_and_dual_channel_node_norm_export_import_roundtrip);
     return UNITY_END();
 }

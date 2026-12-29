@@ -168,8 +168,8 @@ public:
     // counts while vibration agrees, because GPS can be faked.
     void setVehicleSpeed(bool known, float kmh);
 
-    // Learned norm of a two-channel node, to be kept in NVS. Export fails until something is learned;
-    // import rejects values that cannot be a real norm and leaves the node learning from scratch.
+    // Learned norm of a tracked node (two-channel v1.1/v2 or single-channel v1 L/R), to be kept in NVS.
+    // Export fails until something is learned; import rejects invalid values and leaves learning fresh.
     bool exportNorm(uint32_t nodeId, SavedAxleNorm& out) const;
     bool importNorm(uint32_t nodeId, const SavedAxleNorm& in);
 

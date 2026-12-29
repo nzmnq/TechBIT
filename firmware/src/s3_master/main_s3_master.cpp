@@ -103,6 +103,118 @@ const health::NodeLinkDiag* findNodeDiag(uint32_t nodeId) {
     return nullptr;
 }
 
+// Learned wheel norms persist in NVS per C3 node so ignition cycles do not force relearning
+// on a wheel that is already wearing out. Learning stops after 1 h (kBaselineMatureSamples).
+struct S3NormBlob {
+    uint32_t             version;
+    uint8_t              slot;
+    uint8_t              side;
+    uint8_t              vehicleClass;
+    uint8_t              reserved;
+    rules::SavedAxleNorm norm;
+};
+static constexpr uint32_t kS3NormBlobVersion = 1U;
+static constexpr uint32_t kS3NormSaveSamples = 240U; // ~2 min of driving on dual-channel / ~4 min on single-channel
+uint32_t                  g_normSavedNodeIds[kMaxTrackedNodes] = {};
+uint32_t                  g_normSavedSamples[kMaxTrackedNodes] = {};
+
+uint32_t* findOrAllocNormSavedCounter(uint32_t nodeId) {
+    for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+        if (g_normSavedNodeIds[i] == nodeId) return &g_normSavedSamples[i];
+    }
+    for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+        if (g_normSavedNodeIds[i] == 0U) {
+            g_normSavedNodeIds[i] = nodeId;
+            g_normSavedSamples[i] = 0U;
+            return &g_normSavedSamples[i];
+        }
+    }
+    return nullptr;
+}
+
+void formatNormKey(uint32_t nodeId, char out[16]) {
+    std::snprintf(out, 16, "b_%06X", static_cast<unsigned>(nodeId & 0xFFFFFFU));
+}
+
+void loadNodeNormFromNvs(uint32_t nodeId, rules::WheelSlot slot, rules::WheelSide side) {
+    if (nodeId == 0U || slot == rules::SLOT_UNASSIGNED) return;
+    char key[16];
+    formatNormKey(nodeId, key);
+    static S3NormBlob blob;
+    g_prefs.begin("tb_s3", true);
+    const bool ok = (g_prefs.getBytesLength(key) == sizeof(blob)) &&
+                    (g_prefs.getBytes(key, &blob, sizeof(blob)) == sizeof(blob));
+    g_prefs.end();
+    if (!ok ||
+        blob.version != kS3NormBlobVersion ||
+        blob.slot != static_cast<uint8_t>(slot) ||
+        blob.side != static_cast<uint8_t>(side) ||
+        blob.vehicleClass != static_cast<uint8_t>(g_rules.config().vehicleClass)) {
+        return;
+    }
+    if (g_rules.importNorm(nodeId, blob.norm)) {
+        if (uint32_t* saved = findOrAllocNormSavedCounter(nodeId)) {
+            *saved = blob.norm.wheel[0].samples + blob.norm.wheel[1].samples;
+        }
+    }
+}
+
+void saveNodeNormsIfLearned() {
+    const auto* nodes = g_rules.nodes();
+    static S3NormBlob blob;
+    bool prefsOpen = false;
+    for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+        const auto& n = nodes[i];
+        if (!n.used || !n.online || n.slot == rules::SLOT_UNASSIGNED) continue;
+        const uint32_t nid = n.telemetry.nodeId;
+        if (nid == 0U) continue;
+
+        blob = S3NormBlob{};
+        if (!g_rules.exportNorm(nid, blob.norm)) continue;
+        const uint32_t samples = blob.norm.wheel[0].samples + blob.norm.wheel[1].samples;
+        uint32_t* saved = findOrAllocNormSavedCounter(nid);
+        if (!saved || samples < *saved + kS3NormSaveSamples) continue;
+
+        blob.version      = kS3NormBlobVersion;
+        blob.slot         = static_cast<uint8_t>(n.slot);
+        blob.side         = static_cast<uint8_t>(n.side);
+        blob.vehicleClass = static_cast<uint8_t>(g_rules.config().vehicleClass);
+
+        if (!prefsOpen) {
+            g_prefs.begin("tb_s3", false);
+            prefsOpen = true;
+        }
+        char key[16];
+        formatNormKey(nid, key);
+        if (g_prefs.putBytes(key, &blob, sizeof(blob)) == sizeof(blob)) {
+            *saved = samples;
+        }
+    }
+    if (prefsOpen) {
+        g_prefs.end();
+    }
+}
+
+void forgetAllNodeNorms() {
+    g_rules.resetBaselines();
+    g_prefs.begin("tb_s3", false);
+    const auto* nodes = g_rules.nodes();
+    for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
+        if (nodes[i].used && nodes[i].telemetry.nodeId != 0U) {
+            char key[16];
+            formatNormKey(nodes[i].telemetry.nodeId, key);
+            if (g_prefs.isKey(key)) g_prefs.remove(key);
+        }
+        if (g_normSavedNodeIds[i] != 0U) {
+            char key[16];
+            formatNormKey(g_normSavedNodeIds[i], key);
+            if (g_prefs.isKey(key)) g_prefs.remove(key);
+            g_normSavedSamples[i] = 0U;
+        }
+    }
+    g_prefs.end();
+}
+
 // Re-apply the axle slot saved for this node (BLE "MAP:" or CLI "map") the first time it is seen
 // after power-up. Without this the saved mapping was never read back, and front / rear depended on
 // which node happened to transmit first.
@@ -117,8 +229,10 @@ void restoreNodeSlotFromNvs(uint32_t nodeId) {
     const uint8_t slot = packed & 0x0FU;
     const uint8_t side = (packed >> 4) & 0x03U;
     if (slot >= rules::SLOT_TRACTOR_A1 && slot <= rules::SLOT_TRAILER_A3 && side <= rules::SIDE_RIGHT) {
-        g_rules.assignNodeSlot(nodeId, static_cast<rules::WheelSlot>(slot),
-                               static_cast<rules::WheelSide>(side));
+        const auto wheelSlot = static_cast<rules::WheelSlot>(slot);
+        const auto wheelSide = static_cast<rules::WheelSide>(side);
+        g_rules.assignNodeSlot(nodeId, wheelSlot, wheelSide);
+        loadNodeNormFromNvs(nodeId, wheelSlot, wheelSide);
     }
 }
 
@@ -677,16 +791,16 @@ void handleSerialCmd(const char* line) {
         Serial.printf("[S3 Master] Silent Pilot mode (record-only, cab GREEN) -> %s\n",
                       g_rules.config().silentPilotMode ? "ON" : "OFF");
     } else if (std::strcmp(line, "relearn") == 0) {
-        g_rules.resetBaselines();
-        Serial.println("[S3 Master] Auto-Baseline reset — learning new vehicle norm.");
+        forgetAllNodeNorms();
+        Serial.println("[S3 Master] Auto-Baseline reset, saved norms erased — learning new vehicle norm.");
     } else if (std::strcmp(line, "vehicle crossover") == 0) {
         g_rules.config().vehicleClass = rules::VEHICLE_CROSSOVER;
-        g_rules.resetBaselines();
+        forgetAllNodeNorms();
         saveConfigToNvs();
         Serial.println("[S3 Master] Vehicle class -> CROSSOVER (Hyundai Santa Fe MVP)");
     } else if (std::strcmp(line, "vehicle truck") == 0) {
         g_rules.config().vehicleClass = rules::VEHICLE_TRUCK;
-        g_rules.resetBaselines();
+        forgetAllNodeNorms();
         saveConfigToNvs();
         Serial.println("[S3 Master] Vehicle class -> TRUCK (40t)");
     } else if (std::strcmp(line, "log features") == 0 || std::strcmp(line, "log fft") == 0 ||
@@ -729,6 +843,7 @@ void handleSerialCmd(const char* line) {
                           static_cast<unsigned>(nid));
         } else {
             g_rules.mapNodeSlotExclusive(nid, static_cast<rules::WheelSlot>(slot), side);
+            forgetAllNodeNorms();
             saveMappingAndIdsToNvs();
             Serial.printf("[S3 Master] Node C3_%06X mapped to slot %d%s and saved\n",
                           static_cast<unsigned>(nid), slot,
@@ -979,6 +1094,7 @@ void loop() {
     }
     g_ble.service(nowMs);
     if (g_ble.consumePendingConfigSave()) {
+        forgetAllNodeNorms();
         saveMappingAndIdsToNvs();
     }
     if (g_ble.consumeLedTestRequest()) {
@@ -1005,6 +1121,7 @@ void loop() {
         }
 
         const rules::BurstTriggerEvent trig = g_rules.update(nowMs);
+        saveNodeNormsIfLearned();
         const auto& postInd = g_rules.indicator();
         if (postInd.driverSeverity == rules::SEV_RED) {
             if (std::strcmp(postInd.wheelCode, g_lastRedWheel) != 0) {
