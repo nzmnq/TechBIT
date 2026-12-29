@@ -161,7 +161,7 @@ void RuleEngine::setVehicleSpeed(bool known, float kmh) {
 bool RuleEngine::exportNorm(uint32_t nodeId, SavedAxleNorm& out) const {
     for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
         const TrackedAxleNode& n = nodes_[i];
-        if (!n.used || n.telemetry.nodeId != nodeId || n.side != SIDE_BOTH) continue;
+        if (!n.used || n.telemetry.nodeId != nodeId) continue;
         const WheelBaseline* b[2] = {&n.baseLeft, &n.baseRight};
         for (int w = 0; w < 2; ++w) {
             out.wheel[w] = SavedWheelNorm{b[w]->meanRms, b[w]->m2Rms, b[w]->idleFloor, b[w]->samples};
@@ -174,7 +174,7 @@ bool RuleEngine::exportNorm(uint32_t nodeId, SavedAxleNorm& out) const {
 bool RuleEngine::importNorm(uint32_t nodeId, const SavedAxleNorm& in) {
     for (uint8_t i = 0; i < kMaxTrackedNodes; ++i) {
         TrackedAxleNode& n = nodes_[i];
-        if (!n.used || n.telemetry.nodeId != nodeId || n.side != SIDE_BOTH) continue;
+        if (!n.used || n.telemetry.nodeId != nodeId) continue;
         for (const SavedWheelNorm& w : in.wheel) {
             const bool sane = std::isfinite(w.meanRms) && std::isfinite(w.m2Rms) && std::isfinite(w.idleFloor) &&
                               w.meanRms >= 0.0f && w.meanRms < 100.0f && w.m2Rms >= 0.0f &&
