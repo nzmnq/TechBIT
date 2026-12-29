@@ -32,4 +32,6 @@ python3 -m unittest discover -s tools/cab_ingest -p "test_*.py"
 (cd tools/device_sim && python3 build.py && python3 tests/test_sim.py)
 ```
 
-У `replay` автотестів немає.
+```bash
+python3 -m unittest discover -s tools/replay -v
+```
