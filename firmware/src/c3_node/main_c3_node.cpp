@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include "esp_system.h"
@@ -315,27 +316,44 @@ void pollSerialCli() {
     }
 }
 
-void appendSpectrum32Json(char* buf, size_t cap, size_t& pos, const float bins[32]) {
-    if (pos + 16 >= cap) return;
-    pos += static_cast<size_t>(std::snprintf(buf + pos, cap - pos, ",\"spectrum\":["));
-    for (uint8_t b = 0; b < 32 && pos + 16 < cap; ++b) {
-        pos += static_cast<size_t>(std::snprintf(buf + pos, cap - pos,
-                                                 "%s%.1f", (b > 0 ? "," : ""), bins[b]));
-    }
-    if (pos + 2 < cap) {
-        buf[pos++] = ']';
+bool appendFmt(char* buf, size_t cap, size_t& pos, const char* fmt, ...) {
+    if (!buf || cap == 0U || pos >= cap) return false;
+    va_list ap;
+    va_start(ap, fmt);
+    const int n = std::vsnprintf(buf + pos, cap - pos, fmt, ap);
+    va_end(ap);
+    if (n < 0) return false;
+    const size_t avail = cap - pos;
+    if (static_cast<size_t>(n) >= avail) {
+        pos      = cap - 1U;
         buf[pos] = '\0';
+        return false;
+    }
+    pos += static_cast<size_t>(n);
+    return true;
+}
+
+void appendSpectrum32Json(char* buf, size_t cap, size_t& pos, const float bins[32]) {
+    if (pos + 16U >= cap) return;
+    if (!appendFmt(buf, cap, pos, ",\"spectrum\":[")) return;
+    for (uint8_t b = 0; b < 32 && pos + 16U < cap; ++b) {
+        if (!appendFmt(buf, cap, pos, "%s%.1f", (b > 0 ? "," : ""), bins[b])) break;
+    }
+    if (pos + 2U < cap) {
+        buf[pos++] = ']';
+        buf[pos]   = '\0';
     }
 }
 
 void appendRawAdcB64Json(char* buf, size_t cap, size_t& pos, const uint16_t* rawAdc, size_t count) {
-    if (pos + 20 >= cap) return;
-    pos += static_cast<size_t>(std::snprintf(buf + pos, cap - pos, ",\"rawB64\":\""));
+    if (pos + 20U >= cap) return;
+    if (!appendFmt(buf, cap, pos, ",\"rawB64\":\"")) return;
+    if (pos + 4U >= cap) return;
     const size_t encoded = encodeBase64U16(rawAdc, count, buf + pos, cap - pos - 4U);
     pos += encoded;
-    if (pos + 2 < cap) {
+    if (pos + 2U < cap) {
         buf[pos++] = '"';
-        buf[pos] = '\0';
+        buf[pos]   = '\0';
     }
 }
 
@@ -345,8 +363,11 @@ void publishWebSerialJson(const can2::AxleTelemetry& pkt,
                           uint32_t nowMs) {
     static char jsonBuf[3800];
     const size_t cap = sizeof(jsonBuf);
-    size_t pos = static_cast<size_t>(std::snprintf(
-        jsonBuf, cap,
+    size_t pos       = 0U;
+    jsonBuf[0]       = '\0';
+
+    appendFmt(
+        jsonBuf, cap, pos,
         "{\"type\":\"techbit_c3_node\",\"mcu\":\"ESP32-C3\",\"nodeId\":\"%s\",\"slot\":%u,"
         "\"logMode\":\"%s\",\"sampleRateHz\":%lu,\"tsMs\":%lu,"
         "\"left\":{\"rmsMv\":%.2f,\"rmsMmS\":%.2f,\"peakMmS\":%.2f,\"crest\":%.2f,"
@@ -361,7 +382,7 @@ void publishWebSerialJson(const can2::AxleTelemetry& pkt,
         pkt.kurtosisLeft, pkt.hfEnergyLeft, pkt.bandLowLeft, pkt.tonalityLeft, g_dcOffsetL,
         static_cast<unsigned>(pkt.domFreqLeftHz),
         (pkt.statusFlags & can2::FLAG_LEFT_CLIP) ? "true" : "false",
-        pkt.tempLeftC, rhPct, shtOk ? "true" : "false"));
+        pkt.tempLeftC, rhPct, shtOk ? "true" : "false");
 
     if (g_logMode >= LOG_FFT) {
         appendSpectrum32Json(jsonBuf, cap, pos, g_spec32L);
@@ -370,23 +391,21 @@ void publishWebSerialJson(const can2::AxleTelemetry& pkt,
         appendRawAdcB64Json(jsonBuf, cap, pos, g_rawLeft, kDspFftSize);
     }
 
-    if (pos < cap) {
 #if TECHBIT_NODE_HAS_RIGHT_VIB
-        const float dcOffsetR = g_dcOffsetR;
+    const float dcOffsetR = g_dcOffsetR;
 #else
-        const float dcOffsetR = g_dcOffsetL;
+    const float dcOffsetR = g_dcOffsetL;
 #endif
-        pos += static_cast<size_t>(std::snprintf(
-            jsonBuf + pos, cap - pos,
-            "},\"right\":{\"rmsMv\":%.2f,\"rmsMmS\":%.2f,\"peakMmS\":%.2f,\"crest\":%.2f,"
-            "\"kurtosis\":%.2f,\"hfEnergy\":%.3f,\"bandLow\":%.3f,\"tonality\":%.2f,\"dcOffsetMv\":%.1f,"
-            "\"fDomHz\":%u,\"clip\":%s,\"tempC\":%.2f,\"rh\":%.1f,\"shtOk\":%s",
-            rmsMvR, pkt.vibRmsRight, pkt.vibPeakRight, pkt.crestRight,
-            pkt.kurtosisRight, pkt.hfEnergyRight, pkt.bandLowRight, pkt.tonalityRight, dcOffsetR,
-            static_cast<unsigned>(pkt.domFreqRightHz),
-            (pkt.statusFlags & can2::FLAG_RIGHT_CLIP) ? "true" : "false",
-            pkt.tempRightC, rhPct, shtOk ? "true" : "false"));
-    }
+    appendFmt(
+        jsonBuf, cap, pos,
+        "},\"right\":{\"rmsMv\":%.2f,\"rmsMmS\":%.2f,\"peakMmS\":%.2f,\"crest\":%.2f,"
+        "\"kurtosis\":%.2f,\"hfEnergy\":%.3f,\"bandLow\":%.3f,\"tonality\":%.2f,\"dcOffsetMv\":%.1f,"
+        "\"fDomHz\":%u,\"clip\":%s,\"tempC\":%.2f,\"rh\":%.1f,\"shtOk\":%s",
+        rmsMvR, pkt.vibRmsRight, pkt.vibPeakRight, pkt.crestRight,
+        pkt.kurtosisRight, pkt.hfEnergyRight, pkt.bandLowRight, pkt.tonalityRight, dcOffsetR,
+        static_cast<unsigned>(pkt.domFreqRightHz),
+        (pkt.statusFlags & can2::FLAG_RIGHT_CLIP) ? "true" : "false",
+        pkt.tempRightC, rhPct, shtOk ? "true" : "false");
 
     if (g_logMode >= LOG_FFT) {
 #if TECHBIT_NODE_HAS_RIGHT_VIB
@@ -403,27 +422,25 @@ void publishWebSerialJson(const can2::AxleTelemetry& pkt,
 #endif
     }
 
-    if (pos < cap) {
 #if ENABLE_SHT40
-        const int  sdaPin   = g_sht40.activeSdaPin();
-        const int  sclPin   = g_sht40.activeSclPin();
-        const unsigned addr = static_cast<unsigned>(g_sht40.activeAddress());
-        const unsigned err  = static_cast<unsigned>(g_sht40.lastError());
+    const int  sdaPin   = g_sht40.activeSdaPin();
+    const int  sclPin   = g_sht40.activeSclPin();
+    const unsigned addr = static_cast<unsigned>(g_sht40.activeAddress());
+    const unsigned err  = static_cast<unsigned>(g_sht40.lastError());
 #else
-        const int  sdaPin   = -1;
-        const int  sclPin   = -1;
-        const unsigned addr = 0U;
-        const unsigned err  = 0U;
+    const int  sdaPin   = -1;
+    const int  sclPin   = -1;
+    const unsigned addr = 0U;
+    const unsigned err  = 0U;
 #endif
-        pos += static_cast<size_t>(std::snprintf(
-            jsonBuf + pos, cap - pos,
-            "},\"i2c\":{\"sda\":%d,\"scl\":%d,\"addr\":\"0x%02X\",\"err\":%u},"
-            "\"can\":{\"ready\":%s,\"tx\":%lu,\"err\":%lu}}",
-            sdaPin, sclPin, addr, err,
-            g_can.isReady() ? "true" : "false",
-            static_cast<unsigned long>(g_can.txCount()),
-            static_cast<unsigned long>(g_can.txErrors())));
-    }
+    appendFmt(
+        jsonBuf, cap, pos,
+        "},\"i2c\":{\"sda\":%d,\"scl\":%d,\"addr\":\"0x%02X\",\"err\":%u},"
+        "\"can\":{\"ready\":%s,\"tx\":%lu,\"err\":%lu}}",
+        sdaPin, sclPin, addr, err,
+        g_can.isReady() ? "true" : "false",
+        static_cast<unsigned long>(g_can.txCount()),
+        static_cast<unsigned long>(g_can.txErrors()));
 
     Serial.println(jsonBuf);
 }
