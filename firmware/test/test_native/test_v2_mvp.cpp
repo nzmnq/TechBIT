@@ -6487,6 +6487,333 @@ void test_s3_single_and_dual_channel_node_norm_export_import_roundtrip(void) {
     TEST_ASSERT_FLOAT_WITHIN(0.05f, normD.wheel[1].meanRms, nodes[2].baseRight.meanRms);
 }
 
+void test_stress_rule_engine_millis_wraparound_preserves_exact_timers(void) {
+    // Steps RuleEngine at 100 ms ticks directly across 49.7-day uint32 rollover
+    // (0xFFFFFA24 -> 0x00000000 -> 0x00003A98) and verifies red/yellow accumulators
+    // advance by exact 100 ms increments (no 10x spike on rollover or nowMs == 0).
+    rules::RuleEngine e;
+    e.init();
+    e.config().vehicleClass     = rules::VEHICLE_TRUCK;
+    e.config().tempRulesEnabled = true;
+    e.config().redConfirmMs     = 5000U;
+    const uint32_t kNode = 0xCC0001U;
+    e.assignNodeSlot(kNode, rules::SLOT_TRAILER_A2, rules::SIDE_BOTH);
+
+    can2::AxleTelemetry hot{};
+    hot.nodeId = kNode;
+    hot.tempLeftC = 42.0f;
+    hot.tempRightC = 115.0f; // Critical brake overheat on P2-R
+    hot.vibRmsLeft = hot.vibRmsRight = 1.2f;
+    hot.crestLeft = hot.crestRight = 1.8f;
+    hot.kurtosisLeft = hot.kurtosisRight = 3.0f;
+    hot.statusFlags = can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OK;
+
+    // Warm up right before wraparound with 100 ms ticks (starting 1500 ms before 2^32)
+    uint32_t tMs = 0xFFFFFFFFU - 1499U; // 0xFFFFFA24
+    // First tick initializes lastUpdateMs_ (uses calm sample so redAccumMs stays 0)
+    can2::AxleTelemetry calm = hot;
+    calm.tempRightC = 43.0f;
+    e.onAxleTelemetry(calm, true, tMs);
+    e.update(tMs);
+
+    // Now feed 40 ticks of 100 ms (= 4.0 s total), crossing 0xFFFFFFFF -> 0x00000000 mid-way!
+    bool crossedZero = false;
+    for (int i = 0; i < 40; ++i) {
+        const uint32_t prev = tMs;
+        tMs += 100U;
+        if (tMs < prev || tMs == 0U) crossedZero = true;
+        e.onAxleTelemetry(hot, true, tMs);
+        e.update(tMs);
+    }
+    TEST_ASSERT_TRUE(crossedZero);
+    // 4.0 s < 5.0 s confirm window: MUST NOT have prematurely jumped to RED on wraparound!
+    TEST_ASSERT_EQUAL_UINT32(4000U, e.nodes()[0].redAccumMs);
+    TEST_ASSERT_FALSE(e.nodes()[0].redLatched);
+
+    // 10 more 100 ms ticks (= 5.0 s exact) latches RED on P2-R
+    for (int i = 0; i < 10; ++i) {
+        tMs += 100U;
+        e.onAxleTelemetry(hot, true, tMs);
+        e.update(tMs);
+    }
+    TEST_ASSERT_TRUE(e.nodes()[0].redLatched);
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, e.indicator().driverSeverity);
+    TEST_ASSERT_EQUAL_STRING("P2-R", e.indicator().wheelCode);
+
+    // Node silence across wraparound: stop sending and advance past kNodeOfflineTimeoutMs
+    const uint32_t lastRx = tMs;
+    tMs = lastRx + kNodeOfflineTimeoutMs + 1000U;
+    e.update(tMs);
+    TEST_ASSERT_FALSE(e.nodes()[0].online);
+}
+
+void test_stress_pairing_eviction_across_millis_wraparound_keeps_newest_trailer(void) {
+    // At a full truck stop (16 nearby trailers) right after 49.7-day millis() rollover,
+    // PairingManager must evict the oldest pre-rollover trailer, NEVER a brand-new post-rollover trailer.
+    cab::PairingManager pm;
+    pm.setPairedTractor(0x100001U, "TR_001");
+    pm.setPairedTrailer(0x200001U, "TL_OLD");
+
+    blelr2::ModulePayloadV3 body{};
+    body.role           = blelr2::ROLE_TRAILER;
+    body.axleTotalCount = 3U;
+    body.axle1Num       = 2U;
+    body.axle2Num       = 3U;
+
+    // 15 foreign trailers heard BEFORE rollover (oldest is 0x300000 at 0xFFFF8000)
+    for (uint32_t i = 0; i < 15U; ++i) {
+        std::snprintf(body.assetId, sizeof(body.assetId), "TL_%03u", static_cast<unsigned>(i));
+        pm.onModuleHeard(0x300000U + i, body, -80, 0xFFFF8000U + i * 1000U);
+    }
+
+    // 16th slot: our brand-new trailer heard AFTER rollover at nowMs = 0x00000100 (100 ms)
+    const uint32_t kNewTrailer = 0x400099U;
+    std::snprintf(body.assetId, sizeof(body.assetId), "TL_NEW");
+    pm.onModuleHeard(kNewTrailer, body, -52, 0x00000100U);
+
+    // 17th trailer arrives at nowMs = 0x00000500 -> forces eviction of 1 slot
+    std::snprintf(body.assetId, sizeof(body.assetId), "TL_17");
+    pm.onModuleHeard(0x3000FFU, body, -85, 0x00000500U);
+
+    // Verify kNewTrailer survived eviction and oldest 0x300000 was evicted instead
+    cab::HeardModuleInfo heard[cab::kMaxHeardModules] = {};
+    const size_t count = pm.listHeardByRole(blelr2::ROLE_TRAILER, heard, cab::kMaxHeardModules, 0x00000500U);
+    bool foundNew = false;
+    bool foundOldest = false;
+    for (size_t i = 0; i < count; ++i) {
+        if (heard[i].moduleId24 == kNewTrailer) foundNew = true;
+        if (heard[i].moduleId24 == 0x300000U) foundOldest = true;
+    }
+    TEST_ASSERT_TRUE(foundNew);
+    TEST_ASSERT_FALSE(foundOldest);
+
+    // Keep hearing kNewTrailer across 65 s -> continuousStartMs was preserved -> re-hitch prompt fires!
+    std::snprintf(body.assetId, sizeof(body.assetId), "TL_NEW");
+    for (uint32_t sec = 1U; sec <= 65U; ++sec) {
+        const uint32_t t = 0x00000100U + sec * 1000U;
+        pm.onModuleHeard(kNewTrailer, body, -52, t);
+        pm.update(t, true, 650U);
+    }
+    TEST_ASSERT_TRUE(pm.rehookPrompt().active);
+    TEST_ASSERT_EQUAL_UINT32(kNewTrailer, pm.rehookPrompt().candidateId24);
+}
+
+void test_stress_blackbox_json_small_buffers_never_overrun_or_underflow(void) {
+    // Canary-guarded buffers of tiny & tight sizes must never overrun past buf[cap]
+    // and must always return len < cap with null-termination.
+    rules::BlackBoxBuffer bb;
+    can2::AxleTelemetry nodes[12] = {};
+    for (int i = 0; i < 12; ++i) {
+        nodes[i].nodeId      = 0xAA0000U + static_cast<uint32_t>(i);
+        nodes[i].tempLeftC   = 45.0f + static_cast<float>(i);
+        nodes[i].tempRightC  = 46.0f + static_cast<float>(i);
+        nodes[i].vibRmsLeft  = 1.5f;
+        nodes[i].vibRmsRight = 1.6f;
+        nodes[i].vibPeakLeft = 3.2f;
+        nodes[i].vibPeakRight = 3.3f;
+        nodes[i].statusFlags = can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OK;
+        bb.pushSample(1798600000UL + static_cast<uint32_t>(i), nodes[i]);
+    }
+
+    const size_t caps[] = {1U, 2U, 8U, 32U, 96U, 192U, 512U, 2048U};
+    static constexpr uint8_t kCanary = 0xA5U;
+    uint8_t raw[2064];
+    for (size_t cap : caps) {
+        std::memset(raw, kCanary, sizeof(raw));
+        char* buf = reinterpret_cast<char*>(raw);
+
+        const size_t burstLen = bb.buildAnomalyBurstJson(
+            buf, cap, "S3_5BCA80", "TR_001", "TL_042", "2027-01-02T12:00:00Z",
+            "00000001-0002-4003-8004-000000000005", "RED", 0xAA0001U,
+            "TEMP_CRITICAL_BRAKE", nodes, 12U, 32U);
+        TEST_ASSERT_TRUE(burstLen < cap);
+        TEST_ASSERT_EQUAL_CHAR('\0', buf[burstLen]);
+        for (size_t k = cap; k < cap + 16U; ++k) {
+            TEST_ASSERT_EQUAL_HEX8(kCanary, raw[k]);
+        }
+
+        std::memset(raw, kCanary, sizeof(raw));
+        const size_t hbLen = bb.buildHeartbeatJson(
+            buf, cap, "S3_5BCA80", "TR_001", "TL_042", "2027-01-02T12:00:00Z",
+            nodes, 12U, 7U);
+        TEST_ASSERT_TRUE(hbLen < cap);
+        TEST_ASSERT_EQUAL_CHAR('\0', buf[hbLen]);
+        for (size_t k = cap; k < cap + 16U; ++k) {
+            TEST_ASSERT_EQUAL_HEX8(kCanary, raw[k]);
+        }
+    }
+}
+
+void test_stress_ten_hour_endurance_gradual_bearing_wear_caught_after_freeze(void) {
+    // 10-hour simulated haul:
+    // - Hour 1 (3600 s): healthy rolling -> norm learns and freezes at kBaselineMatureSamples (3600).
+    // - Hours 2..10: bearing on P2-R slowly wears upward (1.2 -> 3.0 mm/s, kurtosis & HF rise).
+    // Verifies the frozen norm does NOT drift upward with the wear and reliably raises YELLOW/RED.
+    rules::RuleEngine e;
+    e.init();
+    e.config().vehicleClass     = rules::VEHICLE_TRUCK;
+    e.config().tempRulesEnabled = false; // v1.1 vibration-only haul
+    const uint32_t kAx = 0xDD0001U;
+    e.assignNodeSlot(kAx, rules::SLOT_TRAILER_A2, rules::SIDE_BOTH);
+    e.setVehicleSpeed(true, 80.0f);
+
+    uint32_t tMs = 1000U;
+    auto step = [&](float vL, float vR, float kR, float hfR) {
+        can2::AxleTelemetry t{};
+        t.nodeId        = kAx;
+        t.vibRmsLeft    = vL;
+        t.vibRmsRight   = vR;
+        t.crestLeft     = 2.1f;
+        t.crestRight    = 2.1f + (vR - 1.2f);
+        t.kurtosisLeft  = 3.0f;
+        t.kurtosisRight = kR;
+        t.hfEnergyLeft  = 0.25f;
+        t.hfEnergyRight = hfR;
+        t.statusFlags   = can2::FLAG_LEFT_OK | can2::FLAG_RIGHT_OK;
+        e.onAxleTelemetry(t, true, tMs);
+        e.update(tMs);
+        tMs += 1000U;
+    };
+
+    // Parked 10 s to establish idle floor, then 3700 s (~1 hour) healthy cruise
+    e.setVehicleSpeed(true, 0.0f);
+    for (int i = 0; i < 10; ++i) step(0.20f, 0.20f, 3.0f, 0.20f);
+    e.setVehicleSpeed(true, 80.0f);
+    for (int i = 0; i < 3700; ++i) {
+        const float jitter = 0.05f * static_cast<float>((i % 5) - 2);
+        step(1.20f + jitter, 1.22f + jitter, 3.0f, 0.25f);
+    }
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_GREEN, e.indicator().driverSeverity);
+    const float frozenMeanR = e.nodes()[0].baseRight.meanRms;
+    const uint32_t frozenSamplesR = e.nodes()[0].baseRight.samples;
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32(3600U, frozenSamplesR);
+    TEST_ASSERT_FLOAT_WITHIN(0.15f, 1.22f, frozenMeanR);
+
+    // Hours 2..10 (simulated via 900 s slow ramp — 100 s per simulated hour — enough to exceed confirm windows):
+    // Right bearing slowly degrades while left stays healthy at 1.20 mm/s.
+    bool alarmTriggered = false;
+    for (int i = 0; i < 900; ++i) {
+        const float frac = static_cast<float>(i) / 899.0f;
+        const float vR   = 1.25f + frac * 2.00f; // 1.25 -> 3.25 mm/s
+        const float kR   = 3.1f + frac * 3.8f;   // 3.1 -> 6.9
+        const float hfR  = 0.26f + frac * 0.62f; // 0.26 -> 0.88
+        step(1.20f, vR, kR, hfR);
+        if (e.indicator().driverSeverity >= rules::SEV_YELLOW) {
+            alarmTriggered = true;
+            TEST_ASSERT_EQUAL_STRING("P2-R", e.indicator().wheelCode);
+            break;
+        }
+    }
+    TEST_ASSERT_TRUE(alarmTriggered);
+    // Frozen norm MUST NOT have crept upward while the bearing degraded!
+    TEST_ASSERT_EQUAL_UINT32(frozenSamplesR, e.nodes()[0].baseRight.samples);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, frozenMeanR, e.nodes()[0].baseRight.meanRms);
+}
+
+void test_stress_corrupt_ble_v3_and_nvs_norm_blobs_rejected_safely(void) {
+    // 1. Fuzz BLE LR v3 module & cab packet decoders with truncated lengths and bit-flips
+    const uint8_t key[16] = {
+        0x10, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
+        0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x01
+    };
+    blelr2::PacketHeaderV3 hdr{};
+    hdr.senderId24 = 0x123456U;
+    hdr.bootCount  = 3U;
+    hdr.seq        = 9U;
+    blelr2::ModulePayloadV3 modBody{};
+    modBody.role = blelr2::ROLE_TRACTOR;
+    std::snprintf(modBody.assetId, sizeof(modBody.assetId), "TR_777");
+    uint8_t modWire[blelr2::kModuleWireSizeV3] = {};
+    TEST_ASSERT_TRUE(blelr2::sealModulePacketV3(hdr, modBody, key, modWire));
+
+    blelr2::PacketHeaderV3 outHdr{};
+    blelr2::ModulePayloadV3 outMod{};
+    // Every truncated length 0 .. kModuleWireSizeV3-1 must cleanly return false
+    for (size_t len = 0U; len < sizeof(modWire); ++len) {
+        TEST_ASSERT_FALSE(blelr2::openModulePacketV3(modWire, len, key, outHdr, outMod));
+    }
+    // Single-bit flip in EVERY byte of the sealed module frame must fail authentication
+    for (size_t i = 0U; i < sizeof(modWire); ++i) {
+        uint8_t tampered[blelr2::kModuleWireSizeV3];
+        std::memcpy(tampered, modWire, sizeof(modWire));
+        tampered[i] ^= 0x40U;
+        TEST_ASSERT_FALSE(blelr2::openModulePacketV3(tampered, sizeof(tampered), key, outHdr, outMod));
+    }
+
+    blelr2::CabPayloadV3 cabBody{};
+    cabBody.utcSec = 1798600000UL;
+    uint8_t cabWire[blelr2::kCabWireSizeV3] = {};
+    TEST_ASSERT_TRUE(blelr2::sealCabPacketV3(hdr, cabBody, key, cabWire));
+    blelr2::CabPayloadV3 outCab{};
+    for (size_t len = 0U; len < sizeof(cabWire); ++len) {
+        TEST_ASSERT_FALSE(blelr2::openCabPacketV3(cabWire, len, key, outHdr, outCab));
+    }
+    for (size_t i = 0U; i < sizeof(cabWire); ++i) {
+        uint8_t tampered[blelr2::kCabWireSizeV3];
+        std::memcpy(tampered, cabWire, sizeof(cabWire));
+        tampered[i] ^= 0x08U;
+        TEST_ASSERT_FALSE(blelr2::openCabPacketV3(tampered, sizeof(tampered), key, outHdr, outCab));
+    }
+
+    // Valid packets still open cleanly after fuzzing
+    TEST_ASSERT_TRUE(blelr2::openModulePacketV3(modWire, sizeof(modWire), key, outHdr, outMod));
+    TEST_ASSERT_TRUE(blelr2::openCabPacketV3(cabWire, sizeof(cabWire), key, outHdr, outCab));
+
+    // 2. Corrupt NVS SavedAxleNorm blobs (NaN, Inf, negative m2, absurd mean, zero mean w/ samples)
+    rules::RuleEngine e;
+    e.init();
+    e.assignNodeSlot(0xEE0001U, rules::SLOT_TRACTOR_A1, rules::SIDE_BOTH);
+
+    rules::SavedAxleNorm badNaN{};
+    badNaN.wheel[0] = {std::nanf(""), 1.0f, 0.2f, 200U};
+    TEST_ASSERT_FALSE(e.importNorm(0xEE0001U, badNaN));
+
+    rules::SavedAxleNorm badInf{};
+    badInf.wheel[0] = {1.2f, INFINITY, 0.2f, 200U};
+    TEST_ASSERT_FALSE(e.importNorm(0xEE0001U, badInf));
+
+    rules::SavedAxleNorm badNegM2{};
+    badNegM2.wheel[0] = {1.2f, -5.0f, 0.2f, 200U};
+    TEST_ASSERT_FALSE(e.importNorm(0xEE0001U, badNegM2));
+
+    rules::SavedAxleNorm badHugeMean{};
+    badHugeMean.wheel[0] = {500.0f, 1.0f, 0.2f, 200U};
+    TEST_ASSERT_FALSE(e.importNorm(0xEE0001U, badHugeMean));
+
+    rules::SavedAxleNorm badZeroMean{};
+    badZeroMean.wheel[0] = {0.0f, 0.0f, 0.0f, 200U};
+    TEST_ASSERT_FALSE(e.importNorm(0xEE0001U, badZeroMean));
+
+    // Rejected imports must leave baseline fresh (not ready)
+    TEST_ASSERT_FALSE(e.nodes()[0].baseLeft.ready);
+}
+
+void test_stress_rapid_trailer_swaps_isolate_held_alarms_and_keep_tractor_intact(void) {
+    // Verifies that swapping from trailer A (with an unacknowledged RED overheat) to trailer B
+    // clears trailer A's held alarm so it never bleeds onto trailer B, while keeping an independent
+    // tractor YELLOW/RED alarm completely untouched across the swap.
+    AlarmTrip t;
+    t.tractor = alarmBody("T1-L", rules::SEV_YELLOW, blelr2::REASON_TEMP_DELTA_HIGH, 10U);
+    t.trailer = alarmBody("P3-R", rules::SEV_RED, blelr2::REASON_TEMP_CRITICAL_BRAKE, 20U);
+    t.run(5U);
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_RED, t.snap().highestSeverity);
+    TEST_ASSERT_EQUAL_STRING("P3-R", t.snap().alarmWheelCode);
+
+    // Swap directly to a different, healthy trailer TL_099
+    t.st.setPairedTrailer(0x200099U, "TL_099");
+    t.trailer = kCalmTrailer;
+    std::snprintf(t.trailer.assetId, sizeof(t.trailer.assetId), "TL_099");
+    t.hear(0x200099U, 1U, t.trailer);
+    t.st.update(t.now);
+
+    // Old trailer A's RED alarm MUST NOT bleed onto healthy trailer TL_099!
+    TEST_ASSERT_NOT_EQUAL(rules::SEV_RED, t.snap().highestSeverity);
+    TEST_ASSERT_NOT_EQUAL(cab::SCR_RED_FULL, t.snap().screen);
+    // Independent tractor YELLOW alarm on T1-L MUST survive the trailer swap cleanly!
+    TEST_ASSERT_EQUAL_UINT8(rules::SEV_YELLOW, t.snap().highestSeverity);
+    TEST_ASSERT_EQUAL_STRING("T1-L", t.snap().alarmWheelCode);
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_c3_edge_dsp_256pt_fft_1000hz_sine);
@@ -6625,5 +6952,11 @@ int main(int argc, char** argv) {
     RUN_TEST(test_all_wheels_hot_held_when_both_thermocouples_open_and_acked);
     RUN_TEST(test_cab_all_wheels_hot_acks_all_unit_wheels_at_once);
     RUN_TEST(test_s3_single_and_dual_channel_node_norm_export_import_roundtrip);
+    RUN_TEST(test_stress_rule_engine_millis_wraparound_preserves_exact_timers);
+    RUN_TEST(test_stress_pairing_eviction_across_millis_wraparound_keeps_newest_trailer);
+    RUN_TEST(test_stress_blackbox_json_small_buffers_never_overrun_or_underflow);
+    RUN_TEST(test_stress_ten_hour_endurance_gradual_bearing_wear_caught_after_freeze);
+    RUN_TEST(test_stress_corrupt_ble_v3_and_nvs_norm_blobs_rejected_safely);
+    RUN_TEST(test_stress_rapid_trailer_swaps_isolate_held_alarms_and_keep_tractor_intact);
     return UNITY_END();
 }
