@@ -94,7 +94,8 @@ void PairingManager::onModuleHeard(uint32_t moduleId24,
 
     int slot = -1;
     int oldestSlot = 0;
-    uint32_t oldestMs = 0xFFFFFFFFUL;
+    uint32_t oldestAge = 0U;
+    bool haveOldest = false;
     for (size_t i = 0; i < kMaxHeardModules; ++i) {
         if (heard_[i].used && heard_[i].moduleId24 == id) {
             slot = static_cast<int>(i);
@@ -103,9 +104,13 @@ void PairingManager::onModuleHeard(uint32_t moduleId24,
         if (!heard_[i].used && slot < 0) {
             slot = static_cast<int>(i);
         }
-        if (heard_[i].used && heard_[i].lastRxMs < oldestMs) {
-            oldestMs = heard_[i].lastRxMs;
-            oldestSlot = static_cast<int>(i);
+        if (heard_[i].used) {
+            const uint32_t age = nowMs - heard_[i].lastRxMs; // unsigned wraparound-safe across 49.7-day rollover
+            if (!haveOldest || age > oldestAge) {
+                oldestAge  = age;
+                oldestSlot = static_cast<int>(i);
+                haveOldest = true;
+            }
         }
     }
     if (slot < 0) slot = oldestSlot;

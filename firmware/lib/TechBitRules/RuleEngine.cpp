@@ -119,7 +119,8 @@ ThermalVerdict judgeThermal(const RuleConfig& cfg, const ThermalInput& in, bool 
 
 } // namespace
 
-RuleEngine::RuleEngine() : lastUpdateMs_(0), nextRedOrder_(0), speedKnown_(false), speedKmh_(0.0f) {
+RuleEngine::RuleEngine()
+    : lastUpdateMs_(0), hasLastUpdate_(false), nextRedOrder_(0), speedKnown_(false), speedKmh_(0.0f) {
     init();
 }
 
@@ -135,8 +136,9 @@ void RuleEngine::init() {
     indicator_.detectedSeverity = SEV_GREEN;
     std::snprintf(indicator_.wheelCode, sizeof(indicator_.wheelCode), "OK");
     std::snprintf(indicator_.detectedWheelCode, sizeof(indicator_.detectedWheelCode), "OK");
-    lastUpdateMs_ = 0;
-    nextRedOrder_ = 0;
+    lastUpdateMs_  = 0;
+    hasLastUpdate_ = false;
+    nextRedOrder_  = 0;
     speedKnown_   = false;
     speedKmh_     = 0.0f;
 }
@@ -488,9 +490,14 @@ BurstTriggerEvent RuleEngine::update(uint32_t nowMs) {
     BurstTriggerEvent evt{};
     evt.triggered = false;
 
-    uint32_t dtMs = (lastUpdateMs_ == 0 || nowMs < lastUpdateMs_) ? 1000U : (nowMs - lastUpdateMs_);
+    uint32_t dtMs = 1000U;
+    if (hasLastUpdate_) {
+        const uint32_t rawDt = nowMs - lastUpdateMs_; // unsigned wraparound-safe across 49.7-day rollover
+        dtMs = (rawDt > 0x80000000U) ? 1000U : rawDt;
+    }
     if (dtMs > 5000U) dtMs = 5000U;
-    lastUpdateMs_ = nowMs;
+    lastUpdateMs_  = nowMs;
+    hasLastUpdate_ = true;
 
     // 1. Refresh online state
     uint8_t onlineCount = 0;

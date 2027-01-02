@@ -195,6 +195,7 @@ private:
     TrackedAxleNode     nodes_[kMaxTrackedNodes];
     CabinIndicatorState indicator_;
     uint32_t            lastUpdateMs_;
+    bool                hasLastUpdate_;
     uint32_t            nextRedOrder_;
     bool                speedKnown_;
     float               speedKmh_;
